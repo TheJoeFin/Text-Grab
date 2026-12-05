@@ -196,7 +196,7 @@ public class CodeEditor : TextEditor
     public IReadOnlyList<int> GetCollapsedRegionStarts()
         => foldingManager is null
             ? []
-            : [.. foldingManager.AllFoldings.Where(folding => folding.IsFolded).Select(folding => folding.StartOffset)];
+            : (int[])[.. foldingManager.AllFoldings.Where(folding => folding.IsFolded).Select(folding => folding.StartOffset)];
 
     /// <summary>
     /// Collapses the regions a <see cref="FoldSnapshot"/> recorded, as soon as the regions of the current

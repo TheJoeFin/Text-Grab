@@ -30,7 +30,7 @@ internal readonly record struct FullscreenFindOnScreenResult(
     int MatchCount,
     IReadOnlyList<FullscreenFindOnScreenMatch> Matches)
 {
-    public IReadOnlyList<OcrRect> Bounds => [.. Matches.Select(match => match.Bounds)];
+    public IReadOnlyList<OcrRect> Bounds => (OcrRect[])[.. Matches.Select(match => match.Bounds)];
 }
 
 internal readonly record struct FullscreenFindOnScreenDisplayMatch(
@@ -189,7 +189,7 @@ public partial class FullscreenGrab
 
             currentFindOnScreenMatches = displayMatches;
             int matchCount = displayMatches.Count;
-            DrawFindOnScreenHighlights([.. displayMatches.Select(match => match.Bounds).Distinct()]);
+            DrawFindOnScreenHighlights((Rect[])[.. displayMatches.Select(match => match.Bounds).Distinct()]);
             FindOnScreenStatusText.Text = matchCount == 1 ? "1 match" : $"{matchCount} matches";
             FindOnScreenStatusText.Visibility = Visibility.Visible;
         }
@@ -276,7 +276,7 @@ public partial class FullscreenGrab
 
             (string lineText, IReadOnlyList<(int SourceIndex, int Start, int Length)> segments) =
                 TextSearchUtilities.BuildSearchText(
-                    [.. line.Words.Select(word => (word.Text, word.BoundingBox.X))],
+                    ((string Text, double Left)[])[.. line.Words.Select(word => (word.Text, word.BoundingBox.X))],
                     isSpaceJoining,
                     isRightToLeft);
 
@@ -288,7 +288,7 @@ public partial class FullscreenGrab
                     break;
 
                 IReadOnlyList<IOcrWord> matchedWords =
-                [
+                (IOcrWord[])[
                     .. segments
                         .Where(segment => TextSearchUtilities.SpansOverlap(
                             segment.Start,
@@ -520,7 +520,7 @@ public partial class FullscreenGrab
     private void ShowFindOnScreenInstancePicker()
     {
             isFindOnScreenInstancePickerActive = true;
-            DrawFindOnScreenHighlights([.. currentFindOnScreenMatches.Select(match => match.Bounds).Distinct()]);
+            DrawFindOnScreenHighlights((Rect[])[.. currentFindOnScreenMatches.Select(match => match.Bounds).Distinct()]);
 
             for (int index = 0; index < currentFindOnScreenMatches.Count; index++)
             {

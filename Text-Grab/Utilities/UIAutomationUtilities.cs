@@ -175,7 +175,7 @@ public static class UIAutomationUtilities
         const double probeOffset = 2.0;
 
         return
-        [
+        (Point[])[
             screenPoint,
             new Point(screenPoint.X - probeOffset, screenPoint.Y),
             new Point(screenPoint.X + probeOffset, screenPoint.Y),
@@ -228,7 +228,7 @@ public static class UIAutomationUtilities
     internal static IReadOnlyList<UiAutomationOverlayItem> SortOverlayItems(IEnumerable<UiAutomationOverlayItem> items)
     {
         return
-        [
+        (UiAutomationOverlayItem[])[
             .. items.OrderBy(item => Math.Round(item.ScreenBounds.Top, 1))
                 .ThenBy(item => Math.Round(item.ScreenBounds.Left, 1))
                 .ThenBy(item => item.Text, StringComparer.CurrentCulture)

@@ -1772,7 +1772,7 @@ public partial class EditTextWindow
             : FindSpreadsheetDocumentMatches(
                 tableDocument,
                 cellValue =>
-                [
+                (RecognizerMatch[])[
                     .. pattern.Matches(cellValue)
                         .Cast<Match>()
                         .Select(match => new RecognizerMatch(match.Index, match.Length, match.Value, match.Value))
@@ -1799,7 +1799,7 @@ public partial class EditTextWindow
         return FindSpreadsheetDocumentMatches(
             document,
             cellValue =>
-            [
+            (RecognizerMatch[])[
                 .. PatternExecutor.GetMatches(pattern, cellValue)
                     .Where(match => string.IsNullOrEmpty(narrowText)
                         || match.Text.Contains(narrowText, StringComparison.CurrentCultureIgnoreCase))

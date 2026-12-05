@@ -145,7 +145,7 @@ public partial class App : System.Windows.Application
         if (dataObject.GetData(DataFormats.FileDrop, true) is not string[] paths || paths.Length == 0)
             return [];
 
-        return [.. paths.Where(File.Exists)];
+        return (string[])[.. paths.Where(File.Exists)];
     }
 
     public static async Task<bool> TryToOpenDroppedFilesAsync(IDataObject? dataObject, bool isQuiet = false)

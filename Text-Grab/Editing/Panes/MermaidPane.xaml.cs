@@ -132,7 +132,7 @@ public partial class MermaidPane : UserControl, IEditorPane
             return [];
 
         return
-        [
+        (PaneCommand[])[
             new("Open diagram full screen", PaletteGroup, OpenFullScreen),
             new("Export diagram as SVG", PaletteGroup, ExportSvg),
             new("Export diagram as PNG", PaletteGroup, ExportPng),

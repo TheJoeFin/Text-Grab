@@ -25,7 +25,7 @@ public enum LookupSource
 internal static class LookupSourceSetting
 {
     public static IReadOnlyList<(LookupSource Source, string Label)> Options { get; } =
-    [
+    ((LookupSource Source, string Label)[])[
         (LookupSource.Data, "Lookup data"),
         (LookupSource.EditHistory, "Edit Text Window history"),
         (LookupSource.GrabHistory, "Grab Frame history"),

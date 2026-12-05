@@ -104,7 +104,7 @@ internal sealed class LayoutRenderer : IPaneHost
     /// </summary>
     public EtwLayoutDefinition Layout => definition with { Root = Capture(definition.Root) };
 
-    public IReadOnlyList<IEditorPane> Panes => [.. panes.Values.Select(rendered => rendered.Pane)];
+    public IReadOnlyList<IEditorPane> Panes => (IEditorPane[])[.. panes.Values.Select(rendered => rendered.Pane)];
 
     public IEditorPane? GetPane(string paneId) => panes.TryGetValue(paneId, out RenderedPane? rendered) ? rendered.Pane : null;
 
@@ -234,10 +234,10 @@ internal sealed class LayoutRenderer : IPaneHost
 
     private static IEnumerable<string> ShownPaneIds(DockNode node) => node switch
     {
-        PaneNode pane => [pane.PaneId],
-        TabGroupNode tabs => tabs.Tabs.Count > 0 ? [tabs.Tabs[SelectedTabIndex(tabs)].PaneId] : [],
+        PaneNode pane => (string[])[pane.PaneId],
+        TabGroupNode tabs => tabs.Tabs.Count > 0 ? (string[])[tabs.Tabs[SelectedTabIndex(tabs)].PaneId] : (string[])[],
         SplitNode split => split.Children.SelectMany(child => ShownPaneIds(child.Node)),
-        _ => [],
+        _ => (string[])[],
     };
 
     private static int SelectedTabIndex(TabGroupNode tabs) => Math.Clamp(tabs.SelectedIndex, 0, tabs.Tabs.Count - 1);
@@ -390,7 +390,7 @@ internal sealed class LayoutRenderer : IPaneHost
     /// <summary>The definition's tree with each shown pane's current size and hidden state.</summary>
     private DockNode Capture(DockNode node) => node switch
     {
-        SplitNode split => split with { Children = [.. split.Children.Select(Capture)] },
+        SplitNode split => split with { Children = (DockChild[])[.. split.Children.Select(Capture)] },
         _ => node,
     };
 

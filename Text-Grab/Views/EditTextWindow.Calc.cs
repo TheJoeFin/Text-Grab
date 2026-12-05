@@ -29,7 +29,8 @@ public partial class EditTextWindow
     private CalcPane? calcPane;
 
     /// <summary>The panes in this window: the layout's, or with the pane layout off, the calc pane.</summary>
-    private IEnumerable<IEditorPane> Panes => paneLayout?.Panes ?? (calcPane is null ? [] : [calcPane]);
+    private IEnumerable<IEditorPane> Panes =>
+        paneLayout?.Panes ?? (calcPane is null ? (IEditorPane[])[] : (IEditorPane[])[calcPane]);
 
     /// <summary>A new pane of the kind <paramref name="paneId"/> names, from its factory, or null if no factory makes it.</summary>
     private static IEditorPane? CreatePane(string paneId)

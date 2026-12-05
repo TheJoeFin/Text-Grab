@@ -34,13 +34,13 @@ public partial class EditTextWindow
         if (editorMode == EtwEditorMode.Markdown)
         {
             TextSelection selection = MarkdownEditorControl.Selection;
-            return [selection.IsEmpty
+            return (string[])[selection.IsEmpty
                 ? new TextRange(MarkdownEditorControl.Document.ContentStart, MarkdownEditorControl.Document.ContentEnd).Text
                 : selection.Text];
         }
 
         if (editorMode == EtwEditorMode.Spreadsheet && activeSpreadsheetCellEditor is { } cellEditor)
-            return [cellEditor.SelectionLength > 0 ? cellEditor.SelectedText : cellEditor.Text];
+            return (string[])[cellEditor.SelectionLength > 0 ? cellEditor.SelectedText : cellEditor.Text];
 
         return GetSelectedOrAllTextSegmentsForPreview();
     }

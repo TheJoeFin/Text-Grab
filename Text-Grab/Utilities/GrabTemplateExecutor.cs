@@ -358,7 +358,7 @@ public static class GrabTemplateExecutor
     /// Extracts match values based on the mode string.
     /// </summary>
     internal static string ExtractMatchesByMode(MatchCollection matches, string mode, string separator)
-        => MatchModeSelector.ExtractMatchesByMode([.. matches.Select(m => m.Value)], mode, separator);
+        => MatchModeSelector.ExtractMatchesByMode((string[])[.. matches.Select(m => m.Value)], mode, separator);
 
     /// <summary>
     /// Resolves <see cref="TemplatePatternMatch"/> entries to their actual regex strings

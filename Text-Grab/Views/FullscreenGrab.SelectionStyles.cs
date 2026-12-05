@@ -996,7 +996,7 @@ public partial class FullscreenGrab
         BitmapSource? frozenImage = GetBitmapSourceForGrabFrame(selection);
         ILanguage selectedLanguage = LanguagesComboBox.SelectedItem as ILanguage ?? LanguageUtilities.GetOCRLanguage();
         IntPtr fullscreenGrabHandle = new WindowInteropHelper(this).Handle;
-        IReadOnlyCollection<IntPtr>? excludedHandles = fullscreenGrabHandle == IntPtr.Zero ? null : [fullscreenGrabHandle];
+        IReadOnlyCollection<IntPtr>? excludedHandles = fullscreenGrabHandle == IntPtr.Zero ? null : (IntPtr[])[fullscreenGrabHandle];
         UiAutomationOverlaySnapshot? uiAutomationSnapshot = selectedLanguage is UiAutomationLang
             ? await UIAutomationUtilities.GetOverlaySnapshotFromRegionAsync(selection.CaptureRegion, excludedHandles)
             : null;
@@ -1258,7 +1258,7 @@ public partial class FullscreenGrab
         bool isTable = TableMenuItem is not null && TableMenuItem.IsChecked;
         TextFromOCR = string.Empty;
         IntPtr fullscreenGrabHandle = new WindowInteropHelper(this).Handle;
-        IReadOnlyCollection<IntPtr>? excludedHandles = fullscreenGrabHandle == IntPtr.Zero ? null : [fullscreenGrabHandle];
+        IReadOnlyCollection<IntPtr>? excludedHandles = fullscreenGrabHandle == IntPtr.Zero ? null : (IntPtr[])[fullscreenGrabHandle];
 
         try
         {

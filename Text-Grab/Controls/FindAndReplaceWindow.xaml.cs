@@ -230,7 +230,7 @@ public partial class FindAndReplaceWindow : FluentWindow
         IReadOnlyList<RecognizerMatch> recognizerMatches = RecognizerExecutor.GetMatches(recognizer, StringFromWindow);
 
         if (!string.IsNullOrEmpty(narrowText))
-            recognizerMatches = [.. recognizerMatches.Where(m => m.Text.Contains(narrowText, StringComparison.CurrentCultureIgnoreCase))];
+            recognizerMatches = (RecognizerMatch[])[.. recognizerMatches.Where(m => m.Text.Contains(narrowText, StringComparison.CurrentCultureIgnoreCase))];
 
         if (recognizerMatches.Count == 0)
         {
@@ -638,7 +638,7 @@ public partial class FindAndReplaceWindow : FluentWindow
             if (ResultsListView.SelectedItem is not FindResult fr) return;
             Regex? regex = BuildCurrentRegex();
             if (regex is null) return;
-            textEditWindow.ReplaceInSpreadsheetCells([fr], ReplaceTextBox.Text, regex);
+            textEditWindow.ReplaceInSpreadsheetCells((FindResult[])[fr], ReplaceTextBox.Text, regex);
             SearchForText();
             return;
         }

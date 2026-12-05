@@ -131,7 +131,7 @@ public partial class MarkdownPreviewPane : UserControl, IEditorPane
         if (session is null || !viewModel.HasDocument)
             return [];
 
-        return [new("Go to the preview's caret in the source", PaletteGroup, () => GoToSource(Preview.CaretPosition))];
+        return (PaneCommand[])[new("Go to the preview's caret in the source", PaletteGroup, () => GoToSource(Preview.CaretPosition))];
     }
 
     /// <summary>The system theme may have changed while the window was inactive; the document is drawn in its colors.</summary>

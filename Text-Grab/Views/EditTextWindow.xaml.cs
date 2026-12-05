@@ -893,7 +893,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
         if (editorMode == EtwEditorMode.Spreadsheet)
             return GetSelectedOrPopulatedSpreadsheetCellTexts();
 
-        return [GetSelectedTextOrAllText()];
+        return (string[])[GetSelectedTextOrAllText()];
     }
 
     public bool IsSpreadsheetMode => editorMode == EtwEditorMode.Spreadsheet;
@@ -903,7 +903,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
         if (editorMode == EtwEditorMode.Spreadsheet)
             return GetSelectedOrPopulatedSpreadsheetCellTexts();
 
-        return [GetSelectedTextOrAllText()];
+        return (string[])[GetSelectedTextOrAllText()];
     }
 
     private void ReplaceSelectedTextOrAllText(string updatedText) => Session.ReplaceSelectedTextOrAllText(updatedText);

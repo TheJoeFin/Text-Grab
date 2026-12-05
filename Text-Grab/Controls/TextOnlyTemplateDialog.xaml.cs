@@ -45,7 +45,7 @@ public partial class TextOnlyTemplateDialog : FluentWindow
     private void LoadPatternItems()
     {
         OutputTemplateBox.ItemsSource =
-        [
+        (InlinePickerItem[])[
             .. PatternItemCatalog.GetAll().Select(InlinePickerItemFor),
         ];
     }

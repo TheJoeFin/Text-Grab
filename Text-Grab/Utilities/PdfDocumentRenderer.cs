@@ -191,7 +191,7 @@ internal sealed class PdfDocumentRenderer : IDisposable
             return pageContent.NativeLines;
 
         List<PdfPageTextLine> combinedLines = [.. pageContent.NativeLines];
-        IReadOnlyList<Windows.Foundation.Rect> nativeRects = [.. pageContent.NativeLines.Select(l => l.SourceRect)];
+        Windows.Foundation.Rect[] nativeRects = [.. pageContent.NativeLines.Select(l => l.SourceRect)];
         IReadOnlyList<PdfPageTextLine> imageOcrLines = await GetOcrLinesAsync(
             pageContent.RenderedPage,
             resolvedLanguage,
@@ -461,7 +461,7 @@ internal sealed class PdfDocumentRenderer : IDisposable
 
         List<PdfPageTextLine> combinedWords = [.. nativeWords];
         // Native line bounds span column gaps that can contain image-only table cells.
-        IReadOnlyList<Windows.Foundation.Rect> nativeRects = [.. nativeWords.Select(word => word.SourceRect)];
+        Windows.Foundation.Rect[] nativeRects = [.. nativeWords.Select(word => word.SourceRect)];
 
         foreach (IOcrWord ocrWord in ocrResult.Lines.SelectMany(line => line.Words))
         {

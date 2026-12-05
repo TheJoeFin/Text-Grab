@@ -37,7 +37,7 @@ public static class OcrSourceUtilities
     private static IReadOnlyCollection<IntPtr>? GetExcludedWindowHandles(Window passedWindow)
     {
         IntPtr handle = new System.Windows.Interop.WindowInteropHelper(passedWindow).Handle;
-        return handle == IntPtr.Zero ? null : [handle];
+        return handle == IntPtr.Zero ? null : (IntPtr[])[handle];
     }
 
     public static async Task<string> GetTextFromAbsoluteRectAsync(

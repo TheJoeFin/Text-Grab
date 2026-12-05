@@ -33,7 +33,7 @@ public static class PatternItemCatalog
             recognizers = recognizers.Where(r => !r.IsHidden);
 
         return
-        [
+        (PatternItem[])[
             .. saved.Select(s => new PatternItem(s)),
             .. recognizers,
         ];

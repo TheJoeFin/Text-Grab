@@ -2358,7 +2358,7 @@ public partial class GrabFrame : Window
     private IReadOnlyCollection<IntPtr>? GetUiAutomationExcludedHandles()
     {
         IntPtr handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        return handle == IntPtr.Zero ? null : [handle];
+        return handle == IntPtr.Zero ? null : (IntPtr[])[handle];
     }
 
     private (double ViewBoxZoomFactor, double BorderToCanvasX, double BorderToCanvasY) GetOverlayRenderMetrics()
@@ -2412,7 +2412,7 @@ public partial class GrabFrame : Window
         List<OcrUtilities.PositionedOcrLine> positionedLines)
     {
         return
-        [
+        (OcrBorderRenderInfo[])[
             .. positionedLines.Select(line => new OcrBorderRenderInfo
             {
                 DisplayText = line.Text,
@@ -2455,7 +2455,7 @@ public partial class GrabFrame : Window
         double viewBoxZoomFactor)
     {
         return
-        [
+        (OcrBorderRenderInfo[])[
             .. OcrUtilities.GroupWrappedParagraphLines(positionedLines)
                 .Select(group => new OcrBorderRenderInfo
                 {
@@ -2496,7 +2496,7 @@ public partial class GrabFrame : Window
 
         string fullText = textBuilder.ToString();
         return
-        [
+        (OcrBorderRenderInfo[])[
             new OcrBorderRenderInfo
             {
                 DisplayText = fullText,
@@ -4720,7 +4720,7 @@ public partial class GrabFrame : Window
         {
             (string lineText, IReadOnlyList<(int SourceIndex, int Start, int Length)> textSegments) =
                 BuildSearchText(
-                    [.. lineWords.Select(wordBorder => (wordBorder.Word, wordBorder.Left))],
+                    ((string Text, double Left)[])[.. lineWords.Select(wordBorder => (wordBorder.Word, wordBorder.Left))],
                     isSpaceJoining,
                     isRightToLeft);
 

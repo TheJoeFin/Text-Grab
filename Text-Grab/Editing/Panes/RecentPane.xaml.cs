@@ -111,7 +111,7 @@ public partial class RecentPane : UserControl, IEditorPane
             return [];
 
         return
-        [
+        (PaneCommand[])[
             new("Search recent items", PaletteGroup, FocusSearch),
             new("Refresh recent items", PaletteGroup, Refresh),
         ];
