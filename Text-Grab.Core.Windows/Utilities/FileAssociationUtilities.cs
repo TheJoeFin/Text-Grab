@@ -26,6 +26,12 @@ internal static class FileAssociationUtilities
 
     private sealed record DocumentAssociation(string IconName, string ProgId, string Description, IEnumerable<string> Extensions);
 
+    private static readonly HashSet<string> RetiredDocumentExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".ps1",
+        ".xaml"
+    };
+
     // Keep Package.appxmanifest in sync. The Code group is last so the more specific
     // file families take precedence over the editor's highlighting extensions.
     private static readonly DocumentAssociation[] DocumentAssociations =
@@ -37,9 +43,11 @@ internal static class FileAssociationUtilities
             [".adoc", ".asciidoc", ".org", ".rst", ".tex"]),
         new("Table", "TextGrab.Table", "Text Grab Table", IoUtilities.SpreadsheetExtensions),
         new("Markup", "TextGrab.Markup", "Text Grab Markup Document",
-            [".htm", ".html", ".resx", ".svg", ".xaml", ".xml", ".xsd", ".xsl", ".xslt"]),
+            [".htm", ".html", ".resx", ".svg", ".xml", ".xsd", ".xsl", ".xslt"]),
         new("Code", "TextGrab.Code", "Text Grab Source File",
-            CodeLanguages.All.SelectMany(language => language.Extensions).Concat(
+            CodeLanguages.All.SelectMany(language => language.Extensions)
+                .Where(extension => !RetiredDocumentExtensions.Contains(extension))
+                .Concat(
             [
                 ".ini", ".cfg", ".conf", ".cnf", ".toml", ".yaml", ".yml", ".env",
                 ".editorconfig", ".gitignore", ".gitattributes", ".gitconfig", ".dockerignore",
@@ -92,6 +100,7 @@ internal static class FileAssociationUtilities
         changed |= SetStringValueIfChanged(applicationCommand, "", command);
         changed |= SetStringValueIfChanged(capabilities, "ApplicationName", ApplicationName);
         changed |= SetStringValueIfChanged(capabilities, "ApplicationDescription", "Open and edit text documents in Text Grab.");
+        changed |= RemoveRetiredDocumentAssociations(userRoot, fileAssociations, supportedTypes);
 
         Directory.CreateDirectory(iconsDirectory);
         HashSet<string> registeredExtensions = new(StringComparer.OrdinalIgnoreCase);
@@ -110,7 +119,7 @@ internal static class FileAssociationUtilities
 
             foreach (string extension in association.Extensions)
             {
-                if (!registeredExtensions.Add(extension))
+                if (RetiredDocumentExtensions.Contains(extension) || !registeredExtensions.Add(extension))
                     continue;
 
                 // Advertise the icon-bearing ProgID in both pickers without setting any defaults.
@@ -128,6 +137,45 @@ internal static class FileAssociationUtilities
 
         using RegistryKey registeredApplications = userRoot.CreateSubKey(@"Software\RegisteredApplications");
         changed |= SetStringValueIfChanged(registeredApplications, ApplicationName, CapabilitiesPath);
+        return changed;
+    }
+
+    private static bool RemoveRetiredDocumentAssociations(
+        RegistryKey userRoot,
+        RegistryKey fileAssociations,
+        RegistryKey? supportedTypes)
+    {
+        bool changed = false;
+        foreach (string extension in RetiredDocumentExtensions)
+        {
+            if (fileAssociations.GetValue(extension) is not null)
+            {
+                fileAssociations.DeleteValue(extension, throwOnMissingValue: false);
+                changed = true;
+            }
+
+            if (supportedTypes?.GetValue(extension) is not null)
+            {
+                supportedTypes.DeleteValue(extension, throwOnMissingValue: false);
+                changed = true;
+            }
+
+            using RegistryKey? openWith = userRoot.OpenSubKey(
+                $@"{ClassesRoot}{extension}\OpenWithProgids",
+                writable: true);
+            if (openWith is null)
+                continue;
+
+            foreach (DocumentAssociation association in DocumentAssociations)
+            {
+                if (openWith.GetValue(association.ProgId) is null)
+                    continue;
+
+                openWith.DeleteValue(association.ProgId, throwOnMissingValue: false);
+                changed = true;
+            }
+        }
+
         return changed;
     }
 

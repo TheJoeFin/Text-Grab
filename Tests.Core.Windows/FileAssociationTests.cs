@@ -28,6 +28,18 @@ public class FileAssociationTests
             using RegistryKey supportedTypes = root.CreateSubKey($@"{applicationPath}\SupportedTypes");
             supportedTypes.SetValue(".png", "");
             supportedTypes.SetValue(".txt", "");
+            supportedTypes.SetValue(".xaml", "");
+            supportedTypes.SetValue(".ps1", "");
+            using RegistryKey staleFileAssociations = root.CreateSubKey(
+                @"Software\JoeFinApps\TextGrab\Capabilities\FileAssociations");
+            staleFileAssociations.SetValue(".xaml", "TextGrab.Markup");
+            staleFileAssociations.SetValue(".ps1", "TextGrab.Code");
+            using RegistryKey staleXamlOpenWith = root.CreateSubKey(
+                @"Software\Classes\.xaml\OpenWithProgids");
+            staleXamlOpenWith.SetValue("TextGrab.Markup", "");
+            using RegistryKey stalePowerShellOpenWith = root.CreateSubKey(
+                @"Software\Classes\.ps1\OpenWithProgids");
+            stalePowerShellOpenWith.SetValue("TextGrab.Code", "");
 
             Assert.True(FileAssociationUtilities.RegisterTextFileAssociations(root, exePath, iconsDirectory.FullName));
             Assert.False(FileAssociationUtilities.RegisterTextFileAssociations(root, exePath, iconsDirectory.FullName));
@@ -52,7 +64,9 @@ public class FileAssociationTests
                     packagedIcons.Add(fileType.Value, Path.GetFileName(logo.Value));
             }
 
-            Assert.Equal(93, packagedIcons.Count);
+            Assert.Equal(91, packagedIcons.Count);
+            Assert.DoesNotContain(".xaml", packagedIcons.Keys);
+            Assert.DoesNotContain(".ps1", packagedIcons.Keys);
             Assert.Equal("Text.ico", packagedIcons[".txt"]);
             Assert.Equal("Markdown.ico", packagedIcons[".md"]);
             Assert.Equal("Header.ico", packagedIcons[".rst"]);
@@ -66,8 +80,14 @@ public class FileAssociationTests
             string capabilitiesPath = Assert.IsType<string>(registeredApplications?.GetValue("Text Grab"));
             using RegistryKey? fileAssociations = root.OpenSubKey($@"{capabilitiesPath}\FileAssociations");
             Assert.NotNull(fileAssociations);
+            Assert.Null(fileAssociations.GetValue(".xaml"));
+            Assert.Null(fileAssociations.GetValue(".ps1"));
             Assert.Equal(packagedIcons.Keys.Order(), fileAssociations.GetValueNames().Order());
             Assert.Equal([".png"], supportedTypes.GetValueNames());
+            using RegistryKey? xamlOpenWith = root.OpenSubKey(@"Software\Classes\.xaml\OpenWithProgids");
+            Assert.Null(xamlOpenWith?.GetValue("TextGrab.Markup"));
+            using RegistryKey? powerShellOpenWith = root.OpenSubKey(@"Software\Classes\.ps1\OpenWithProgids");
+            Assert.Null(powerShellOpenWith?.GetValue("TextGrab.Code"));
 
             using RegistryKey? openWithCommand = root.OpenSubKey($@"{applicationPath}\shell\open\command");
             Assert.Equal(expectedCommand, openWithCommand?.GetValue(""));
