@@ -115,14 +115,14 @@ public partial class SettingsServiceTests : IDisposable
         SettingsService service = CreateService(settings);
 
         service.SaveStoredRegexes(
-        [
+        new[] {
             new StoredRegex
             {
                 Id = "clear-me",
                 Name = "Clear Me",
                 Pattern = ".*"
             }
-        ]);
+        });
 
         string regexFilePath = Path.Combine(_tempFolder, "RegexList.json");
         Assert.NotEmpty(settings.RegexList);
@@ -330,7 +330,7 @@ public partial class SettingsServiceTests : IDisposable
         };
         SettingsService service = CreateService(settings);
 
-        service.SaveHiddenSmartPatternIds(["email", "url"]);
+        service.SaveHiddenSmartPatternIds(new[] {"email", "url"});
 
         string filePath = Path.Combine(_tempFolder, "HiddenSmartPatternIds.json");
         Assert.Contains("email", settings.HiddenSmartPatternIds);

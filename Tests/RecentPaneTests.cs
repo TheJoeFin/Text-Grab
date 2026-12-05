@@ -54,7 +54,7 @@ internal sealed class ListRecentItemsSource(params TrayFlyoutItem[] initial) : I
         LoadCount++;
 
         // As the real source does: newest first.
-        return [.. Items.OrderByDescending(item => item.Timestamp)];
+        return Items.OrderByDescending(item => item.Timestamp).ToList();
     }
 }
 
@@ -113,7 +113,7 @@ public class RecentItemsViewModelTests
 
         RecentItemsViewModel model = Model(source);
 
-        Assert.Equal(["newest", "report.txt", "grab", "older"], model.Items.Select(item => item.Title));
+        Assert.Equal(new[] {"newest", "report.txt", "grab", "older"}, model.Items.Select(item => item.Title));
         Assert.False(model.IsEmpty);
     }
 
@@ -129,7 +129,7 @@ public class RecentItemsViewModelTests
 
         model.Query = "NEEDLE end";
 
-        Assert.Equal(["a needle at the very end"], model.Items.Select(item => item.Title));
+        Assert.Equal(new[] {"a needle at the very end"}, model.Items.Select(item => item.Title));
     }
 
     [Fact]
@@ -202,7 +202,7 @@ public class RecentItemsViewModelTests
         model.OpenInNewWindowCommand.Execute(first);
 
         Assert.Equal(
-            [(second, false), (first, false), (second, false), (first, true)],
+            new[] {(second, false), (first, false), (second, false), (first, true)},
             requests.Select(request => (request.Item, request.InNewWindow)));
     }
 
@@ -355,7 +355,7 @@ public class RecentPaneTests
     [WpfFact]
     public void Attach_LoadsTheItemsOnce_AndTwiceIsAnError()
     {
-        FakeRecentItemsSource.Items = [RecentItemsViewModelTests.Text("one")];
+        FakeRecentItemsSource.Items = new[] {RecentItemsViewModelTests.Text("one")};
         ListRecentItemsSource source = new(RecentItemsViewModelTests.Text("one"));
         EditTextWindow window = CreateWindow("x");
         RecentPane pane = new(source);
@@ -413,7 +413,7 @@ public class RecentPaneTests
         RecentPane pane = new(new ListRecentItemsSource());
         pane.Attach(window.Session, config: null);
 
-        Assert.Equal(["Search recent items", "Refresh recent items"], pane.GetPaletteCommands().Select(command => command.Name));
+        Assert.Equal(new[] {"Search recent items", "Refresh recent items"}, pane.GetPaletteCommands().Select(command => command.Name));
 
         pane.Detach();
         Assert.Empty(pane.GetPaletteCommands());
@@ -453,7 +453,7 @@ public class RecentPaneTests
 
         Assert.Equal("zzz", pane.ViewModel.Query);
         Assert.Empty(pane.ViewModel.Items);
-        Assert.Equal(0, ItemsListOf(pane).Items.Count);
+        Assert.Empty(ItemsListOf(pane).Items);
         Assert.Equal(Visibility.Visible, VisualDescendants<TextBlock>(pane).First(t => System.Windows.Automation.AutomationProperties.GetAutomationId(t) == "EditText.Recent.EmptyText").Visibility);
         pane.Detach();
     }
@@ -519,7 +519,7 @@ public class RecentPaneTests
     public void Explorer_MakesAndAttachesTheRecentPaneLeftOfTheEditor_AndClassicTakesItAway()
     {
         using IDisposable _ = UsePaneLayout();
-        FakeRecentItemsSource.Items = [RecentItemsViewModelTests.Text("from history"), RecentItemsViewModelTests.File(@"C:\docs\notes.txt", 5)];
+        FakeRecentItemsSource.Items = new[] {RecentItemsViewModelTests.Text("from history"), RecentItemsViewModelTests.File(@"C:\docs\notes.txt", 5)};
         EditTextWindow window = CreateWindow("1 + 1");
         int created = RecentPane.CreatedCount;
         int attached = RecentPane.AttachedCount;
@@ -531,7 +531,7 @@ public class RecentPaneTests
         Assert.Equal(created + 1, RecentPane.CreatedCount);
         Assert.Equal(attached + 1, RecentPane.AttachedCount);
         RecentPane pane = PaneIn(window);
-        Assert.Equal(["from history", "notes.txt"], pane.ViewModel.Items.Select(item => item.Title));
+        Assert.Equal(new[] {"from history", "notes.txt"}, pane.ViewModel.Items.Select(item => item.Title));
         Assert.Equal(2, ItemsListOf(pane).Items.Count);
         Assert.True(pane.TranslatePoint(new Point(0, 0), RawTextBox(window)).X < 0, "The recent pane should be left of the editor.");
 
@@ -614,7 +614,7 @@ public class RecentPaneTests
     {
         using IDisposable _ = UsePaneLayout();
         TrayFlyoutItem item = RecentItemsViewModelTests.Text("from the pane", id: "pane-item");
-        FakeRecentItemsSource.Items = [item];
+        FakeRecentItemsSource.Items = new[] {item};
         EditTextWindow window = CreateWindow(string.Empty);
         Assert.Null(window.ApplyLayout(Explorer));
         LayOut(window);
@@ -635,7 +635,7 @@ public class RecentPaneTests
         IActionRegistry registry = AppServices.Provider.GetRequiredService<IActionRegistry>();
 
         Assert.Equal(
-            ["textgrab.recent.open", "textgrab.recent.openInNewWindow", "textgrab.recent.refresh", "textgrab.recent.search"],
+            new[] {"textgrab.recent.open", "textgrab.recent.openInNewWindow", "textgrab.recent.refresh", "textgrab.recent.search"},
             registry.All.Select(descriptor => descriptor.Id).Where(id => id.StartsWith("textgrab.recent.", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
         Assert.All(
             registry.All.Where(descriptor => descriptor.Id.StartsWith("textgrab.recent.", StringComparison.Ordinal)),

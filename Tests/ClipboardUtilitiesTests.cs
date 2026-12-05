@@ -210,10 +210,10 @@ public class ClipboardUtilitiesTests
     public void BuildCfHtmlTable_RoundTripsThroughConvertHtmlToTabSeparated()
     {
         string cfHtml = CfHtmlTableUtilities.BuildCfHtmlTable(
-            [
-                ["Month", "Int", "Season"],
-                ["January", "1", "Winter"],
-            ]);
+            new[] {
+                new[] {"Month", "Int", "Season"},
+                new[] {"January", "1", "Winter"},
+            });
 
         string result = CfHtmlTableUtilities.ConvertHtmlToTabSeparated(cfHtml);
 
@@ -226,7 +226,7 @@ public class ClipboardUtilitiesTests
     [Fact]
     public void BuildCfHtmlTable_HeaderOffsetsPointAtFragmentBoundaries()
     {
-        string cfHtml = CfHtmlTableUtilities.BuildCfHtmlTable([["a", "b"]]);
+        string cfHtml = CfHtmlTableUtilities.BuildCfHtmlTable(new[] {new[] {"a", "b"}});
 
         int startHtml = int.Parse(cfHtml.Substring(cfHtml.IndexOf("StartHTML:") + "StartHTML:".Length, 10));
         int endHtml = int.Parse(cfHtml.Substring(cfHtml.IndexOf("EndHTML:") + "EndHTML:".Length, 10));
@@ -247,7 +247,7 @@ public class ClipboardUtilitiesTests
     [Fact]
     public void BuildCfHtmlTable_EscapesHtmlAndConvertsNewlinesToBreaks()
     {
-        string cfHtml = CfHtmlTableUtilities.BuildCfHtmlTable([["<b>A & B</b>", "line1\r\nline2"]]);
+        string cfHtml = CfHtmlTableUtilities.BuildCfHtmlTable(new[] {new[] {"<b>A & B</b>", "line1\r\nline2"}});
 
         string result = CfHtmlTableUtilities.ConvertHtmlToTabSeparated(cfHtml);
 

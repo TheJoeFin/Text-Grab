@@ -118,14 +118,14 @@ public class GrabTemplateExecutorTests
     [Fact]
     public void ValidateOutputTemplate_ValidTemplate_ReturnsNoIssues()
     {
-        List<string> issues = GrabTemplateExecutor.ValidateOutputTemplate("{1} {2}", [1, 2]);
+        List<string> issues = GrabTemplateExecutor.ValidateOutputTemplate("{1} {2}", new[] {1, 2});
         Assert.Empty(issues);
     }
 
     [Fact]
     public void ValidateOutputTemplate_OutOfRangeRegion_ReturnsIssue()
     {
-        List<string> issues = GrabTemplateExecutor.ValidateOutputTemplate("{3}", [1, 2]);
+        List<string> issues = GrabTemplateExecutor.ValidateOutputTemplate("{3}", new[] {1, 2});
         Assert.NotEmpty(issues);
         Assert.Contains(issues, i => i.Contains('3'));
     }
@@ -133,7 +133,7 @@ public class GrabTemplateExecutorTests
     [Fact]
     public void ValidateOutputTemplate_EmptyTemplate_ReturnsIssue()
     {
-        List<string> issues = GrabTemplateExecutor.ValidateOutputTemplate(string.Empty, [1]);
+        List<string> issues = GrabTemplateExecutor.ValidateOutputTemplate(string.Empty, new[] {1});
         Assert.NotEmpty(issues);
     }
 
@@ -141,7 +141,7 @@ public class GrabTemplateExecutorTests
     public void ValidateOutputTemplate_NoRegionsReferenced_ReturnsIssue()
     {
         // Template has no {N} references
-        List<string> issues = GrabTemplateExecutor.ValidateOutputTemplate("static text", [1, 2]);
+        List<string> issues = GrabTemplateExecutor.ValidateOutputTemplate("static text", new[] {1, 2});
         Assert.NotEmpty(issues);
     }
 
@@ -517,7 +517,7 @@ public class GrabTemplateExecutorTests
         List<string> issues = GrabTemplateExecutor.ValidateOutputTemplate(
             "{p:Email:first}",
             [],
-            ["Email"]);
+            new[] {"Email"});
 
         Assert.Empty(issues);
     }
@@ -528,7 +528,7 @@ public class GrabTemplateExecutorTests
         List<string> issues = GrabTemplateExecutor.ValidateOutputTemplate(
             "{p:Unknown Pattern:first}",
             [],
-            ["Email"]);
+            new[] {"Email"});
 
         Assert.NotEmpty(issues);
         Assert.Contains(issues, i => i.Contains("Unknown Pattern"));
@@ -540,7 +540,7 @@ public class GrabTemplateExecutorTests
         List<string> issues = GrabTemplateExecutor.ValidateOutputTemplate(
             "{p:Email:invalid_mode}",
             [],
-            ["Email"]);
+            new[] {"Email"});
 
         Assert.NotEmpty(issues);
         Assert.Contains(issues, i => i.Contains("invalid_mode"));

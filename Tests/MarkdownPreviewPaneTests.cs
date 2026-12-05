@@ -283,7 +283,7 @@ public class MarkdownPreviewPaneTests
 
         ActionRegistry registry = new();
         MarkdownPreviewPaneActions.RegisterAll(registry);
-        Assert.Equal(["textgrab.markdownPreview.goToSource"], registry.All.Select(descriptor => descriptor.Id));
+        Assert.Equal(new[] {"textgrab.markdownPreview.goToSource"}, registry.All.Select(descriptor => descriptor.Id));
     }
 
     [WpfFact]
@@ -763,10 +763,10 @@ public class MarkdownPreviewPaneTests
         {
             Root = new SplitNode(
                 DockOrientation.Horizontal,
-                [
+                new[] {
                     new DockChild(new PaneNode(PaneIds.Editor), 1, DockSizeUnit.Star),
                     new DockChild(new PaneNode(PaneIds.MarkdownPreview), 420, DockSizeUnit.Pixel, Collapsed: true),
-                ]),
+                }),
         };
 
         LayoutRenderer renderer = new(
@@ -812,7 +812,7 @@ public sealed class EditTextWindowMarkdownPreviewLayoutTests : IDisposable
     public EditTextWindowMarkdownPreviewLayoutTests()
     {
         AutomationProfile profile = AutomationProfile.TryCreate(
-            ["Text-Grab.exe"],
+            new[] {"Text-Grab.exe"},
             name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
             ?? throw new InvalidOperationException("Failed to create automation profile.");
         profileScope = AutomationProfile.OverrideCurrentForTests(profile);

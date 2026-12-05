@@ -120,10 +120,10 @@ public class FullscreenGrabFindOnScreenTests
     public void GetFindOnScreenRegion_UnionsAndPadsAllMatches()
     {
         System.Windows.Rect region = FullscreenGrab.GetFindOnScreenRegion(
-        [
+        new[] {
             new System.Windows.Rect(10, 20, 30, 10),
             new System.Windows.Rect(100, 80, 20, 10)
-        ]);
+        });
 
         Assert.Equal(new System.Windows.Rect(7, 17, 116, 76), region);
     }

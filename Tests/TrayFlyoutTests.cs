@@ -28,21 +28,21 @@ public class TrayFlyoutTests
     public void Merge_SortsNewestFirstAcrossSources()
     {
         List<TrayFlyoutItem> items = TrayFlyoutItemProvider.Merge(
-            [Text("edit-old", 30), Text("edit-new", 2)],
-            [Text("grab", 10)],
-            [File(@"C:\docs\report.txt", 5)],
+            new[] {Text("edit-old", 30), Text("edit-new", 2)},
+            new[] {Text("grab", 10)},
+            new[] {File(@"C:\docs\report.txt", 5)},
             TrayFlyoutSources.All);
 
-        Assert.Equal(["edit-new", "report.txt", "grab", "edit-old"], items.Select(i => i.Title));
+        Assert.Equal(new[] {"edit-new", "report.txt", "grab", "edit-old"}, items.Select(i => i.Title));
     }
 
     [Fact]
     public void Merge_SkipsDisabledSources()
     {
         List<TrayFlyoutItem> items = TrayFlyoutItemProvider.Merge(
-            [Text("edit", 1)],
-            [Text("grab", 2)],
-            [File(@"C:\docs\a.txt", 3)],
+            new[] {Text("edit", 1)},
+            new[] {Text("grab", 2)},
+            new[] {File(@"C:\docs\a.txt", 3)},
             TrayFlyoutSources.GrabFrames | TrayFlyoutSources.Files);
 
         Assert.DoesNotContain(items, i => i.Kind == TrayFlyoutItemKind.EditText);
@@ -80,7 +80,7 @@ public class TrayFlyoutTests
     public void Query_RequiresAllTermsAndIgnoresCase()
     {
         List<TrayFlyoutItem> items = TrayFlyoutItemProvider.Merge(
-            [Text("Invoice from ACME", 1), Text("Invoice from Globex", 2)],
+            new[] {Text("Invoice from ACME", 1), Text("Invoice from Globex", 2)},
             [],
             [],
             TrayFlyoutSources.All);
@@ -97,7 +97,7 @@ public class TrayFlyoutTests
         List<TrayFlyoutItem> items = TrayFlyoutItemProvider.Merge(
             [],
             [],
-            [File(@"C:\taxes\2025\return.pdf", 1)],
+            new[] {File(@"C:\taxes\2025\return.pdf", 1)},
             TrayFlyoutSources.All);
 
         Assert.Single(TrayFlyoutItemProvider.Query(items, "taxes", 20));

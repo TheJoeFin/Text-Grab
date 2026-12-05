@@ -81,7 +81,7 @@ public class EditTextWindowTocToggleTests
         Assert.Contains(PaneIds.Toc, EtwLayoutValidator.PaneIdsIn(window.CurrentLayout!.Root));
         Assert.True(bar.IsTocToggleChecked);
         TocPaneOf(window, out Text_Grab.Editing.Panes.TocPane? pane);
-        Assert.Equal(["Title"], pane!.Nodes.Select(node => node.Title));
+        Assert.Equal(new[] {"Title"}, pane!.Nodes.Select(node => node.Title));
 
         Click(bar);
         LayOut(window);

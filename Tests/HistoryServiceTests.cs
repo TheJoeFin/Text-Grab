@@ -125,7 +125,7 @@ public class HistoryServiceTests
         Assert.Same(newerPdf, Assert.Single(historyService.GetRecentPdfDocuments()));
         Assert.Equal(4, newerPdf.SourcePageIndex);
         Assert.True(historyService.HasAnyRecentGrabs());
-        Assert.Same(olderGrab, HistoryFileUtilities.GetMostRecentGrab([olderGrab, newerPdf]));
+        Assert.Same(olderGrab, HistoryFileUtilities.GetMostRecentGrab(new[] {olderGrab, newerPdf}));
     }
 
     [WpfFact]
@@ -133,7 +133,7 @@ public class HistoryServiceTests
     {
         string root = Path.Combine(Path.GetTempPath(), $"text-grab-recent-files-{Guid.NewGuid():N}");
         AutomationProfile profile = AutomationProfile.TryCreate(
-            ["Text-Grab.exe"],
+            new[] {"Text-Grab.exe"},
             name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
             ?? throw new InvalidOperationException("Failed to create automation profile.");
         bool originalUseHistory = AppUtilities.TextGrabSettings.UseHistory;
@@ -187,7 +187,7 @@ public class HistoryServiceTests
     {
         string root = Path.Combine(Path.GetTempPath(), $"text-grab-recent-files-{Guid.NewGuid():N}");
         AutomationProfile profile = AutomationProfile.TryCreate(
-            ["Text-Grab.exe"],
+            new[] {"Text-Grab.exe"},
             name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
             ?? throw new InvalidOperationException("Failed to create automation profile.");
         using IDisposable scope = AutomationProfile.OverrideCurrentForTests(profile);
@@ -225,7 +225,7 @@ public class HistoryServiceTests
     {
         string root = Path.Combine(Path.GetTempPath(), $"text-grab-recent-files-{Guid.NewGuid():N}");
         AutomationProfile profile = AutomationProfile.TryCreate(
-            ["Text-Grab.exe"],
+            new[] {"Text-Grab.exe"},
             name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
             ?? throw new InvalidOperationException("Failed to create automation profile.");
         using IDisposable scope = AutomationProfile.OverrideCurrentForTests(profile);
@@ -258,7 +258,7 @@ public class HistoryServiceTests
             SourceContentKind = OpenContentKind.PdfDocument,
         };
 
-        Assert.Null(HistoryFileUtilities.GetMostRecentGrab([pdf]));
+        Assert.Null(HistoryFileUtilities.GetMostRecentGrab(new[] {pdf}));
     }
 
     [Fact]
@@ -316,7 +316,7 @@ public class HistoryServiceTests
 
         string root = Path.Combine(Path.GetTempPath(), $"text-grab-history-borders-{Guid.NewGuid():N}");
         AutomationProfile profile = AutomationProfile.TryCreate(
-            ["Text-Grab.exe"],
+            new[] {"Text-Grab.exe"},
             name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
             ?? throw new InvalidOperationException("Failed to create automation profile.");
         Settings settings = new() { EnableFileBackedManagedSettings = fileBackedSettings };
@@ -443,7 +443,7 @@ public class HistoryServiceTests
     {
         string root = Path.Combine(Path.GetTempPath(), $"text-grab-history-update-{Guid.NewGuid():N}");
         AutomationProfile profile = AutomationProfile.TryCreate(
-            ["Text-Grab.exe"],
+            new[] {"Text-Grab.exe"},
             name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
             ?? throw new InvalidOperationException("Failed to create automation profile.");
         bool originalUseHistory = AppUtilities.TextGrabSettings.UseHistory;

@@ -16,7 +16,7 @@ public class RepeatedPageElementDetectorTests
             Word("Corp", 110, 40),
             Word("Body", 60, 200));
 
-        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements([page]);
+        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements(new[] {page});
 
         Assert.Single(ignored);
         Assert.Empty(ignored[0]);
@@ -36,7 +36,7 @@ public class RepeatedPageElementDetectorTests
             Word("Costs", 60, 200),
             Word("fell", 130, 200));
 
-        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements([page1, page2]);
+        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements(new[] {page1, page2});
 
         Assert.Equal(new HashSet<int> { 0, 1 }, ignored[0]);
         Assert.Equal(new HashSet<int> { 0, 1 }, ignored[1]);
@@ -64,7 +64,7 @@ public class RepeatedPageElementDetectorTests
             Word("of", 445, 1050),
             Word("12", 470, 1050));
 
-        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements([page1, page2, page3]);
+        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements(new[] {page1, page2, page3});
 
         foreach (HashSet<int> pageIgnored in ignored)
             Assert.Equal(new HashSet<int> { 1, 2, 3, 4 }, pageIgnored);
@@ -86,7 +86,7 @@ public class RepeatedPageElementDetectorTests
             Word("Gadget", 60, 118),
             Word("7", 300, 118));
 
-        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements([page1, page2]);
+        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements(new[] {page1, page2});
 
         Assert.Empty(ignored[0]);
         Assert.Empty(ignored[1]);
@@ -106,7 +106,7 @@ public class RepeatedPageElementDetectorTests
             Word("2", 60, 118), Word("75", 300, 118),
             Word("Gadget", 60, 136), Word("7", 300, 136));
 
-        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements([page1, page2]);
+        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements(new[] {page1, page2});
 
         Assert.Empty(ignored[0]);
         Assert.Empty(ignored[1]);
@@ -118,7 +118,7 @@ public class RepeatedPageElementDetectorTests
         PageTextSnapshot page1 = Page(Word("Total", 60, 550), Word("Body", 60, 300));
         PageTextSnapshot page2 = Page(Word("Total", 60, 550), Word("Other", 60, 300));
 
-        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements([page1, page2]);
+        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements(new[] {page1, page2});
 
         Assert.Empty(ignored[0]);
         Assert.Empty(ignored[1]);
@@ -130,7 +130,7 @@ public class RepeatedPageElementDetectorTests
         PageTextSnapshot page1 = Page(Word("Chapter One", 60, 40, width: 120), Word("Body", 60, 300));
         PageTextSnapshot page2 = Page(Word("Appendix B", 60, 40, width: 120), Word("More", 60, 300));
 
-        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements([page1, page2]);
+        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements(new[] {page1, page2});
 
         Assert.Empty(ignored[0]);
         Assert.Empty(ignored[1]);
@@ -142,7 +142,7 @@ public class RepeatedPageElementDetectorTests
         PageTextSnapshot page1 = Page(Word("Acme", 60, 40), Word("Body", 60, 300));
         PageTextSnapshot page2 = Page(Word("Acme", 600, 40), Word("More", 60, 300));
 
-        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements([page1, page2]);
+        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements(new[] {page1, page2});
 
         Assert.Empty(ignored[0]);
         Assert.Empty(ignored[1]);
@@ -154,7 +154,7 @@ public class RepeatedPageElementDetectorTests
         PageTextSnapshot page1 = Page(Word("Confidential", 60, 40, width: 110), Word("Body", 60, 300));
         PageTextSnapshot page2 = Page(Word("Confidentia1", 60, 40, width: 110), Word("More", 60, 300));
 
-        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements([page1, page2]);
+        List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements(new[] {page1, page2});
 
         Assert.Equal(new HashSet<int> { 0 }, ignored[0]);
         Assert.Equal(new HashSet<int> { 0 }, ignored[1]);
@@ -172,7 +172,7 @@ public class RepeatedPageElementDetectorTests
         PageTextSnapshot without5 = Page(Word("E", 60, 300));
 
         List<HashSet<int>> ignored = RepeatedPageElementDetector.FindRepeatedHeaderFooterElements(
-            [withHeader1, withHeader2, without3, withHeader4, without5]);
+            new[] {withHeader1, withHeader2, without3, withHeader4, without5});
 
         Assert.Equal(new HashSet<int> { 0 }, ignored[0]);
         Assert.Equal(new HashSet<int> { 0 }, ignored[1]);

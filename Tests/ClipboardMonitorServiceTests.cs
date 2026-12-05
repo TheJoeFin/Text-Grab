@@ -159,7 +159,7 @@ public class ClipboardMonitorServiceTests
         Copy("second");
 
         Assert.Equal(2, _rawChanges);
-        Assert.Equal(["first", "second"], _triggered.Select(p => p.Text));
+        Assert.Equal(new[] {"first", "second"}, _triggered.Select(p => p.Text));
     }
 
     [Fact]

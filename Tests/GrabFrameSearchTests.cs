@@ -9,7 +9,7 @@ public class GrabFrameSearchTests
     {
         (string text, IReadOnlyList<(int SourceIndex, int Start, int Length)> segments) =
             GrabFrame.BuildSearchText(
-                [("555", 20), ("Call", 0), ("1234", 40)],
+                new (string Text, double Left)[] { ("555", 20), ("Call", 0), ("1234", 40) },
                 isSpaceJoining: true,
                 isRightToLeft: false);
 
@@ -33,7 +33,7 @@ public class GrabFrameSearchTests
     public void BuildSearchText_UsesRightToLeftVisualOrder()
     {
         (string text, _) = GrabFrame.BuildSearchText(
-            [("right", 100), ("left", 0)],
+            new (string Text, double Left)[] { ("right", 100), ("left", 0) },
             isSpaceJoining: true,
             isRightToLeft: true);
 

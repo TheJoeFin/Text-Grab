@@ -115,7 +115,7 @@ public class FilesIoTests
         {
             IReadOnlyList<string> paths = App.GetDroppedFilePaths(dataObject);
 
-            Assert.Equal([firstPath, secondPath], paths);
+            Assert.Equal(new[] {firstPath, secondPath}, paths);
         }
         finally
         {

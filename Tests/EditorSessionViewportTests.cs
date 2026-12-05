@@ -167,7 +167,7 @@ public class EditorSessionViewportTests
         grid.SelectedCells.Add(new DataGridCellInfo(grid.Items[0], grid.Columns[1]));
         grid.SelectedCells.Add(new DataGridCellInfo(grid.Items[1], grid.Columns[1]));
         DoEvents();
-        Assert.Equal([1.5, 2], window.Session.SelectedCellNumbers);
+        Assert.Equal(new[] {1.5, 2}, window.Session.SelectedCellNumbers);
 
         grid.SelectedCells.Clear();
         grid.SelectedCells.Add(new DataGridCellInfo(grid.Items[2], grid.Columns[1]));

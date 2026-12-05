@@ -307,8 +307,8 @@ public sealed class EditTextWindowLayoutPickerTests : IDisposable
         Dictionary<string, MenuItem> byId = layouts.Items.OfType<MenuItem>()
             .Where(item => System.Windows.Automation.AutomationProperties.GetAutomationId(item).StartsWith("EditText.Menu.Layouts.Item.", StringComparison.Ordinal))
             .ToDictionary(item => System.Windows.Automation.AutomationProperties.GetAutomationId(item)["EditText.Menu.Layouts.Item.".Length..]);
-        Assert.Equal(["classic", "explorer", "markdown-preview", "mermaid", "my-layout"], byId.Keys.Order(StringComparer.Ordinal));
-        Assert.Equal(["explorer"], byId.Where(pair => pair.Value.IsChecked).Select(pair => pair.Key));
+        Assert.Equal(new[] {"classic", "explorer", "markdown-preview", "mermaid", "my-layout"}, byId.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(new[] {"explorer"}, byId.Where(pair => pair.Value.IsChecked).Select(pair => pair.Key));
         Assert.Equal("Explorer", byId["explorer"].Header);
     }
 
@@ -340,9 +340,9 @@ public sealed class EditTextWindowLayoutPickerTests : IDisposable
         Assert.True(read.Succeeded, read.Error);
         Assert.Equal("Wide Recent", read.Layout!.Name);
         Assert.Equal(LayoutIds.Classic, read.Layout.BasedOn);
-        Assert.Equal([PaneIds.Recent, PaneIds.Editor, PaneIds.Calc], EtwLayoutValidator.PaneIdsIn(read.Layout.Root));
+        Assert.Equal(new[] {PaneIds.Recent, PaneIds.Editor, PaneIds.Calc}, EtwLayoutValidator.PaneIdsIn(read.Layout.Root));
         Assert.Equal("wide-recent", window.LayoutId);
-        Assert.Equal(["classic", "explorer", "markdown-preview", "mermaid", "wide-recent"],
+        Assert.Equal(new[] {"classic", "explorer", "markdown-preview", "mermaid", "wide-recent"},
             (await store.ListAsync(TestContext.Current.CancellationToken)).Select(summary => summary.Id).Order(StringComparer.Ordinal));
     }
 

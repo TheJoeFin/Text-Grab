@@ -16,11 +16,11 @@ public class FoldStateTests
         int two = Offset(Sample, "    {\n        y");
         int whole = Offset(Sample, "{\n    void One");
 
-        FoldSnapshot captured = FoldState.Capture(Sample, [one, two]);
+        FoldSnapshot captured = FoldState.Capture(Sample, new[] {one, two});
 
-        IReadOnlyList<int> matched = FoldState.Match(captured, Sample, [whole, one, two]);
+        IReadOnlyList<int> matched = FoldState.Match(captured, Sample, new[] {whole, one, two});
 
-        Assert.Equal([one, two], matched.Order());
+        Assert.Equal(new[] {one, two}, matched.Order());
     }
 
     [Fact]
@@ -28,16 +28,16 @@ public class FoldStateTests
     {
         int one = Offset(Sample, "    {\n        x");
         int two = Offset(Sample, "    {\n        y");
-        FoldSnapshot captured = FoldState.Capture(Sample, [one, two]);
+        FoldSnapshot captured = FoldState.Capture(Sample, new[] {one, two});
 
         // A new method added above shifts every region down by several lines.
         string edited = Sample.Replace("class A\n{\n", "class A\n{\n    int a;\n    int b;\n    int c;\n");
         int editedOne = Offset(edited, "    {\n        x");
         int editedTwo = Offset(edited, "    {\n        y");
 
-        IReadOnlyList<int> matched = FoldState.Match(captured, edited, [editedOne, editedTwo]);
+        IReadOnlyList<int> matched = FoldState.Match(captured, edited, new[] {editedOne, editedTwo});
 
-        Assert.Equal([editedOne, editedTwo], matched.Order());
+        Assert.Equal(new[] {editedOne, editedTwo}, matched.Order());
     }
 
     [Fact]
@@ -45,15 +45,15 @@ public class FoldStateTests
     {
         int one = Offset(Sample, "    {\n        x");
         int two = Offset(Sample, "    {\n        y");
-        FoldSnapshot captured = FoldState.Capture(Sample, [one, two]);
+        FoldSnapshot captured = FoldState.Capture(Sample, new[] {one, two});
 
         string edited = Sample.Replace("void Two()", "void Renamed()");
         int editedOne = Offset(edited, "    {\n        x");
         int editedTwo = Offset(edited, "    {\n        y");
 
-        IReadOnlyList<int> matched = FoldState.Match(captured, edited, [editedOne, editedTwo]);
+        IReadOnlyList<int> matched = FoldState.Match(captured, edited, new[] {editedOne, editedTwo});
 
-        Assert.Equal([editedOne], matched);
+        Assert.Equal(new[] {editedOne}, matched);
     }
 
     [Fact]
@@ -62,12 +62,12 @@ public class FoldStateTests
         // Two identical "{" lines under different signatures: only the one under "One()" was folded,
         // and it's still found after the methods swap places.
         string text = "void One()\n{\n    a();\n}\nvoid Two()\n{\n    b();\n}\n";
-        FoldSnapshot captured = FoldState.Capture(text, [Offset(text, "{\n    a")]);
+        FoldSnapshot captured = FoldState.Capture(text, new[] {Offset(text, "{\n    a")});
 
         string edited = "void Two()\n{\n    b();\n}\n" + text.Replace("void Two()\n{\n    b();\n}\n", "");
-        IReadOnlyList<int> matched = FoldState.Match(captured, edited, [Offset(edited, "{\n    b"), Offset(edited, "{\n    a")]);
+        IReadOnlyList<int> matched = FoldState.Match(captured, edited, new[] {Offset(edited, "{\n    b"), Offset(edited, "{\n    a")});
 
-        Assert.Equal([Offset(edited, "{\n    a")], matched);
+        Assert.Equal(new[] {Offset(edited, "{\n    a")}, matched);
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public class FoldStateTests
     {
         FoldSnapshot captured = FoldState.Capture(Sample, []);
 
-        Assert.Empty(FoldState.Match(captured, Sample, [Offset(Sample, "{")]));
+        Assert.Empty(FoldState.Match(captured, Sample, new[] {Offset(Sample, "{")}));
     }
 
     [Fact]

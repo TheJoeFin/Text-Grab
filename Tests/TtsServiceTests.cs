@@ -28,12 +28,12 @@ public class TtsServiceTests
         engine.ReleaseFirst.TrySetResult();
         await engine.SecondStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        Assert.Equal([true], busyEvents);
+        Assert.Equal(new[] {true}, busyEvents);
 
         engine.ReleaseSecond.TrySetResult();
         await idle.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        Assert.Equal([true, false], busyEvents);
+        Assert.Equal(new[] {true, false}, busyEvents);
     }
 
     private sealed class ControlledTtsEngine : ITtsEngine

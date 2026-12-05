@@ -9,20 +9,20 @@ public class GrabPageRangeDialogTests
     [Fact]
     public void FilterByParity_All_KeepsEverything()
     {
-        Assert.Equal([2, 3, 4, 5], GrabPageRangeDialog.FilterByParity([2, 3, 4, 5], GrabPageParity.All));
+        Assert.Equal([2, 3, 4, 5], GrabPageRangeDialog.FilterByParity(new[] {2, 3, 4, 5}, GrabPageParity.All));
     }
 
     [Fact]
     public void FilterByParity_OddOnly_UsesPrintedPageNumbers()
     {
         // Indices 0..5 are pages 1..6; odd pages are 1, 3, 5 → indices 0, 2, 4.
-        Assert.Equal([0, 2, 4], GrabPageRangeDialog.FilterByParity([0, 1, 2, 3, 4, 5], GrabPageParity.OddOnly));
+        Assert.Equal([0, 2, 4], GrabPageRangeDialog.FilterByParity(new[] {0, 1, 2, 3, 4, 5}, GrabPageParity.OddOnly));
     }
 
     [Fact]
     public void FilterByParity_EvenOnly_UsesPrintedPageNumbers()
     {
-        Assert.Equal([1, 3, 5], GrabPageRangeDialog.FilterByParity([0, 1, 2, 3, 4, 5], GrabPageParity.EvenOnly));
+        Assert.Equal([1, 3, 5], GrabPageRangeDialog.FilterByParity(new[] {0, 1, 2, 3, 4, 5}, GrabPageParity.EvenOnly));
     }
 
     [Fact]

@@ -381,7 +381,7 @@ public class MermaidPaneTests
         ActionRegistry registry = new();
         MermaidPaneActions.RegisterAll(registry);
         Assert.Equal(
-            ["textgrab.mermaid.copyImage", "textgrab.mermaid.exportPng", "textgrab.mermaid.exportSvg", "textgrab.mermaid.openFullScreen"],
+            new[] {"textgrab.mermaid.copyImage", "textgrab.mermaid.exportPng", "textgrab.mermaid.exportSvg", "textgrab.mermaid.openFullScreen"},
             registry.All.Select(descriptor => descriptor.Id).Order(StringComparer.Ordinal));
     }
 
@@ -772,7 +772,7 @@ public class MermaidPaneTests
         await WaitUntilAsync(() => pane.ViewModel.HasDiagram);
 
         Assert.Equal(
-            ["Open diagram full screen", "Export diagram as SVG", "Export diagram as PNG", "Copy diagram image"],
+            new[] {"Open diagram full screen", "Export diagram as SVG", "Export diagram as PNG", "Copy diagram image"},
             pane.GetPaletteCommands().Select(command => command.Name));
 
         pane.Detach();
@@ -925,10 +925,10 @@ public class MermaidPaneTests
         {
             Root = new SplitNode(
                 DockOrientation.Horizontal,
-                [
+                new[] {
                     new DockChild(new PaneNode(PaneIds.Editor), 1, DockSizeUnit.Star),
                     new DockChild(new PaneNode(PaneIds.Mermaid), 420, DockSizeUnit.Pixel, Collapsed: true),
-                ]),
+                }),
         };
 
         LayoutRenderer renderer = new(

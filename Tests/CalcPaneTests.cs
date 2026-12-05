@@ -138,7 +138,7 @@ public class CalcPaneTests : IDisposable
 
         window.SetCalcPaneOpen(true);
         Assert.Equal(
-            [("Copy All Results", "Calculations"), ("Calculation Pane Help", "Calculations")],
+            new[] {("Copy All Results", "Calculations"), ("Calculation Pane Help", "Calculations")},
             pane.GetPaletteCommands().Select(command => (command.Name, command.Group)));
 
         window.SetCalcPaneOpen(false);
@@ -177,7 +177,7 @@ public class CalcPaneTests : IDisposable
 
         await window.EvaluateCalcPaneAsync();
 
-        Assert.Equal(["4"], ResultsBoxes(window).Select(box => box.Text));
+        Assert.Equal(new[] {"4"}, ResultsBoxes(window).Select(box => box.Text));
     }
 
     // ---- Attach and Detach ----

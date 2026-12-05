@@ -219,7 +219,7 @@ public class AutomationSettingsProviderTests
         {
             string root = Path.Combine(Path.GetTempPath(), $"tg-ui-tests-{Guid.NewGuid():N}");
             AutomationProfile profile = AutomationProfile.TryCreate(
-                ["Text-Grab.exe"],
+                new[] {"Text-Grab.exe"},
                 name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
                 ?? throw new InvalidOperationException("Failed to create automation profile for test.");
 

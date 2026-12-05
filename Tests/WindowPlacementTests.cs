@@ -308,7 +308,7 @@ public class WindowPlacementTests
     {
         string root = Path.Combine(Path.GetTempPath(), $"text-grab-placement-{Guid.NewGuid():N}");
         AutomationProfile profile = AutomationProfile.TryCreate(
-            ["Text-Grab.exe"],
+            new[] {"Text-Grab.exe"},
             name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
             ?? throw new InvalidOperationException("Failed to create automation profile.");
         using IDisposable scope = AutomationProfile.OverrideCurrentForTests(profile);

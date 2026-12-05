@@ -50,12 +50,12 @@ public class FreeformCaptureUtilitiesTests
 
         using Bitmap maskedBitmap = BitmapMaskUtilities.CreateMaskedBitmap(
             sourceBitmap,
-            [
+            new[] {
                 new PointF(2, 2),
                 new PointF(7, 2),
                 new PointF(7, 7),
                 new PointF(2, 7)
-            ]);
+            });
 
         Assert.Equal(System.Drawing.Color.Gray.ToArgb(), maskedBitmap.GetPixel(0, 0).ToArgb());
         Assert.Equal(System.Drawing.Color.Black.ToArgb(), maskedBitmap.GetPixel(4, 4).ToArgb());

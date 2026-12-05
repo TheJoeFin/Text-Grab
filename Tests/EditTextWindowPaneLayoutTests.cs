@@ -60,7 +60,7 @@ public class EditTextWindowPaneLayoutTests
         DockingManager manager = Assert.IsType<DockingManager>(PaneHost(window));
         Assert.Equal(3, WpfGrid.GetRow(manager));
         Assert.Equal(LayoutIds.Classic, window.LayoutId);
-        Assert.Equal([PaneIds.Editor, PaneIds.Calc], EtwLayoutValidator.PaneIdsIn(window.CurrentLayout!.Root));
+        Assert.Equal(new[] {PaneIds.Editor, PaneIds.Calc}, EtwLayoutValidator.PaneIdsIn(window.CurrentLayout!.Root));
 
         // The four editors and the bookmark moved into the layout's document as one unit, and the
         // hand-written grid, with its column, splitter and shadow, left the window.
@@ -193,17 +193,17 @@ public class EditTextWindowPaneLayoutTests
             "nested-split",
             "Nested split",
             new SplitNode(DockOrientation.Horizontal,
-            [
+            new[] {
                 new DockChild(new PaneNode(PaneIds.Editor), 1, DockSizeUnit.Star),
                 new DockChild(
                     new SplitNode(DockOrientation.Vertical,
-                    [
+                    new[] {
                         new DockChild(new PaneNode(PaneIds.Calc), 1, DockSizeUnit.Star),
                         new DockChild(new PaneNode(PaneIds.MarkdownPreview), 1, DockSizeUnit.Star),
-                    ]),
+                    }),
                     1,
                     DockSizeUnit.Star),
-            ]));
+            }));
         Assert.Null(window.ApplyLayout(nested));
         LayOut(window);
 
@@ -368,10 +368,10 @@ public class EditTextWindowPaneLayoutTests
         {
             Id = "telescope",
             Root = new SplitNode(DockOrientation.Horizontal,
-            [
+            new[] {
                 new DockChild(new PaneNode(PaneIds.Editor), 1, DockSizeUnit.Star),
                 new DockChild(new PaneNode("textgrab.pane.telescope"), 200, DockSizeUnit.Pixel),
-            ]),
+            }),
         };
 
         string? problem = window.ApplyLayout(unknown);
@@ -403,10 +403,10 @@ public class EditTextWindowPaneLayoutTests
         {
             Id = "zero",
             Root = new SplitNode(DockOrientation.Horizontal,
-            [
+            new[] {
                 new DockChild(new PaneNode(PaneIds.Editor), double.NaN, DockSizeUnit.Star),
                 new DockChild(new PaneNode(PaneIds.Calc), -40, DockSizeUnit.Pixel),
-            ]),
+            }),
         };
 
         Assert.Null(window.ApplyLayout(broken));

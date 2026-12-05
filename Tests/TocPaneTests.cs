@@ -86,8 +86,8 @@ public class TocPaneTests
         TocPane pane = AttachedPane(session);
 
         Assert.Equal(2, pane.Nodes.Count);
-        Assert.Equal(["Intro", "Reference"], pane.Nodes.Select(node => node.Title));
-        Assert.Equal(["Setup", "Usage"], pane.Nodes[0].Children.Select(node => node.Title));
+        Assert.Equal(new[] {"Intro", "Reference"}, pane.Nodes.Select(node => node.Title));
+        Assert.Equal(new[] {"Setup", "Usage"}, pane.Nodes[0].Children.Select(node => node.Title));
         Assert.Equal(Visibility.Collapsed, pane.Placeholder.Visibility);
         pane.Detach();
     }
@@ -125,7 +125,7 @@ public class TocPaneTests
         pane.Refresh();
 
         Assert.NotSame(tree, pane.TreeControl.ItemsSource);
-        Assert.Equal(["Setup", "Using it"], pane.Nodes[0].Children.Select(node => node.Title));
+        Assert.Equal(new[] {"Setup", "Using it"}, pane.Nodes[0].Children.Select(node => node.Title));
         pane.Detach();
     }
 

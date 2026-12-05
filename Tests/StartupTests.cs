@@ -122,7 +122,7 @@ public class StartupTests
     [Fact]
     public void ParseStartupArguments_IgnoresFlagsWhenSelectingPrimaryArgument()
     {
-        App.StartupArguments startupArguments = App.ParseStartupArguments(["--windowless", "Settings"]);
+        App.StartupArguments startupArguments = App.ParseStartupArguments(new[] {"--windowless", "Settings"});
 
         Assert.True(startupArguments.IsQuiet);
         Assert.Equal("Settings", startupArguments.PrimaryArgument);
@@ -150,7 +150,7 @@ public class StartupTests
 
         try
         {
-            App.StartupArguments startupArguments = App.ParseStartupArguments(["--GRABFRAME", tempFilePath]);
+            App.StartupArguments startupArguments = App.ParseStartupArguments(new[] {"--GRABFRAME", tempFilePath});
 
             Assert.True(startupArguments.OpenInGrabFrame);
             Assert.Equal(tempFilePath, startupArguments.PrimaryArgument);

@@ -85,11 +85,11 @@ public class FullscreenGrabPostGrabActionTests
         };
 
         Dictionary<string, bool> snapshot = FullscreenGrab.BuildPostGrabActionSnapshot(
-            [
+            new[] {
                 new MenuItem { Tag = regularAction, IsCheckable = true, IsChecked = true },
                 new MenuItem { Tag = firstTemplate, IsCheckable = true, IsChecked = true },
                 new MenuItem { Tag = secondTemplate, IsCheckable = true, IsChecked = false }
-            ],
+            },
             FullscreenGrab.GetPostGrabActionKey(secondTemplate),
             true);
 

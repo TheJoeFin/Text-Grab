@@ -12,7 +12,7 @@ namespace Tests;
 /// </summary>
 public class HotkeyDispatchTests
 {
-    public static TheoryData<ShortcutKeyActions, string?> ExpectedHandlers => new()
+    public static TheoryData<ShortcutKeyActions, string?> ExpectedHandlers { get; } = new()
     {
         { ShortcutKeyActions.None, null },
         { ShortcutKeyActions.Settings, null },

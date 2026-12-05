@@ -198,7 +198,11 @@ REVENUES OVERY(UNDER) EXPENDITURES	$9,749	$0	$9,749	N/A";
         string languageFileDataName = TesseractGitHubFileDownloader.tesseractTrainedDataFileNames[new Random().Next(length)];
         string tempFilePath = Path.Combine(Path.GetTempPath(), languageFileDataName);
 
-        await fileDownloader.DownloadFileAsync(languageFileDataName, tempFilePath);
+        await fileDownloader.DownloadFileAsync(
+            languageFileDataName,
+            tempFilePath,
+            null,
+            TestContext.Current.CancellationToken);
 
         Assert.True(File.Exists(tempFilePath));
         Assert.True(new FileInfo(tempFilePath).Length > 0);
