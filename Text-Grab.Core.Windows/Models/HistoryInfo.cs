@@ -67,8 +67,27 @@ public class HistoryInfo : IEquatable<HistoryInfo>
 
     public EtwEditorMode EditorMode { get; set; } = EtwEditorMode.Text;
 
+    /// <summary>
+    /// The code editor's highlighting language when <see cref="EditorMode"/> is <see cref="EtwEditorMode.Code"/>,
+    /// or "" for plain text. Null when no language was chosen, so restoring detects one.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CodeLanguage { get; set; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? EditTextTableDocumentJson { get; set; }
+
+    /// <summary>The source file extension for an Edit Text history snapshot, when it had a file.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BottomBarFileExtension { get; set; }
+
+    /// <summary>
+    /// The Edit Text Window layout the item was saved with (v5 E4a), or null for Classic. A plain string,
+    /// never an enum, and omitted when null: a build that does not know layouts ignores it, and a history
+    /// file written without layouts reads as Classic.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LayoutId { get; set; }
 
     [JsonIgnore]
     public ILanguage OcrLanguage

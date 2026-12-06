@@ -7,6 +7,7 @@
     xmlns:local="clr-namespace:Text_Grab"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    xmlns:utils="clr-namespace:Text_Grab.Utilities"
     Title="Edit Text"
     Width="800"
     Height="500"
@@ -17,6 +18,7 @@
     Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
     Closed="Window_Closed"
     Closing="Window_Closing"
+    Deactivated="EditTextWindow_Deactivated"
     Foreground="{DynamicResource TextFillColorPrimaryBrush}"
     Initialized="Window_Initialized"
     Loaded="Window_Loaded"
@@ -80,6 +82,41 @@
             <MenuItem Command="ApplicationCommands.Paste" />
             <Separator />
             <MenuItem Command="ApplicationCommands.SelectAll" />
+        </ContextMenu>
+        <ContextMenu x:Key="CodeContextMenu" Opened="CodeContextMenu_Opened">
+            <MenuItem Command="ApplicationCommands.Undo" />
+            <MenuItem Command="ApplicationCommands.Redo" />
+            <Separator />
+            <MenuItem Command="ApplicationCommands.Cut" />
+            <MenuItem Command="ApplicationCommands.Copy" />
+            <MenuItem Command="ApplicationCommands.Paste" />
+            <MenuItem
+                Command="{x:Static local:EditTextWindow.OcrPasteCommand}"
+                Header="OCR Paste"
+                InputGestureText="Ctrl + Shift + V" />
+            <Separator />
+            <MenuItem
+                Command="{x:Static local:EditTextWindow.IsolateSelectionCmd}"
+                Header="Isolate Selected Text"
+                InputGestureText="Ctrl + I" />
+            <MenuItem
+                Click="SelectLineMenuItem_Click"
+                Header="Select Line"
+                InputGestureText="Ctrl + L" />
+            <MenuItem Command="ApplicationCommands.SelectAll" />
+            <MenuItem
+                Command="{x:Static local:EditTextWindow.ToggleCaseCmd}"
+                Header="Toggle Case"
+                InputGestureText="Shift + F3" />
+            <Separator />
+            <MenuItem
+                Click="MoveLineUpMenuItem_Click"
+                Header="Move Selection Up"
+                InputGestureText="Alt + Up" />
+            <MenuItem
+                Click="MoveLineDownMenuItem_Click"
+                Header="Move Selection Down"
+                InputGestureText="Alt + Down" />
         </ContextMenu>
         <ContextMenu x:Key="SpreadsheetContextMenu" Opened="SpreadsheetContextMenu_Opened">
             <MenuItem Click="AddSpreadsheetRowMenuItem_Click" Header="Add Row Below" />
@@ -182,9 +219,18 @@
             CanExecute="CanSearchSelectionExecute"
             Command="{x:Static local:EditTextWindow.DefaultWebSearchCmd}"
             Executed="DefaultWebSearchExecuted" />
+        <CommandBinding
+            CanExecute="ReadAloudCanExecute"
+            Command="{x:Static local:EditTextWindow.ReadAloudCmd}"
+            Executed="ReadAloudExecuted" />
+        <CommandBinding
+            CanExecute="StopSpeakingCanExecute"
+            Command="{x:Static local:EditTextWindow.StopSpeakingCmd}"
+            Executed="StopSpeakingExecuted" />
     </Window.CommandBindings>
     <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <Grid.RowDefinitions>
+            <RowDefinition Height="auto" />
             <RowDefinition Height="auto" />
             <RowDefinition Height="auto" />
             <RowDefinition Height="*" />
@@ -204,6 +250,7 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Menu
+                x:Name="EditorMenu"
                 Grid.Column="0"
                 ClipToBounds="True"
                 IsMainMenu="True">
@@ -219,7 +266,7 @@
                         InputGestureText="Ctrl + O" />
                     <MenuItem x:Name="OpenRecentMenuItem" Header="Recent" />
                     <MenuItem x:Name="OpenRecentGrabsMenuItem" Header="Recent Grabs" />
-                    <MenuItem x:Name="OpenRecentPdfsMenuItem" Header="Recent PDFs" />
+                    <MenuItem x:Name="OpenRecentPdfsMenuItem" Header="Recent Files" />
                     <MenuItem
                         x:Name="SaveFileMenuItem"
                         AutomationProperties.AutomationId="EditText.Menu.Save"
@@ -278,7 +325,8 @@
                         x:Name="SingleLineMenuItem"
                         AutomationProperties.AutomationId="EditText.Menu.SingleLine"
                         Command="{x:Static local:EditTextWindow.SingleLineCmd}"
-                        Header="Make _Single Line" />
+                        Header="Make _Single Line"
+                        local:EditTextWindow.PaletteActionId="textgrab.text.makeSingleLine" />
                     <MenuItem
                         x:Name="JoinLinesMenuItem"
                         AutomationProperties.AutomationId="EditText.Menu.JoinLines"
@@ -287,24 +335,29 @@
                     <MenuItem
                         x:Name="_TrimEachLineMenuItem"
                         Click="TrimEachLineMenuItem_Click"
-                        Header="_Trim Each Line" />
+                        Header="_Trim Each Line"
+                        local:EditTextWindow.PaletteActionId="textgrab.text.trimLines" />
                     <MenuItem
                         x:Name="CleanUpTextMenuItem"
                         AutomationProperties.AutomationId="EditText.Menu.CleanUpText"
                         Click="CleanUpText_Click"
-                        Header="Clean _Up Text" />
+                        Header="Clean _Up Text"
+                        local:EditTextWindow.PaletteActionId="textgrab.text.cleanUp" />
                     <MenuItem
                         x:Name="TryToNumberMenuItem"
                         Click="TryToNumberMenuItem_Click"
-                        Header="Try To Make _Numbers" />
+                        Header="Try To Make _Numbers"
+                        local:EditTextWindow.PaletteActionId="textgrab.text.tryMakeNumbers" />
                     <MenuItem
                         x:Name="TryToAlphaMenuItem"
                         Click="TryToAlphaMenuItem_Click"
-                        Header="Try To Make _Letters" />
+                        Header="Try To Make _Letters"
+                        local:EditTextWindow.PaletteActionId="textgrab.text.tryMakeLetters" />
                     <MenuItem
                         x:Name="CorrectGuid"
                         Click="CorrectGuid_Click"
-                        Header="Correct Common _GUID/UUID Errors" />
+                        Header="Correct Common _GUID/UUID Errors"
+                        local:EditTextWindow.PaletteActionId="textgrab.text.correctGuidErrors" />
                     <MenuItem
                         x:Name="ToggleCaseMenuItem"
                         Command="{x:Static local:EditTextWindow.ToggleCaseCmd}"
@@ -313,25 +366,30 @@
                     <MenuItem
                         x:Name="RemoveDuplicateLines"
                         Click="RemoveDuplicateLines_Click"
-                        Header="Remove Duplicate Lines" />
+                        Header="Remove Duplicate Lines"
+                        local:EditTextWindow.PaletteActionId="textgrab.text.removeDuplicateLines" />
                     <MenuItem
                         x:Name="ShuffleLinesMenuItem"
                         Click="ShuffleLinesMenuItem_Click"
-                        Header="_Shuffle Lines" />
+                        Header="_Shuffle Lines"
+                        local:EditTextWindow.PaletteActionId="textgrab.text.shuffleLines" />
                     <MenuItem
                         x:Name="ReplaceReservedCharsMenuItem"
                         Command="{x:Static local:EditTextWindow.ReplaceReservedCmd}"
                         Header="_Replace Reserved Characters"
-                        InputGestureText="Ctrl + R" />
+                        InputGestureText="Ctrl + R"
+                        local:EditTextWindow.PaletteActionId="textgrab.text.replaceReservedCharacters" />
                     <MenuItem
                         x:Name="UnStackMenuItem"
                         Command="{x:Static local:EditTextWindow.UnstackCmd}"
                         Header="_Unstack Text (Select Top Row)"
-                        InputGestureText="Ctrl + U" />
+                        InputGestureText="Ctrl + U"
+                        local:EditTextWindow.PaletteActionId="textgrab.text.unstack" />
                     <MenuItem
                         x:Name="UnStackGroupMenuItem"
                         Command="{x:Static local:EditTextWindow.UnstackGroupCmd}"
-                        Header="_Unstack Text (Select First Column)" />
+                        Header="_Unstack Text (Select First Column)"
+                        local:EditTextWindow.PaletteActionId="textgrab.text.unstackGroups" />
                     <MenuItem
                         x:Name="AddRemoveAtMenuItem"
                         AutomationProperties.AutomationId="EditText.Menu.AddRemoveLimit"
@@ -343,16 +401,28 @@
                             x:Name="ApplyGrabTemplateMenuItem"
                             Header="Grab Templates"
                             Visibility="Collapsed" />
-                        <MenuItem x:Name="ApplyPatternMenuItem" Header="Patterns" />
-                        <MenuItem x:Name="ApplySmartPatternMenuItem" Header="Smart Patterns" />
+                        <MenuItem
+                            x:Name="ApplyPatternMenuItem"
+                            Header="Patterns"
+                            local:EditTextWindow.PaletteActionId="textgrab.text.applyPattern" />
+                        <MenuItem
+                            x:Name="ApplySmartPatternMenuItem"
+                            Header="Smart Patterns"
+                            local:EditTextWindow.PaletteActionId="textgrab.text.applyRecognizer" />
                     </MenuItem>
                     <MenuItem x:Name="ApplyPerLineMenuItem" Header="Apply Per Line (Template or Pattern)">
                         <MenuItem
                             x:Name="ApplyGrabTemplatePerLineMenuItem"
                             Header="Grab Templates"
                             Visibility="Collapsed" />
-                        <MenuItem x:Name="ApplyPatternPerLineMenuItem" Header="Patterns" />
-                        <MenuItem x:Name="ApplySmartPatternPerLineMenuItem" Header="Smart Patterns" />
+                        <MenuItem
+                            x:Name="ApplyPatternPerLineMenuItem"
+                            Header="Patterns"
+                            local:EditTextWindow.PaletteActionId="textgrab.text.applyPattern" />
+                        <MenuItem
+                            x:Name="ApplySmartPatternPerLineMenuItem"
+                            Header="Smart Patterns"
+                            local:EditTextWindow.PaletteActionId="textgrab.text.applyRecognizer" />
                     </MenuItem>
                     <Separator />
                     <MenuItem
@@ -378,6 +448,22 @@
                         Command="{x:Static local:EditTextWindow.DefaultWebSearchCmd}"
                         Header="Default Web Search" />
                     <MenuItem x:Name="WebSearchCollection" Header="Search web with..." />
+                    <MenuItem
+                        AutomationProperties.AutomationId="EditText.Menu.Speech"
+                        Header="_Speech"
+                        SubmenuClosed="SpeechMenu_SubmenuClosed"
+                        SubmenuOpened="SpeechMenu_SubmenuOpened">
+                        <MenuItem
+                            x:Name="ReadAloudMenuItem"
+                            AutomationProperties.AutomationId="EditText.Menu.ReadAloud"
+                            Command="{x:Static local:EditTextWindow.ReadAloudCmd}"
+                            Header="_Read Aloud" />
+                        <MenuItem
+                            x:Name="StopSpeakingMenuItem"
+                            AutomationProperties.AutomationId="EditText.Menu.StopSpeaking"
+                            Command="{x:Static local:EditTextWindow.StopSpeakingCmd}"
+                            Header="_Stop Speaking" />
+                    </MenuItem>
                     <Separator />
                     <MenuItem
                         x:Name="SelectWordMenuItem"
@@ -447,24 +533,32 @@
                     <MenuItem
                         x:Name="SummarizeMenuItem"
                         Click="SummarizeMenuItem_Click"
-                        Header="_Summarize Paragraph" />
+                        Header="_Summarize Paragraph"
+                        local:EditTextWindow.PaletteActionId="textgrab.ai.summarize" />
                     <MenuItem
                         x:Name="MeetingNotesMenuItem"
                         Click="MeetingNotesMenuItem_Click"
-                        Header="Summarize as _Meeting Notes" />
+                        Header="Summarize as _Meeting Notes"
+                        local:EditTextWindow.PaletteActionId="textgrab.ai.meetingNotes" />
                     <MenuItem
                         x:Name="RewriteMenuItem"
                         Click="RewriteMenuItem_Click"
-                        Header="_Rewrite" />
+                        Header="_Rewrite"
+                        local:EditTextWindow.PaletteActionId="textgrab.ai.rewrite" />
                     <MenuItem
                         x:Name="ConvertTableMenuItem"
                         Click="ConvertTableMenuItem_Click"
-                        Header="_Convert to Table" />
+                        Header="_Convert to Table"
+                        local:EditTextWindow.PaletteActionId="textgrab.ai.convertToTable" />
                     <MenuItem
                         x:Name="TranslateToSystemLanguageMenuItem"
                         Click="TranslateToSystemLanguageMenuItem_Click"
-                        Header="Translate to System Language" />
-                    <MenuItem x:Name="TranslateMenuItem" Header="_Translate to...">
+                        Header="Translate to System Language"
+                        local:EditTextWindow.PaletteActionId="textgrab.ai.translateToSystemLanguage" />
+                    <MenuItem
+                        x:Name="TranslateMenuItem"
+                        Header="_Translate to..."
+                        local:EditTextWindow.PaletteActionId="textgrab.ai.translate">
                         <MenuItem
                             Click="TranslateMenuItem_Click"
                             Header="English"
@@ -541,7 +635,10 @@
                         Click="LearnAiMenuItem_Click"
                         Header="_Learn About Local AI Features..." />
                 </MenuItem>
-                <MenuItem AutomationProperties.AutomationId="EditText.Menu.Format" Header="F_ormat">
+                <MenuItem
+                    x:Name="FormatMenuItem"
+                    AutomationProperties.AutomationId="EditText.Menu.Format"
+                    Header="F_ormat">
                     <MenuItem
                         x:Name="RawTextModeMenuItem"
                         AutomationProperties.AutomationId="EditText.Menu.RawTextMode"
@@ -560,6 +657,24 @@
                         Click="EditorModeMenuItem_Click"
                         Header="Markdown"
                         IsCheckable="True" />
+                    <MenuItem
+                        x:Name="CodeModeMenuItem"
+                        AutomationProperties.AutomationId="EditText.Menu.CodeMode"
+                        Click="EditorModeMenuItem_Click"
+                        Header="Code"
+                        IsCheckable="True" />
+                    <MenuItem
+                        x:Name="CodeLanguageMenuItem"
+                        AutomationProperties.AutomationId="EditText.Menu.CodeLanguage"
+                        Header="Code _Language"
+                        Visibility="Collapsed" />
+                    <MenuItem
+                        x:Name="ShowWhitespaceMenuItem"
+                        AutomationProperties.AutomationId="EditText.Menu.ShowWhitespace"
+                        Click="ShowWhitespaceMenuItem_Click"
+                        Header="Show Whitespace"
+                        IsCheckable="True"
+                        Visibility="Collapsed" />
                     <Separator />
                     <MenuItem
                         x:Name="ShowErrorsMenuItem"
@@ -604,6 +719,13 @@
                             IsCheckable="True"
                             Tag="Off" />
                     </MenuItem>
+                    <MenuItem
+                        x:Name="EnableSpellCheckMenuItem"
+                        AutomationProperties.AutomationId="EditText.Menu.EnableSpellCheck"
+                        Click="EnableSpellCheckMenuItem_Click"
+                        Header="_Enable Spell Check"
+                        ToolTip="Enable spell check for this window without changing the default"
+                        Visibility="Collapsed" />
                 </MenuItem>
                 <MenuItem
                     x:Name="CaptureMenuItem"
@@ -753,8 +875,16 @@
                 </MenuItem>
                 <MenuItem
                     x:Name="WindowMenuItem"
+                    AutomationProperties.AutomationId="EditText.Menu.Window"
                     Header="_Window"
                     SubmenuOpened="WindowMenuItem_SubmenuOpened">
+                    <MenuItem
+                        x:Name="CommandPaletteMenuItem"
+                        AutomationProperties.AutomationId="EditText.Menu.CommandPalette"
+                        Click="CommandPaletteMenuItem_Click"
+                        Header="Command _Palette..."
+                        InputGestureText="Ctrl + Shift + P" />
+                    <Separator />
                     <MenuItem
                         x:Name="AlwaysOnTop"
                         Click="AlwaysOnTop_Checked"
@@ -787,7 +917,43 @@
                         x:Name="ShowCalcPaneMenuItem"
                         Click="ShowCalcPaneMenuItem_Click"
                         Header="Show calculations pane"
+                        InputGestureText="Ctrl + P"
                         IsCheckable="True" />
+                    <MenuItem
+                        x:Name="LayoutsMenuItem"
+                        AutomationProperties.AutomationId="EditText.Menu.Layouts"
+                        Header="Lay_outs"
+                        SubmenuOpened="LayoutsMenuItem_SubmenuOpened"
+                        Visibility="Collapsed">
+                        <Separator x:Name="LayoutsListEndSeparator" />
+                        <MenuItem
+                            x:Name="SaveLayoutAsMenuItem"
+                            AutomationProperties.AutomationId="EditText.Menu.Layouts.SaveAs"
+                            Click="SaveLayoutAsMenuItem_Click"
+                            Header="_Save current layout as..." />
+                        <MenuItem
+                            x:Name="ResetLayoutMenuItem"
+                            AutomationProperties.AutomationId="EditText.Menu.Layouts.Reset"
+                            Click="ResetLayoutMenuItem_Click"
+                            Header="_Reset to built-in" />
+                        <MenuItem
+                            x:Name="DeleteLayoutMenuItem"
+                            AutomationProperties.AutomationId="EditText.Menu.Layouts.Delete"
+                            Click="DeleteLayoutMenuItem_Click"
+                            Header="_Delete this layout" />
+                        <MenuItem
+                            x:Name="SetDefaultLayoutMenuItem"
+                            AutomationProperties.AutomationId="EditText.Menu.Layouts.SetDefault"
+                            Click="SetDefaultLayoutMenuItem_Click"
+                            Header="Set as _default layout"
+                            IsCheckable="True" />
+                    </MenuItem>
+                    <MenuItem
+                        x:Name="PanesMenuItem"
+                        AutomationProperties.AutomationId="EditText.Menu.Panes"
+                        Header="Pane_s"
+                        SubmenuOpened="PanesMenuItem_SubmenuOpened"
+                        Visibility="Collapsed" />
                     <Separator />
                     <MenuItem
                         x:Name="NewWindowMenuItem"
@@ -874,14 +1040,25 @@
                 </Button>
             </StackPanel>
         </Grid>
-        <Grid Grid.Row="2">
+        <controls:MarkdownFormattingBar
+            x:Name="MarkdownToolbar"
+            x:FieldModifier="private"
+            Grid.Row="2"
+            AutomationProperties.AutomationId="EditText.MarkdownToolbar"
+            FormatRequested="ApplyMarkdownFormat"
+            TableRequested="InsertMarkdownTable"
+            TocToggleRequested="MarkdownToolbar_TocToggleRequested"
+            Visibility="Collapsed" />
+        <!--  The editor area. With the pane layout on (v5 E4a), ReadingEditorHost moves into a DockingManager that takes this grid's place.  -->
+        <Grid x:Name="EditorAreaGrid" Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition x:Name="CalcColumn" Width="200" />
             </Grid.ColumnDefinitions>
-            <Grid Grid.Column="0">
+            <Grid x:Name="ReadingEditorHost" Grid.Column="0">
                 <TextBox
                     x:Name="PassedTextControl"
+                    x:FieldModifier="private"
                     AcceptsReturn="True"
                     AcceptsTab="True"
                     AllowDrop="True"
@@ -900,15 +1077,20 @@
                     Style="{DynamicResource TextBoxStyle2}"
                     TextChanged="PassedTextControl_TextChanged"
                     TextWrapping="WrapWithOverflow"
-                    VerticalScrollBarVisibility="Auto" />
+                    VerticalScrollBarVisibility="Auto"
+                    utils:SmoothScrollBehavior.IsEnabled="True" />
                 <RichTextBox
                     x:Name="MarkdownEditorControl"
+                    x:FieldModifier="private"
+                    AcceptsTab="True"
                     AllowDrop="True"
                     AutomationProperties.AutomationId="EditText.MarkdownEditor"
                     Background="{DynamicResource ControlFillColorDefaultBrush}"
                     BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                     BorderThickness="1"
                     CaretBrush="{DynamicResource TextFillColorPrimaryBrush}"
+                    CheckBox.Checked="MarkdownTaskListCheckBox_Changed"
+                    CheckBox.Unchecked="MarkdownTaskListCheckBox_Changed"
                     ContextMenu="{StaticResource MarkdownContextMenu}"
                     FontFamily="{Binding ElementName=PassedTextControl, Path=FontFamily, Mode=OneWay}"
                     FontSize="{Binding ElementName=PassedTextControl, Path=FontSize, Mode=OneWay}"
@@ -918,15 +1100,64 @@
                     IsInactiveSelectionHighlightEnabled="True"
                     PreviewDragOver="ETWindow_DragOver"
                     PreviewDrop="ETWindow_Drop"
+                    MouseLeave="MarkdownEditorControl_MouseLeave"
+                    MouseMove="MarkdownEditorControl_MouseMove"
+                    PreviewKeyDown="MarkdownEditorControl_PreviewKeyDown"
+                    ScrollViewer.ScrollChanged="MarkdownEditorControl_ScrollChanged"
                     SelectionBrush="{DynamicResource ControlStrongFillColorDefaultBrush}"
                     SelectionChanged="MarkdownEditorControl_SelectionChanged"
                     SizeChanged="MarkdownEditorControl_SizeChanged"
                     SpellCheck.IsEnabled="True"
                     TextChanged="MarkdownEditorControl_TextChanged"
                     VerticalScrollBarVisibility="Auto"
-                    Visibility="Collapsed" />
+                    Visibility="Collapsed"
+                    utils:RichTextBoxTouchBehavior.IsEnabled="True"
+                    utils:RichTextBoxTouchBehavior.Tapped="MarkdownEditorControl_TouchTapped"
+                    utils:SmoothScrollBehavior.IsEnabled="True" />
+                <StackPanel
+                    x:Name="CodeBlockActionsPanel"
+                    Margin="0,0,24,0"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Orientation="Vertical"
+                    MouseLeave="MarkdownBlockActions_MouseLeave"
+                    Panel.ZIndex="10"
+                    Visibility="Collapsed">
+                    <Button
+                        x:Name="CopyCodeBlockButton"
+                        Padding="6,4"
+                        AutomationProperties.Name="Copy code"
+                        Click="CopyCodeBlockButton_Click"
+                        ToolTip="Copy code">
+                        <ui:SymbolIcon FontSize="14" Symbol="Copy24" />
+                    </Button>
+                    <Button
+                        x:Name="OpenCodeBlockButton"
+                        Margin="0,4,0,0"
+                        Padding="6,4"
+                        AutomationProperties.Name="Open code in new window"
+                        Click="OpenCodeBlockButton_Click"
+                        ToolTip="Open in a new window in code mode">
+                        <ui:SymbolIcon FontSize="14" Symbol="WindowNew24" />
+                    </Button>
+                </StackPanel>
+                <Button
+                    x:Name="OpenMarkdownTableButton"
+                    Width="28"
+                    Padding="6,4"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    AutomationProperties.Name="Open table in a new spreadsheet window"
+                    Click="OpenMarkdownTableButton_Click"
+                    MouseLeave="MarkdownBlockActions_MouseLeave"
+                    Panel.ZIndex="10"
+                    ToolTip="Open table in a new spreadsheet window"
+                    Visibility="Collapsed">
+                    <ui:SymbolIcon FontSize="14" Symbol="Table24" />
+                </Button>
                 <DataGrid
                     x:Name="SpreadsheetDataGrid"
+                    x:FieldModifier="private"
                     AlternatingRowBackground="{DynamicResource ApplicationBackgroundBrush}"
                     AutoGenerateColumns="False"
                     AutomationProperties.AutomationId="EditText.SpreadsheetGrid"
@@ -959,260 +1190,78 @@
                     VerticalGridLinesBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                     VerticalScrollBarVisibility="Auto"
                     Visibility="Collapsed" />
-            </Grid>
-            <TextBox
-                x:Name="CalcResultsTextControl"
-                Grid.Column="1"
-                MinWidth="150"
-                AcceptsReturn="True"
-                AcceptsTab="True"
-                AutomationProperties.AutomationId="EditText.CalculatorResults"
-                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                ContextMenuOpening="CalcResultsTextControl_ContextMenuOpening"
-                FontSize="{Binding ElementName=PassedTextControl, Path=FontSize, Mode=OneWay}"
-                HorizontalScrollBarVisibility="Auto"
-                IsInactiveSelectionHighlightEnabled="True"
-                IsReadOnly="True"
-                Style="{DynamicResource TextBoxStyle2}"
-                TextWrapping="NoWrap"
-                VerticalScrollBarVisibility="Hidden">
-                <TextBox.ContextMenu>
-                    <ContextMenu>
-                        <MenuItem Name="HideCalcPaneContextItem" Header="Hide Pane" />
-                        <MenuItem Name="ShowCalcErrorsContextItem" Header="Show Errors" />
-                        <MenuItem Name="CopyAllContextItem" Header="Copy All" />
-                        <Separator />
-                        <MenuItem
-                            Name="ShowSumContextItem"
-                            Header="Sum: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="ShowAverageContextItem"
-                            Header="Average: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="ShowMedianContextItem"
-                            Header="Median: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="ShowCountContextItem"
-                            Header="Count: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="ShowMinContextItem"
-                            Header="Min: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="ShowMaxContextItem"
-                            Header="Max: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="ShowProductContextItem"
-                            Header="Product: -"
-                            IsCheckable="True" />
-                    </ContextMenu>
-                </TextBox.ContextMenu>
-            </TextBox>
-
-            <Border
-                x:Name="CalcAggregateStatusBorder"
-                Grid.Column="1"
-                Margin="8,0,0,8"
-                Padding="6,3"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Bottom"
-                AutomationProperties.AutomationId="EditText.CalculatorAggregateStatus"
-                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                ContextMenuOpening="CalcAggregateStatusBorder_ContextMenuOpening"
-                CornerRadius="4"
-                Cursor="Hand"
-                MouseLeftButtonDown="CalcAggregateStatusBorder_MouseLeftButtonDown"
-                ToolTip="Click to copy, right-click to change aggregate"
-                Visibility="Collapsed">
-                <Border.ContextMenu>
-                    <ContextMenu>
-                        <MenuItem
-                            Name="AggregateSumContextItem"
-                            Header="Sum: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="AggregateAverageContextItem"
-                            Header="Average: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="AggregateMedianContextItem"
-                            Header="Median: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="AggregateCountContextItem"
-                            Header="Count: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="AggregateMinContextItem"
-                            Header="Min: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="AggregateMaxContextItem"
-                            Header="Max: -"
-                            IsCheckable="True" />
-                        <MenuItem
-                            Name="AggregateProductContextItem"
-                            Header="Product: -"
-                            IsCheckable="True" />
-                    </ContextMenu>
-                </Border.ContextMenu>
-                <Grid>
-                    <TextBlock
-                        x:Name="CalcAggregateStatusText"
-                        FontSize="12"
-                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                        Text="" />
-                    <ui:SymbolIcon
-                        x:Name="CalcAggregateCopyIcon"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        FontSize="16"
-                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                        Opacity="0"
-                        Symbol="Copy24" />
-                </Grid>
-            </Border>
-
-            <StackPanel
-                Grid.Column="1"
-                Margin="8,8,8,0"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Bottom"
-                Orientation="Horizontal">
-                <Button
-                    x:Name="CalcCopyAllButton"
-                    Width="24"
-                    Height="24"
-                    Margin="0,0,4,0"
-                    Padding="0"
-                    AutomationProperties.AutomationId="EditText.CalculatorCopyAllButton"
-                    AutomationProperties.Name="Copy all calculator results"
+                <controls:CodeEditor
+                    x:Name="CodeEditorControl"
+                    x:FieldModifier="private"
+                    AutomationProperties.AutomationId="EditText.CodeEditor"
                     Background="Transparent"
-                    BorderThickness="0"
-                    Click="CalcCopyAllButton_Click"
-                    ToolTip="Copy All Results">
-                    <ui:SymbolIcon FontSize="14" Symbol="Copy24" />
-                </Button>
+                    ContextMenu="{StaticResource CodeContextMenu}"
+                    FontFamily="Cascadia Mono, Consolas, Courier New"
+                    FontSize="{Binding ElementName=PassedTextControl, Path=FontSize, Mode=OneWay}"
+                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                    HorizontalScrollBarVisibility="Auto"
+                    LineNumbersForeground="{DynamicResource TextFillColorTertiaryBrush}"
+                    PreviewDragOver="ETWindow_DragOver"
+                    PreviewDrop="ETWindow_Drop"
+                    VerticalScrollBarVisibility="Auto"
+                    Visibility="Collapsed"
+                    utils:SmoothScrollBehavior.IsEnabled="True" />
                 <Button
-                    x:Name="CalcInfoButton"
-                    Width="24"
+                    x:Name="ResumeReadingButton"
+                    MinWidth="24"
                     Height="24"
-                    Padding="0"
-                    AutomationProperties.AutomationId="EditText.CalculatorInfoButton"
-                    AutomationProperties.Name="Calculator information"
-                    Background="Transparent"
-                    BorderThickness="0"
-                    Click="CalcInfoButton_Click"
-                    ToolTip="Calculation Pane Help">
-                    <ui:SymbolIcon FontSize="14" Symbol="Info24" />
-                </Button>
-            </StackPanel>
-
-            <Popup
-                x:Name="CalcInfoPopup"
-                Grid.Column="1"
-                AllowsTransparency="True"
-                Placement="Left"
-                PlacementTarget="{Binding ElementName=CalcInfoButton}"
-                StaysOpen="False">
-                <Border
-                    Padding="16"
+                    Padding="3,0"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    AutomationProperties.AutomationId="EditText.ResumeReadingButton"
+                    AutomationProperties.Name="Pick up where you left off"
                     Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
                     BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
                     BorderThickness="1"
-                    CornerRadius="4">
-                    <StackPanel Width="300">
-                        <TextBlock
-                            Margin="0,0,0,8"
-                            FontSize="16"
-                            FontWeight="Bold"
-                            Text="Calculation Pane" />
-                        <TextBlock Margin="0,0,0,8" TextWrapping="Wrap">
-                            <Run Text="Type mathematical expressions in the text area and see results calculated in real-time." />
-                        </TextBlock>
-                        <TextBlock
-                            Margin="0,0,0,4"
-                            FontWeight="SemiBold"
-                            Text="Features:" />
-                        <TextBlock Margin="0,0,0,4" TextWrapping="Wrap">
-                            <Run Text="• Basic math: +, -, *, /, %, ** for exponent" />
-                        </TextBlock>
-                        <TextBlock Margin="0,0,0,4" TextWrapping="Wrap">
-                            <Run Text="• Functions: sin, cos, tan, sqrt, abs, log, etc." />
-                        </TextBlock>
-                        <TextBlock Margin="0,0,0,4" TextWrapping="Wrap">
-                            <Run Text="• Variables: x = 10" />
-                        </TextBlock>
-                        <TextBlock Margin="0,0,0,4" TextWrapping="Wrap">
-                            <Run Text="• Constants: pi, e, tau, phi, sqrt2, sqrt3, sqrt5, ln2, ln10, log2e, log10e" />
-                        </TextBlock>
-                        <TextBlock Margin="0,0,0,4" TextWrapping="Wrap">
-                            <Run Text="• Unit conversion: 5 miles to km, 100°F to celsius" />
-                        </TextBlock>
-                        <TextBlock Margin="0,0,0,4" TextWrapping="Wrap">
-                            <Run Text="• Date math: today + 5 days, 5-14-26 - 1-12-25 in weeks" />
-                        </TextBlock>
-                        <TextBlock Margin="0,0,0,4" TextWrapping="Wrap">
-                            <Run Text="• Supported units: length, mass, temperature, volume, speed, area, durations" />
-                        </TextBlock>
-                        <TextBlock
-                            Margin="0,0,0,4"
-                            FontWeight="SemiBold"
-                            Text="Examples:" />
-                        <TextBlock
-                            Margin="0,0,0,4"
-                            FontFamily="Consolas"
-                            FontSize="12"
-                            TextWrapping="Wrap">
-                            <Run Text="x = 10" /><LineBreak />
-                            <Run Text="y = 20" /><LineBreak />
-                            <Run Text="x + y" /><LineBreak />
-                            <Run Text="sin(pi/2)" /><LineBreak />
-                            <Run Text="sqrt(x * y)" />
-                        </TextBlock>
-                        <TextBlock
-                            Margin="0,4,0,4"
-                            FontFamily="Consolas"
-                            FontSize="12"
-                            TextWrapping="Wrap">
-                            <Run Text="5 miles to km" /><LineBreak />
-                            <Run Text="100 fahrenheit to celsius" /><LineBreak />
-                            <Run Text="3.5 gallons to liters" /><LineBreak />
-                            <Run Text="3.6 years to days" /><LineBreak />
-                            <Run Text="5-14-26 - 1-12-25 in weeks" />
-                        </TextBlock>
-                        <TextBlock
-                            Margin="0,8,0,4"
-                            FontSize="11"
-                            FontWeight="SemiBold"
-                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                            Text="Note:"
-                            TextWrapping="Wrap" />
-                        <TextBlock
-                            Margin="0,0,0,8"
-                            FontSize="11"
-                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                            TextWrapping="Wrap">
-                            <Run Text="Text wrapping is automatically disabled when the calculation pane is visible to ensure calculation results align vertically with their corresponding input lines." />
-                        </TextBlock>
-                        <TextBlock
-                            Margin="0,0,0,0"
-                            FontSize="11"
-                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                            TextWrapping="Wrap">
-                            <Run Text="Toggle with Ctrl+P or the calculator button" />
-                        </TextBlock>
-                    </StackPanel>
-                </Border>
-            </Popup>
-
+                    Click="ResumeReadingButton_Click"
+                    Content="Pick up where you left off"
+                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                    Panel.ZIndex="11"
+                    Visibility="Collapsed">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="BookmarkBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4">
+                                <DockPanel Margin="{TemplateBinding Padding}" VerticalAlignment="Center">
+                                    <ui:SymbolIcon
+                                        DockPanel.Dock="Right"
+                                        FontSize="16"
+                                        Symbol="Bookmark16" />
+                                    <ContentPresenter
+                                        x:Name="BookmarkLabel"
+                                        Margin="4,0,6,0"
+                                        VerticalAlignment="Center"
+                                        Visibility="Collapsed" />
+                                </DockPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="BookmarkLabel" Property="Visibility" Value="Visible" />
+                                    <Setter TargetName="BookmarkBorder" Property="Background" Value="{DynamicResource SolidBackgroundFillColorSecondaryBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="BookmarkLabel" Property="Visibility" Value="Visible" />
+                                    <Setter TargetName="BookmarkBorder" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+            </Grid>
+            <!--
+                The calc pane (v5 E3) goes here, in column 1 between ReadingEditorHost and the splitter. It is made by
+                its factory and inserted in code (AttachCalcPane), so that no layout constructs a pane it does not show.
+                The splitter and its shadow are the window's, drawn over the pane's edge.
+            -->
             <GridSplitter
                 x:Name="TextBoxSplitter"
                 Grid.Column="1"
@@ -1245,7 +1294,7 @@
 
         <ScrollViewer
             x:Name="BottomBarScrollViewer"
-            Grid.Row="3"
+            Grid.Row="4"
             CanContentScroll="True"
             HorizontalScrollBarVisibility="Auto"
             PanningMode="HorizontalOnly"
@@ -1431,6 +1480,32 @@
                         AutomationProperties.AutomationId="EditText.StatusText"
                         FontFamily="Cascadia Mono"
                         Text="Ln 1, Col 0" />
+                    <Button
+                        x:Name="CodeLanguageButton"
+                        Margin="8,0,0,0"
+                        Padding="4,2"
+                        AutomationProperties.AutomationId="EditText.CodeLanguageButton"
+                        AutomationProperties.Name="Code language"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Click="CodeLanguageButton_Click"
+                        Cursor="Hand"
+                        ToolTip="Change the code language"
+                        Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon
+                                VerticalAlignment="Center"
+                                FontSize="14"
+                                Symbol="Code24" />
+                            <TextBlock
+                                x:Name="CodeLanguageButtonText"
+                                Margin="4,0,0,0"
+                                VerticalAlignment="Center"
+                                FontFamily="Cascadia Mono"
+                                FontSize="12"
+                                Text="Plain Text" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
                 <Popup
                     x:Name="CharDetailsPopup"
@@ -1455,32 +1530,117 @@
                 </Grid.ContextMenu>
             </Grid>
         </ScrollViewer>
-        <StackPanel
-            x:Name="LoadingStack"
+        <Grid
+            x:Name="CommandPaletteOverlay"
+            Grid.Row="1"
             Grid.RowSpan="4"
-            HorizontalAlignment="Center"
-            VerticalAlignment="Center"
-            AutomationProperties.AutomationId="EditText.LoadingStatus"
-            Orientation="Vertical"
+            Panel.ZIndex="800"
+            Background="Transparent"
+            KeyDown="CommandPaletteOverlay_KeyDown"
+            KeyboardNavigation.TabNavigation="Cycle"
+            PreviewMouseDown="CommandPaletteOverlay_PreviewMouseDown"
             Visibility="Collapsed">
-            <ui:ProgressRing
-                x:Name="ProgressRing"
-                Width="60"
-                Height="60"
-                IsIndeterminate="True" />
-            <TextBlock
-                x:Name="ProgressText"
-                Margin="0,12,0,0"
-                AutomationProperties.AutomationId="EditText.ProgressText"
-                FontSize="16"
-                FontWeight="Bold"
-                Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                Text="Working..." />
-        </StackPanel>
+            <Border
+                MaxWidth="580"
+                MaxHeight="420"
+                Margin="12,8"
+                Padding="8"
+                VerticalAlignment="Top"
+                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <ui:TextBox
+                        x:Name="CommandPaletteSearch"
+                        Margin="0,0,0,6"
+                        AutomationProperties.AutomationId="EditText.CommandPalette.Search"
+                        AutomationProperties.Name="Search commands"
+                        PlaceholderText="Search commands..."
+                        TextChanged="CommandPaletteSearch_TextChanged" />
+                    <ListBox
+                        x:Name="CommandPaletteResults"
+                        Grid.Row="1"
+                        AutomationProperties.AutomationId="EditText.CommandPalette.Results"
+                        AutomationProperties.Name="Available commands"
+                        IsSynchronizedWithCurrentItem="False"
+                        PreviewMouseLeftButtonUp="CommandPaletteResults_PreviewMouseLeftButtonUp"
+                        ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+                                <Setter Property="AutomationProperties.HelpText" Value="{Binding Group}" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="4,2" Opacity="{Binding ItemOpacity}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            FontSize="11"
+                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                            Text="{Binding Group}"
+                                            TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        Margin="8,0,0,0"
+                                        VerticalAlignment="Center"
+                                        FontSize="11"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        Text="{Binding Gesture}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock
+                        x:Name="CommandPaletteNoResults"
+                        Grid.Row="1"
+                        Margin="8"
+                        AutomationProperties.AutomationId="EditText.CommandPalette.NoResults"
+                        IsHitTestVisible="False"
+                        Text="No matching commands."
+                        Visibility="Collapsed" />
+                </Grid>
+            </Border>
+        </Grid>
+        <Grid
+            x:Name="LoadingStack"
+            Grid.RowSpan="5"
+            Panel.ZIndex="900"
+            AutomationProperties.AutomationId="EditText.LoadingStatus"
+            Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+            Visibility="Collapsed">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <ui:ProgressRing
+                    x:Name="ProgressRing"
+                    Width="60"
+                    Height="60"
+                    IsIndeterminate="True" />
+                <TextBlock
+                    x:Name="ProgressText"
+                    Margin="0,12,0,0"
+                    AutomationProperties.AutomationId="EditText.ProgressText"
+                    FontSize="16"
+                    FontWeight="Bold"
+                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                    Text="Working..." />
+            </StackPanel>
+        </Grid>
         <!--  Non-blocking, cancellable status shown while transcribing audio; text streams into the editor beneath it.  -->
         <Border
             x:Name="TranscriptionStatusBar"
-            Grid.Row="2"
+            Grid.Row="3"
             Grid.ColumnSpan="2"
             Margin="0,10,0,0"
             Padding="12,6"
@@ -1524,7 +1684,7 @@
         </Border>
         <ui:ContentDialogHost
             x:Name="PendingFileCloseDialogHost"
-            Grid.RowSpan="4"
+            Grid.RowSpan="5"
             Panel.ZIndex="999"
             AutomationProperties.AutomationId="EditText.PendingFileCloseDialog"
             IsDisableSiblingsEnabled="True" />

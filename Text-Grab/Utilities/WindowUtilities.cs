@@ -1,13 +1,19 @@
 ﻿using Dapplo.Windows.User32;
 using Fasetto.Word;
+using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Text_Grab.Controls;
+using Text_Grab.Core.Layouts;
 using Text_Grab.Extensions;
 using Text_Grab.Services;
 using Text_Grab.Views;
@@ -28,6 +34,40 @@ public static partial class WindowUtilities
                 mtw.AddThisText(textToAdd);
     }
 
+    internal static void ClickScreenPoint(Point screenPoint)
+    {
+        const int SmXVirtualScreen = 76;
+        const int SmYVirtualScreen = 77;
+        const int SmCxVirtualScreen = 78;
+        const int SmCyVirtualScreen = 79;
+
+        int virtualLeft = OSInterop.GetSystemMetrics(SmXVirtualScreen);
+        int virtualTop = OSInterop.GetSystemMetrics(SmYVirtualScreen);
+        int virtualWidth = OSInterop.GetSystemMetrics(SmCxVirtualScreen);
+        int virtualHeight = OSInterop.GetSystemMetrics(SmCyVirtualScreen);
+
+        if (virtualWidth <= 1 || virtualHeight <= 1)
+            throw new InvalidOperationException("No interactive screen is available.");
+
+        int normalizedX = (int)Math.Round((screenPoint.X - virtualLeft) * 65535d / (virtualWidth - 1));
+        int normalizedY = (int)Math.Round((screenPoint.Y - virtualTop) * 65535d / (virtualHeight - 1));
+
+        INPUT move = new() { Type = OSInterop.InputType.INPUT_MOUSE };
+        move.U.Mi.Dx = Math.Clamp(normalizedX, 0, 65535);
+        move.U.Mi.Dy = Math.Clamp(normalizedY, 0, 65535);
+        move.U.Mi.DwFlags = MOUSEEVENTF.MOVE | MOUSEEVENTF.ABSOLUTE | MOUSEEVENTF.VIRTUALDESK;
+
+        INPUT down = new() { Type = OSInterop.InputType.INPUT_MOUSE };
+        down.U.Mi.DwFlags = MOUSEEVENTF.LEFTDOWN;
+
+        INPUT up = new() { Type = OSInterop.InputType.INPUT_MOUSE };
+        up.U.Mi.DwFlags = MOUSEEVENTF.LEFTUP;
+
+        uint sent = SendInput(3, [move, down, up], INPUT.Size);
+        if (sent != 3)
+            throw new InvalidOperationException($"Could not send the mouse click. Sent {sent} of 3 input events.");
+    }
+
     public static void SetWindowPosition(Window passedWindow)
     {
         string storedPositionString = "";
@@ -38,45 +78,97 @@ public static partial class WindowUtilities
         if (passedWindow is GrabFrame)
             storedPositionString = AppUtilities.TextGrabSettings.GrabFrameWindowSizeAndPosition;
 
+        TryApplyStoredBounds(passedWindow, storedPositionString);
+    }
+
+    /// <summary>
+    /// The window's normal-state "left,top,width,height,state" as stored in settings.
+    /// Capture before Closed, while RestoreBounds is still available. Minimized windows reopen normally.
+    /// </summary>
+    public static string GetWindowBoundsString(Window window)
+    {
+        double left = window.Left, top = window.Top, width = window.Width, height = window.Height;
+
+        if (window.WindowState != WindowState.Normal)
+        {
+            Rect restore = window.RestoreBounds;
+            if (restore.IsEmpty)
+                throw new InvalidOperationException("Window placement must be captured before the window is closed.");
+
+            (left, top, width, height) = (restore.Left, restore.Top, restore.Width, restore.Height);
+        }
+
+        WindowState state = window.WindowState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
+        return FormattableString.Invariant($"{left},{top},{width},{height},{state}");
+    }
+
+    /// <summary>
+    /// Applies stored normal bounds and optional state when the bounds still intersect a screen.
+    /// Older four-value placements restore as normal windows.
+    /// </summary>
+    /// <returns>True when the bounds were applied.</returns>
+    public static bool TryApplyStoredBounds(Window passedWindow, string? storedPositionString)
+    {
+        if (string.IsNullOrWhiteSpace(storedPositionString))
+            return false;
+
         List<string> storedPosition = [.. storedPositionString.Split(',')];
 
+        if (storedPosition.Count is not (4 or 5))
+        {
+            Debug.WriteLine("Could not restore window placement: expected four bounds and an optional window state.");
+            return false;
+        }
+
+        WindowState state = WindowState.Normal;
+        if (storedPosition.Count == 5
+            && (!Enum.TryParse(storedPosition[4], out state) || state is not (WindowState.Normal or WindowState.Maximized)))
+        {
+            Debug.WriteLine("Could not restore window placement: invalid window state.");
+            return false;
+        }
+
+        CultureInfo culture = storedPosition.Count == 5 ? CultureInfo.InvariantCulture : CultureInfo.CurrentCulture;
+        bool couldParseX = double.TryParse(storedPosition[0], NumberStyles.Float, culture, out double parsedX);
+        bool couldParseY = double.TryParse(storedPosition[1], NumberStyles.Float, culture, out double parsedY);
+        bool couldParseW = double.TryParse(storedPosition[2], NumberStyles.Float, culture, out double parsedWid);
+        bool couldParseH = double.TryParse(storedPosition[3], NumberStyles.Float, culture, out double parsedHei);
+
+        if (!(couldParseX && couldParseY && couldParseW && couldParseH)
+            || !double.IsFinite(parsedX) || !double.IsFinite(parsedY)
+            || !double.IsFinite(parsedWid) || !double.IsFinite(parsedHei)
+            || parsedHei < 10 || parsedWid < 10)
+        {
+            Debug.WriteLine("Could not restore window placement: invalid window bounds.");
+            return false;
+        }
+
+        Rect storedSize = new(parsedX, parsedY, parsedWid, parsedHei);
         bool isStoredRectWithinScreen = false;
 
-        if (storedPosition != null
-            && storedPosition.Count == 4)
+        foreach (DisplayInfo screen in DisplayInfo.AllDisplayInfos)
         {
-            bool couldParseX = double.TryParse(storedPosition[0], out double parsedX);
-            bool couldParseY = double.TryParse(storedPosition[1], out double parsedY);
-            bool couldParseW = double.TryParse(storedPosition[2], out double parsedWid);
-            bool couldParseH = double.TryParse(storedPosition[3], out double parsedHei);
-
-            bool couldParseAll = couldParseX && couldParseY && couldParseW && couldParseH;
-
-            Rect storedSize = new((int)parsedX, (int)parsedY, (int)parsedWid, (int)parsedHei);
-            DisplayInfo[] allScreens = DisplayInfo.AllDisplayInfos;
-
-            if (parsedHei < 10 || parsedWid < 10)
-                return;
-
-            foreach (DisplayInfo screen in allScreens)
-            {
-                Rect screenRect = new(screen.Bounds.Left, screen.Bounds.Top, screen.Bounds.Width, screen.Bounds.Height);
-                DpiScale dpi = System.Windows.Media.VisualTreeHelper.GetDpi(passedWindow);
-                screenRect = screenRect.GetScaledDownByDpi(dpi);
-                if (screenRect.IntersectsWith(storedSize))
-                    isStoredRectWithinScreen = true;
-            }
-
-            if (isStoredRectWithinScreen && couldParseAll)
-            {
-                passedWindow.Left = storedSize.X;
-                passedWindow.Top = storedSize.Y;
-                passedWindow.Width = storedSize.Width;
-                passedWindow.Height = storedSize.Height;
-
-                return;
-            }
+            Rect screenRect = new(screen.Bounds.Left, screen.Bounds.Top, screen.Bounds.Width, screen.Bounds.Height);
+            DpiScale dpi = System.Windows.Media.VisualTreeHelper.GetDpi(passedWindow);
+            screenRect = screenRect.GetScaledDownByDpi(dpi);
+            if (screenRect.IntersectsWith(storedSize))
+                isStoredRectWithinScreen = true;
         }
+
+        if (!isStoredRectWithinScreen)
+        {
+            Debug.WriteLine("Could not restore window placement: the saved bounds are no longer on a screen.");
+            return false;
+        }
+
+        passedWindow.WindowStartupLocation = WindowStartupLocation.Manual;
+        passedWindow.WindowState = WindowState.Normal;
+        passedWindow.Left = storedSize.X;
+        passedWindow.Top = storedSize.Y;
+        passedWindow.Width = storedSize.Width;
+        passedWindow.Height = storedSize.Height;
+        passedWindow.WindowState = state;
+        return true;
     }
 
     public static void LaunchFullScreenGrab(TextBox? destinationTextBox = null)
@@ -349,12 +441,30 @@ public static partial class WindowUtilities
     }
 
     /// <summary>
+    /// Opens a new, empty Edit Text Window, in the layout <paramref name="layoutId"/> names (v5 E4a) or,
+    /// when it is null, the window's default. A layout that cannot be used leaves Classic, and the window
+    /// says why.
+    /// </summary>
+    internal static EditTextWindow OpenNewEditTextWindow(string? layoutId = null)
+    {
+        // The layout goes in as the window is made, so it renders that layout first.
+        EditTextWindow newWindow = string.IsNullOrWhiteSpace(layoutId)
+            ? new()
+            : new(new LayoutRequest(RequestedId: layoutId));
+
+        newWindow.Show();
+        newWindow.Activate();
+        return newWindow;
+    }
+
+    /// <summary>
     /// Always opens a fresh Edit Text Window holding <paramref name="text"/>, optionally already
     /// in spreadsheet mode, regardless of whether other Edit Text Windows are open.
     /// </summary>
-    internal static EditTextWindow? OpenTextInNewEditTextWindow(string text, bool enterSpreadsheetMode = false)
+    /// <param name="layoutId">The layout to open in (v5 E4a), or null for the window's default.</param>
+    internal static EditTextWindow? OpenTextInNewEditTextWindow(string text, bool enterSpreadsheetMode = false, string? layoutId = null)
     {
-        EditTextWindow newWindow = new(text, isEncoded: false);
+        EditTextWindow newWindow = new(text, isEncoded: false, layoutId);
 
         try
         {
@@ -412,24 +522,27 @@ public static partial class WindowUtilities
 
     public static void ShouldShutDown()
     {
-        bool zeroOpenWindows = Application.Current.Windows.Count < 1;
+        // The tray flyout is created once and then only hidden, so while hidden it must not
+        // keep the process alive after Run in the background is turned off.
+        bool zeroOpenWindows = !Application.Current.Windows
+            .OfType<Window>()
+            .Any(window => window is not TrayFlyoutWindow || window.IsVisible);
 
         bool shouldShutDown = false;
 
         if (AppUtilities.TextGrabSettings.RunInTheBackground)
         {
-            if (App.Current is App app)
-            {
-                if (app.NumberOfRunningInstances > 1
-                    && app.TextGrabIcon == null
-                    && zeroOpenWindows)
-                    shouldShutDown = true;
+            AppRuntimeState state = AppServices.Provider.GetRequiredService<AppRuntimeState>();
 
-                if (app.TextGrabIcon is not null
-                    && app.TextGrabIcon.Icon is null
-                    && zeroOpenWindows)
-                    shouldShutDown = true;
-            }
+            if (state.NumberOfRunningInstances > 1
+                && state.TextGrabIcon == null
+                && zeroOpenWindows)
+                shouldShutDown = true;
+
+            if (state.TextGrabIcon is not null
+                && state.TextGrabIcon.Icon is null
+                && zeroOpenWindows)
+                shouldShutDown = true;
         }
         else if (zeroOpenWindows)
             shouldShutDown = true;

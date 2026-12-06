@@ -93,11 +93,11 @@ public class PdfDocumentRendererTests
     public void GroupWordsIntoLines_GroupsNearbyWordsIntoSingleLine()
     {
         IReadOnlyList<PdfPageTextLine> lines = PdfDocumentRenderer.GroupWordsIntoLines(
-        [
+        new[] {
             (new Windows.Foundation.Rect(10, 10, 20, 12), "Hello"),
             (new Windows.Foundation.Rect(35, 11, 25, 12), "world"),
             (new Windows.Foundation.Rect(12, 40, 30, 12), "Again")
-        ]);
+        });
 
         Assert.Collection(
             lines,
@@ -171,7 +171,7 @@ public class PdfDocumentRendererTests
         };
 
         IReadOnlyList<PdfPageTextLine> words = PdfDocumentRenderer.CombineNativeAndOcrWords(
-            [pageNumber], [new(0, 0, 300, 300)], ocrResult, scale: 1);
+            new[] {pageNumber}, new Windows.Foundation.Rect[] { new(0, 0, 300, 300) }, ocrResult, scale: 1);
 
         Assert.Equal(["Item", "Quantity", "Apple", "2", "1"], words.Select(word => word.Text).ToArray());
         Assert.All(words.Take(4), word => Assert.False(word.IsNativeText));
@@ -202,7 +202,7 @@ public class PdfDocumentRendererTests
         };
 
         IReadOnlyList<PdfPageTextLine> words = PdfDocumentRenderer.CombineNativeAndOcrWords(
-            [nativeWord], [imageRegion], ocrResult, scale);
+            new[] {nativeWord}, new[] {imageRegion}, ocrResult, scale);
 
         Assert.Collection(
             words,
@@ -237,7 +237,7 @@ public class PdfDocumentRendererTests
         };
 
         IReadOnlyList<PdfPageTextLine> words = PdfDocumentRenderer.CombineNativeAndOcrWords(
-            [leftWord, rightWord], [new(0, 0, 240, 100)], ocrResult, scale: 1);
+            new[] {leftWord, rightWord}, new Windows.Foundation.Rect[] { new(0, 0, 240, 100) }, ocrResult, scale: 1);
 
         Assert.Collection(
             words,
@@ -258,7 +258,10 @@ public class PdfDocumentRendererTests
         GeneratedOcrLinesWords ocrResult = GeneratedOcrLinesWords.FromParagraph("Image", new(100, 100, 20, 10));
 
         IReadOnlyList<PdfPageTextLine> words = PdfDocumentRenderer.CombineNativeAndOcrWords(
-            [nativeWord], [new(90, 90, 50, 40), new(100, 100, 60, 50)], ocrResult, scale: 1);
+            new[] {nativeWord},
+            new Windows.Foundation.Rect[] { new(90, 90, 50, 40), new(100, 100, 60, 50) },
+            ocrResult,
+            scale: 1);
 
         Assert.Equal(2, words.Count);
         Assert.Single(words, word => word.Text == "Image");
@@ -280,7 +283,7 @@ public class PdfDocumentRendererTests
         };
 
         IReadOnlyList<PdfPageTextLine> words = PdfDocumentRenderer.CombineNativeAndOcrWords(
-            [nativeWord], [new(100, 100, 10, 10)], ocrResult, scale: 1);
+            new[] {nativeWord}, new Windows.Foundation.Rect[] { new(100, 100, 10, 10) }, ocrResult, scale: 1);
 
         Assert.Equal(["Native", "Keep"], words.Select(word => word.Text).ToArray());
     }
@@ -291,10 +294,13 @@ public class PdfDocumentRendererTests
     public void CombineNativeAndOcrWords_MissingOcrPreservesNativeWords(bool nullResult)
     {
         IReadOnlyList<PdfPageTextLine> nativeWords =
-            [new(new Windows.Foundation.Rect(10, 10, 40, 12), "Native", isNativeText: true)];
+            new PdfPageTextLine[] { new(new Windows.Foundation.Rect(10, 10, 40, 12), "Native", isNativeText: true) };
 
         IReadOnlyList<PdfPageTextLine> words = PdfDocumentRenderer.CombineNativeAndOcrWords(
-            nativeWords, [new(0, 0, 100, 100)], nullResult ? null : new GeneratedOcrLinesWords(), scale: 1);
+            nativeWords,
+            new Windows.Foundation.Rect[] { new(0, 0, 100, 100) },
+            nullResult ? null : new GeneratedOcrLinesWords(),
+            scale: 1);
 
         Assert.Same(nativeWords, words);
     }
@@ -303,7 +309,7 @@ public class PdfDocumentRendererTests
     public void CombineNativeAndOcrWords_WithoutImagesPreservesNativeWords()
     {
         IReadOnlyList<PdfPageTextLine> nativeWords =
-            [new(new Windows.Foundation.Rect(10, 10, 40, 12), "Native", isNativeText: true)];
+            new PdfPageTextLine[] { new(new Windows.Foundation.Rect(10, 10, 40, 12), "Native", isNativeText: true) };
         GeneratedOcrLinesWords ocrResult = GeneratedOcrLinesWords.FromParagraph("Ignore", new(100, 100, 20, 10));
 
         IReadOnlyList<PdfPageTextLine> words = PdfDocumentRenderer.CombineNativeAndOcrWords(
@@ -319,11 +325,11 @@ public class PdfDocumentRendererTests
 
         bool shouldIncludeFromLargeOverlap = PdfDocumentRenderer.ShouldIncludeOcrLine(
             sourceRect,
-            [new Windows.Foundation.Rect(5, 5, 10, 10)]);
+            new[] {new Windows.Foundation.Rect(5, 5, 10, 10)});
 
         bool shouldIgnoreFromSmallOverlap = PdfDocumentRenderer.ShouldIncludeOcrLine(
             sourceRect,
-            [new Windows.Foundation.Rect(8, 8, 10, 10)]);
+            new[] {new Windows.Foundation.Rect(8, 8, 10, 10)});
 
         Assert.True(shouldIncludeFromLargeOverlap);
         Assert.False(shouldIgnoreFromSmallOverlap);

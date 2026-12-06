@@ -144,9 +144,14 @@ public partial class FullscreenGrab
             UpdateWindowSelectionHighlight();
     }
 
-    internal static bool ShouldKeepTopToolbarVisible(FsgSelectionStyle selectionStyle, bool isAwaitingAdjustAfterCommit)
+    internal static bool ShouldKeepTopToolbarVisible(
+        FsgSelectionStyle selectionStyle,
+        bool isAwaitingAdjustAfterCommit,
+        bool isFindOnScreenActive = false)
     {
-        return selectionStyle == FsgSelectionStyle.Window || isAwaitingAdjustAfterCommit;
+        return selectionStyle == FsgSelectionStyle.Window
+            || isAwaitingAdjustAfterCommit
+            || isFindOnScreenActive;
     }
 
     internal static bool ShouldCommitWindowSelection(WindowSelectionCandidate? pressedWindowCandidate, WindowSelectionCandidate? releasedWindowCandidate)
@@ -253,7 +258,8 @@ public partial class FullscreenGrab
 
     private void UpdateTopToolbarVisibility(bool isPointerOverSelectionSurface)
     {
-        if (ShouldKeepTopToolbarVisible(CurrentSelectionStyle, isAwaitingAdjustAfterCommit))
+        bool isFindOnScreenActive = IsFindOnScreenActive;
+        if (ShouldKeepTopToolbarVisible(CurrentSelectionStyle, isAwaitingAdjustAfterCommit, isFindOnScreenActive))
         {
             TopButtonsStackPanel.Visibility = Visibility.Visible;
             return;
@@ -861,7 +867,16 @@ public partial class FullscreenGrab
 
     private FullscreenCaptureResult CreateWindowSelectionResult(WindowSelectionCandidate candidate)
     {
-        BitmapSource? capturedImage = ComposeCapturedImageFromFullscreenBackgrounds(candidate.Bounds);
+        // Capture the window itself (Windows.Graphics.Capture) so windows overlapping it don't
+        // bleed into the result (#688); fall back to cropping the screen backdrop.
+        BitmapSource? capturedImage = null;
+        using (Bitmap? windowBitmap = WindowGraphicsCapture.TryCaptureWindow(candidate.Handle))
+        {
+            if (windowBitmap is not null)
+                capturedImage = ImageMethods.BitmapToImageSource(windowBitmap);
+        }
+
+        capturedImage ??= ComposeCapturedImageFromFullscreenBackgrounds(candidate.Bounds);
         return new FullscreenCaptureResult(
             FsgSelectionStyle.Window,
             candidate.Bounds,
@@ -937,12 +952,6 @@ public partial class FullscreenGrab
 
     private Rect GetHistoryPositionRect(FullscreenCaptureResult selection)
     {
-        if (selection.SelectionStyle is FsgSelectionStyle.Region or FsgSelectionStyle.AdjustAfter)
-        {
-            GetDpiAdjustedRegionOfSelectBorder(out _, out double posLeft, out double posTop);
-            return new Rect(posLeft, posTop, selectBorder.Width, selectBorder.Height);
-        }
-
         DpiScale dpi = VisualTreeHelper.GetDpi(this);
         return new Rect(
             selection.CaptureRegion.X / dpi.DpiScaleX,
@@ -987,7 +996,7 @@ public partial class FullscreenGrab
         BitmapSource? frozenImage = GetBitmapSourceForGrabFrame(selection);
         ILanguage selectedLanguage = LanguagesComboBox.SelectedItem as ILanguage ?? LanguageUtilities.GetOCRLanguage();
         IntPtr fullscreenGrabHandle = new WindowInteropHelper(this).Handle;
-        IReadOnlyCollection<IntPtr>? excludedHandles = fullscreenGrabHandle == IntPtr.Zero ? null : [fullscreenGrabHandle];
+        IReadOnlyCollection<IntPtr>? excludedHandles = fullscreenGrabHandle == IntPtr.Zero ? null : (IntPtr[])[fullscreenGrabHandle];
         UiAutomationOverlaySnapshot? uiAutomationSnapshot = selectedLanguage is UiAutomationLang
             ? await UIAutomationUtilities.GetOverlaySnapshotFromRegionAsync(selection.CaptureRegion, excludedHandles)
             : null;
@@ -1249,7 +1258,7 @@ public partial class FullscreenGrab
         bool isTable = TableMenuItem is not null && TableMenuItem.IsChecked;
         TextFromOCR = string.Empty;
         IntPtr fullscreenGrabHandle = new WindowInteropHelper(this).Handle;
-        IReadOnlyCollection<IntPtr>? excludedHandles = fullscreenGrabHandle == IntPtr.Zero ? null : [fullscreenGrabHandle];
+        IReadOnlyCollection<IntPtr>? excludedHandles = fullscreenGrabHandle == IntPtr.Zero ? null : (IntPtr[])[fullscreenGrabHandle];
 
         try
         {
@@ -1283,7 +1292,7 @@ public partial class FullscreenGrab
                 // TODO: Look into why this happens and find a better way to dispose the bitmap
                 // DO NOT add a using statement to this selected bitmap, it crashes the app
                 Bitmap selectionBitmap = ImageMethods.GetRegionOfScreenAsBitmap(selection.CaptureRegion.AsRectangle());
-                TextFromOCR = await OcrSourceUtilities.GetTextFromBitmapAsTableAsync(selectionBitmap, selectedOcrLang);
+                TextFromOCR = await OcrEngineUtilities.GetTextFromBitmapAsTableAsync(selectionBitmap, selectedOcrLang);
             }
             else
             {
@@ -1409,7 +1418,7 @@ public partial class FullscreenGrab
             if (!isWebSearch)
             {
                 EditTextWindow etw = WindowUtilities.OpenOrActivateEditTextWindow(isTable);
-                destinationTextBox = etw.PassedTextControl;
+                destinationTextBox = etw.GetMainTextBox();
             }
         }
 

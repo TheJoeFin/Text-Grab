@@ -8,11 +8,14 @@
     <Setting Name="ShowToast" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">True</Value>
     </Setting>
+    <Setting Name="ReduceMotion" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">False</Value>
+    </Setting>
     <Setting Name="DefaultLaunch" Type="System.String" Scope="User">
       <Value Profile="(Default)">Fullscreen</Value>
     </Setting>
     <Setting Name="CorrectErrors" Type="System.Boolean" Scope="User">
-      <Value Profile="(Default)">True</Value>
+      <Value Profile="(Default)">False</Value>
     </Setting>
     <Setting Name="EditWindowStartFullscreen" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">False</Value>
@@ -83,6 +86,9 @@
     <Setting Name="EditWindowBottomBarIsHidden" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">False</Value>
     </Setting>
+    <Setting Name="EditWindowBottomBarHiddenByFileType" Type="System.String" Scope="User">
+      <Value Profile="(Default)" />
+    </Setting>
     <Setting Name="LookupFileLocation" Type="System.String" Scope="User">
       <Value Profile="(Default)" />
     </Setting>
@@ -119,6 +125,15 @@
     <Setting Name="TrayIconStyle" Type="System.String" Scope="User">
       <Value Profile="(Default)">Color</Value>
     </Setting>
+    <Setting Name="TrayLeftClickAction" Type="System.String" Scope="User">
+      <Value Profile="(Default)">DefaultLaunch</Value>
+    </Setting>
+    <Setting Name="TrayFlyoutItemCount" Type="System.Int32" Scope="User">
+      <Value Profile="(Default)">20</Value>
+    </Setting>
+    <Setting Name="TrayFlyoutSources" Type="System.String" Scope="User">
+      <Value Profile="(Default)">EditText,GrabFrames,Files</Value>
+    </Setting>
     <Setting Name="RenderingMode" Type="System.String" Scope="User">
       <Value Profile="(Default)">Auto</Value>
     </Setting>
@@ -137,10 +152,37 @@
     <Setting Name="TesseractPath" Type="System.String" Scope="User">
       <Value Profile="(Default)" />
     </Setting>
+    <Setting Name="TesseractEngineMode" Type="System.String" Scope="User">
+      <Value Profile="(Default)" />
+    </Setting>
     <Setting Name="ShortcutKeySets" Type="System.String" Scope="User">
       <Value Profile="(Default)" />
     </Setting>
     <Setting Name="RestoreEtwPositions" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">True</Value>
+    </Setting>
+    <Setting Name="EtwDefaultWidth" Type="System.Int32" Scope="User">
+      <Value Profile="(Default)">800</Value>
+    </Setting>
+    <Setting Name="EtwDefaultHeight" Type="System.Int32" Scope="User">
+      <Value Profile="(Default)">500</Value>
+    </Setting>
+    <Setting Name="EtwDefaultAnchor" Type="System.String" Scope="User">
+      <Value Profile="(Default)">MiddleCenter</Value>
+    </Setting>
+    <Setting Name="EtwDefaultSizeMode" Type="System.String" Scope="User">
+      <Value Profile="(Default)">Pixels</Value>
+    </Setting>
+    <Setting Name="EtwDefaultWidthPercent" Type="System.Int32" Scope="User">
+      <Value Profile="(Default)">60</Value>
+    </Setting>
+    <Setting Name="EtwDefaultHeightPercent" Type="System.Int32" Scope="User">
+      <Value Profile="(Default)">70</Value>
+    </Setting>
+    <Setting Name="EtwRememberFilePlacement" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">True</Value>
+    </Setting>
+    <Setting Name="EtwRememberFileView" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">True</Value>
     </Setting>
     <Setting Name="EtwUseMargins" Type="System.Boolean" Scope="User">
@@ -154,6 +196,15 @@
     </Setting>
     <Setting Name="LookupSearchHistory" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">True</Value>
+    </Setting>
+    <Setting Name="LookupSources" Type="System.String" Scope="User">
+      <Value Profile="(Default)" />
+    </Setting>
+    <Setting Name="LookupWindowStyle" Type="System.String" Scope="User">
+      <Value Profile="(Default)">Window</Value>
+    </Setting>
+    <Setting Name="LookupAutoSave" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">False</Value>
     </Setting>
     <Setting Name="DefaultWebSearch" Type="System.String" Scope="User">
       <Value Profile="(Default)" />
@@ -172,6 +223,9 @@
     </Setting>
     <Setting Name="FsgSelectionStyle" Type="System.String" Scope="User">
       <Value Profile="(Default)">Region</Value>
+    </Setting>
+    <Setting Name="FsgFindEnterAction" Type="System.String" Scope="User">
+      <Value Profile="(Default)">CopyMatches</Value>
     </Setting>
     <Setting Name="FsgShadeOverlay" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">True</Value>
@@ -325,6 +379,9 @@
     </Setting>
     <Setting Name="GrabFrameIgnoreRepeatedHeadersFooters" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">True</Value>
+    </Setting>
+    <Setting Name="EtwPaneLayout" Type="System.String" Scope="User">
+      <Value Profile="(Default)" />
     </Setting>
   </Settings>
 </SettingsFile>

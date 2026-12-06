@@ -60,7 +60,7 @@ public partial class SplitColumnWindow : Wpf.Ui.Controls.FluentWindow
         // saved regexes (inserted as {p:Name}) and built-in smart patterns ({r:Name}).
         allPatternItems = PatternItemCatalog.GetAll();
         PatternPickerBox.ItemsSource =
-        [
+        (InlinePickerItem[])[
             .. allPatternItems.Select(p => new InlinePickerItem(p.Name, TokenFor(p), p.GroupLabel)
             {
                 Kind = p.Kind,

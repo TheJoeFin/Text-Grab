@@ -143,7 +143,7 @@ public partial class RegexEditorDialog : FluentWindow
     private static List<RegexReferenceCategory> BuildRegexReference() =>
     [
         new("Character classes",
-        [
+        (RegexReferenceItem[])[
             new(@"\d", "Any digit (0–9)"),
             new(@"\D", "Any non-digit"),
             new(@"\w", "Word character: letter, digit, or underscore"),
@@ -156,14 +156,14 @@ public partial class RegexEditorDialog : FluentWindow
             new("[a-z]", "Any character in the range a to z"),
         ]),
         new("Anchors & boundaries",
-        [
+        (RegexReferenceItem[])[
             new("^", "Start of the line/string"),
             new("$", "End of the line/string"),
             new(@"\b", "Word boundary (edge of a word)"),
             new(@"\B", "Not a word boundary"),
         ]),
         new("Quantifiers",
-        [
+        (RegexReferenceItem[])[
             new("*", "Zero or more of the preceding item"),
             new("+", "One or more of the preceding item"),
             new("?", "Zero or one (makes it optional)"),
@@ -173,21 +173,21 @@ public partial class RegexEditorDialog : FluentWindow
             new("*?", "Lazy: as few as possible (also +? and ??)"),
         ]),
         new("Groups & alternation",
-        [
+        (RegexReferenceItem[])[
             new("(...)", "Capture group — remembers the match"),
             new("(?:...)", "Group without capturing"),
             new("(?<name>...)", "Named capture group"),
             new("a|b", "Match either a or b"),
         ]),
         new("Lookaround (match context without consuming it)",
-        [
+        (RegexReferenceItem[])[
             new("(?=...)", "Lookahead: followed by ... (text after a match)"),
             new("(?!...)", "Negative lookahead: NOT followed by ..."),
             new("(?<=...)", "Lookbehind: preceded by ... (text before a match)"),
             new("(?<!...)", "Negative lookbehind: NOT preceded by ..."),
         ]),
         new("Escapes & literals",
-        [
+        (RegexReferenceItem[])[
             new(@"\.", "A literal dot (escape special characters with \\)"),
             new(@"\\", "A literal backslash"),
             new(@"\n", "Newline"),

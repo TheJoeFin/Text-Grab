@@ -12,7 +12,7 @@ public class AutomationProfileTests
         const string profilePath = @"C:\UiRuns\environment-profile";
 
         AutomationProfile? profile = AutomationProfile.TryCreate(
-            ["Text-Grab.exe"],
+            new[] {"Text-Grab.exe"},
             name => name == AutomationProfile.ProfileEnvironmentVariable ? profilePath : null);
 
         Assert.NotNull(profile);
@@ -29,12 +29,12 @@ public class AutomationProfileTests
         const string commandLineProfile = @"C:\UiRuns\command-line-profile";
 
         AutomationProfile? profile = AutomationProfile.TryCreate(
-        [
+        new[] {
             "Text-Grab.exe",
             "--automation-profile",
             commandLineProfile,
             "--automation-system-integration"
-        ],
+        },
         name => name == AutomationProfile.ProfileEnvironmentVariable ? environmentProfile : null);
 
         Assert.NotNull(profile);
@@ -48,26 +48,26 @@ public class AutomationProfileTests
     public void TryCreate_PersistentRegistrationRequiresSystemAndDisposableOptIn()
     {
         AutomationProfile? ordinarySystemProfile = AutomationProfile.TryCreate(
-            ["Text-Grab.exe", "--automation-profile", @"C:\UiRuns\system", "--automation-system-integration"],
+            new[] {"Text-Grab.exe", "--automation-profile", @"C:\UiRuns\system", "--automation-system-integration"},
             _ => null);
         AutomationProfile? disposableProfile = AutomationProfile.TryCreate(
-            [
+            new[] {
                 "Text-Grab.exe",
                 "--automation-profile", @"C:\UiRuns\disposable",
                 "--automation-system-integration",
                 "--automation-disposable-registration"
-            ],
+            },
             name => name == AutomationProfile.DisposableVmEnvironmentVariable ? "1" : null);
         AutomationProfile? incompleteProfile = AutomationProfile.TryCreate(
-            ["Text-Grab.exe", "--automation-profile", @"C:\UiRuns\incomplete", "--automation-disposable-registration"],
+            new[] {"Text-Grab.exe", "--automation-profile", @"C:\UiRuns\incomplete", "--automation-disposable-registration"},
             _ => null);
         AutomationProfile? nonDisposableProfile = AutomationProfile.TryCreate(
-            [
+            new[] {
                 "Text-Grab.exe",
                 "--automation-profile", @"C:\UiRuns\non-disposable",
                 "--automation-system-integration",
                 "--automation-disposable-registration"
-            ],
+            },
             _ => null);
 
         Assert.NotNull(ordinarySystemProfile);
@@ -83,7 +83,7 @@ public class AutomationProfileTests
     [Fact]
     public void TryCreate_ReturnsNullWithoutProfile()
     {
-        AutomationProfile? profile = AutomationProfile.TryCreate(["Text-Grab.exe"], _ => null);
+        AutomationProfile? profile = AutomationProfile.TryCreate(new[] {"Text-Grab.exe"}, _ => null);
 
         Assert.Null(profile);
     }
@@ -92,13 +92,13 @@ public class AutomationProfileTests
     public void ParseStartupArguments_IgnoresAutomationProfileArguments()
     {
         App.StartupArguments startupArguments = App.ParseStartupArguments(
-        [
+        new[] {
             "--automation-profile",
             @"C:\UiRuns\run-1",
             "--automation-system-integration",
             "--automation-disposable-registration",
             "Settings"
-        ]);
+        });
 
         Assert.Equal("Settings", startupArguments.PrimaryArgument);
     }

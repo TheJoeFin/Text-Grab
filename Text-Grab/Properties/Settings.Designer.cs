@@ -12,7 +12,7 @@ namespace Text_Grab.Properties {
     
     
     [global::System.Runtime.CompilerServices.CompilerGeneratedAttribute()]
-    [global::System.CodeDom.Compiler.GeneratedCodeAttribute("Microsoft.VisualStudio.Editors.SettingsDesigner.SettingsSingleFileGenerator", "18.11.0.0")]
+    [global::System.CodeDom.Compiler.GeneratedCodeAttribute("Microsoft.VisualStudio.Editors.SettingsDesigner.SettingsSingleFileGenerator", "18.13.0.0")]
     internal sealed partial class Settings : global::System.Configuration.ApplicationSettingsBase {
         
         private static Settings defaultInstance = ((Settings)(global::System.Configuration.ApplicationSettingsBase.Synchronized(new Settings())));
@@ -46,6 +46,18 @@ namespace Text_Grab.Properties {
                 this["ShowToast"] = value;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool ReduceMotion {
+            get {
+                return ((bool)(this["ReduceMotion"]));
+            }
+            set {
+                this["ReduceMotion"] = value;
+            }
+        }
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
@@ -61,7 +73,7 @@ namespace Text_Grab.Properties {
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("True")]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
         public bool CorrectErrors {
             get {
                 return ((bool)(this["CorrectErrors"]));
@@ -342,8 +354,21 @@ namespace Text_Grab.Properties {
             get {
                 return ((bool)(this["EditWindowBottomBarIsHidden"]));
             }
+
             set {
                 this["EditWindowBottomBarIsHidden"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string EditWindowBottomBarHiddenByFileType {
+            get {
+                return ((string)(this["EditWindowBottomBarHiddenByFileType"]));
+            }
+            set {
+                this["EditWindowBottomBarHiddenByFileType"] = value;
             }
         }
         
@@ -490,7 +515,43 @@ namespace Text_Grab.Properties {
                 this["TrayIconStyle"] = value;
             }
         }
-
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("DefaultLaunch")]
+        public string TrayLeftClickAction {
+            get {
+                return ((string)(this["TrayLeftClickAction"]));
+            }
+            set {
+                this["TrayLeftClickAction"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("20")]
+        public int TrayFlyoutItemCount {
+            get {
+                return ((int)(this["TrayFlyoutItemCount"]));
+            }
+            set {
+                this["TrayFlyoutItemCount"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("EditText,GrabFrames,Files")]
+        public string TrayFlyoutSources {
+            get {
+                return ((string)(this["TrayFlyoutSources"]));
+            }
+            set {
+                this["TrayFlyoutSources"] = value;
+            }
+        }
+        
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("Auto")]
@@ -502,7 +563,7 @@ namespace Text_Grab.Properties {
                 this["RenderingMode"] = value;
             }
         }
-
+        
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("True")]
@@ -514,7 +575,7 @@ namespace Text_Grab.Properties {
                 this["WarnBeforeOpeningEmailLinks"] = value;
             }
         }
-
+        
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("True")]
@@ -526,7 +587,7 @@ namespace Text_Grab.Properties {
                 this["WarnBeforeOpeningTelephoneLinks"] = value;
             }
         }
-
+        
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("False")]
@@ -566,6 +627,18 @@ namespace Text_Grab.Properties {
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string TesseractEngineMode {
+            get {
+                return ((string)(this["TesseractEngineMode"]));
+            }
+            set {
+                this["TesseractEngineMode"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
         public string ShortcutKeySets {
             get {
                 return ((string)(this["ShortcutKeySets"]));
@@ -584,6 +657,102 @@ namespace Text_Grab.Properties {
             }
             set {
                 this["RestoreEtwPositions"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("800")]
+        public int EtwDefaultWidth {
+            get {
+                return ((int)(this["EtwDefaultWidth"]));
+            }
+            set {
+                this["EtwDefaultWidth"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("500")]
+        public int EtwDefaultHeight {
+            get {
+                return ((int)(this["EtwDefaultHeight"]));
+            }
+            set {
+                this["EtwDefaultHeight"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("MiddleCenter")]
+        public string EtwDefaultAnchor {
+            get {
+                return ((string)(this["EtwDefaultAnchor"]));
+            }
+            set {
+                this["EtwDefaultAnchor"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("Pixels")]
+        public string EtwDefaultSizeMode {
+            get {
+                return ((string)(this["EtwDefaultSizeMode"]));
+            }
+            set {
+                this["EtwDefaultSizeMode"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("60")]
+        public int EtwDefaultWidthPercent {
+            get {
+                return ((int)(this["EtwDefaultWidthPercent"]));
+            }
+            set {
+                this["EtwDefaultWidthPercent"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("70")]
+        public int EtwDefaultHeightPercent {
+            get {
+                return ((int)(this["EtwDefaultHeightPercent"]));
+            }
+            set {
+                this["EtwDefaultHeightPercent"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("True")]
+        public bool EtwRememberFilePlacement {
+            get {
+                return ((bool)(this["EtwRememberFilePlacement"]));
+            }
+            set {
+                this["EtwRememberFilePlacement"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("True")]
+        public bool EtwRememberFileView {
+            get {
+                return ((bool)(this["EtwRememberFileView"]));
+            }
+            set {
+                this["EtwRememberFileView"] = value;
             }
         }
         
@@ -632,6 +801,42 @@ namespace Text_Grab.Properties {
             }
             set {
                 this["LookupSearchHistory"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string LookupSources {
+            get {
+                return ((string)(this["LookupSources"]));
+            }
+            set {
+                this["LookupSources"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("Window")]
+        public string LookupWindowStyle {
+            get {
+                return ((string)(this["LookupWindowStyle"]));
+            }
+            set {
+                this["LookupWindowStyle"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool LookupAutoSave {
+            get {
+                return ((bool)(this["LookupAutoSave"]));
+            }
+            set {
+                this["LookupAutoSave"] = value;
             }
         }
         
@@ -704,6 +909,18 @@ namespace Text_Grab.Properties {
             }
             set {
                 this["FsgSelectionStyle"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("CopyMatches")]
+        public string FsgFindEnterAction {
+            get {
+                return ((string)(this["FsgFindEnterAction"]));
+            }
+            set {
+                this["FsgFindEnterAction"] = value;
             }
         }
         
@@ -862,7 +1079,7 @@ namespace Text_Grab.Properties {
                 this["AudioTranscriptionModel"] = value;
             }
         }
-
+        
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("BaseMultilingual")]
@@ -874,7 +1091,7 @@ namespace Text_Grab.Properties {
                 this["LiveTranscriptionModel"] = value;
             }
         }
-
+        
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("Auto")]
@@ -1316,6 +1533,18 @@ namespace Text_Grab.Properties {
             }
             set {
                 this["GrabFrameIgnoreRepeatedHeadersFooters"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string EtwPaneLayout {
+            get {
+                return ((string)(this["EtwPaneLayout"]));
+            }
+            set {
+                this["EtwPaneLayout"] = value;
             }
         }
     }

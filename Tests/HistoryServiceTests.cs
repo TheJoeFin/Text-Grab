@@ -1,10 +1,12 @@
 using System.Drawing;
+using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
 using System.Reflection;
 using Text_Grab;
 using Text_Grab.Models;
+using Text_Grab.Properties;
 using Text_Grab.Services;
 using Text_Grab.Utilities;
 
@@ -123,7 +125,128 @@ public class HistoryServiceTests
         Assert.Same(newerPdf, Assert.Single(historyService.GetRecentPdfDocuments()));
         Assert.Equal(4, newerPdf.SourcePageIndex);
         Assert.True(historyService.HasAnyRecentGrabs());
-        Assert.Same(olderGrab, HistoryFileUtilities.GetMostRecentGrab([olderGrab, newerPdf]));
+        Assert.Same(olderGrab, HistoryFileUtilities.GetMostRecentGrab(new[] {olderGrab, newerPdf}));
+    }
+
+    [WpfFact]
+    public void RecentFiles_PersistsDeduplicatesAndIncludesLegacyPdfs()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"text-grab-recent-files-{Guid.NewGuid():N}");
+        AutomationProfile profile = AutomationProfile.TryCreate(
+            new[] {"Text-Grab.exe"},
+            name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
+            ?? throw new InvalidOperationException("Failed to create automation profile.");
+        bool originalUseHistory = AppUtilities.TextGrabSettings.UseHistory;
+        using IDisposable scope = AutomationProfile.OverrideCurrentForTests(profile);
+        AppUtilities.TextGrabSettings.UseHistory = true;
+
+        try
+        {
+            using HistoryService service = new();
+            SetPrivateField(service, "HistoryWithImage", new List<HistoryInfo>
+            {
+                new()
+                {
+                    ID = "legacy-pdf",
+                    SourcePath = @"C:\documents\legacy.pdf",
+                    SourceContentKind = OpenContentKind.PdfDocument,
+                    CaptureDateTime = DateTimeOffset.UtcNow.AddDays(-1),
+                }
+            });
+            SetPrivateField(service, "_imageHistoryLoaded", true);
+
+            service.RecordRecentFile(@"C:\documents\notes.txt", OpenContentKind.TextFile);
+            service.RecordRecentFile(@"C:\documents\readme.md", OpenContentKind.TextFile);
+            service.RecordRecentFile(@"C:\DOCUMENTS\NOTES.TXT", OpenContentKind.TextFile);
+            SetPrivateField(service, "_hasPendingWrite", true);
+            service.WriteHistory();
+
+            List<HistoryInfo> recent = service.GetRecentFiles();
+            Assert.Equal(3, recent.Count);
+            Assert.Equal(@"C:\DOCUMENTS\NOTES.TXT", recent[0].SourcePath);
+            Assert.Equal(@"C:\documents\readme.md", recent[1].SourcePath);
+            Assert.Equal("legacy-pdf", recent[2].ID);
+
+            service.ReleaseLoadedHistories();
+            List<HistoryInfo> reloaded = service.GetRecentFiles();
+            Assert.Equal(3, reloaded.Count);
+            Assert.Equal(@"C:\DOCUMENTS\NOTES.TXT", reloaded[0].SourcePath);
+            Assert.Equal(@"C:\documents\readme.md", reloaded[1].SourcePath);
+            Assert.Equal("legacy-pdf", reloaded[2].ID);
+        }
+        finally
+        {
+            AppUtilities.TextGrabSettings.UseHistory = originalUseHistory;
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [WpfFact]
+    public void RecentFiles_RespectsHistorySettingAndRetainsTenMostRecent()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"text-grab-recent-files-{Guid.NewGuid():N}");
+        AutomationProfile profile = AutomationProfile.TryCreate(
+            new[] {"Text-Grab.exe"},
+            name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
+            ?? throw new InvalidOperationException("Failed to create automation profile.");
+        using IDisposable scope = AutomationProfile.OverrideCurrentForTests(profile);
+        bool originalUseHistory = AppUtilities.TextGrabSettings.UseHistory;
+        using HistoryService service = new();
+        SetPrivateField(service, "HistoryWithImage", new List<HistoryInfo>());
+        SetPrivateField(service, "_imageHistoryLoaded", true);
+
+        try
+        {
+            AppUtilities.TextGrabSettings.UseHistory = false;
+            service.RecordRecentFile(@"C:\documents\ignored.txt", OpenContentKind.TextFile);
+            Assert.Empty(service.GetRecentFiles());
+
+            AppUtilities.TextGrabSettings.UseHistory = true;
+            for (int i = 0; i < 12; i++)
+                service.RecordRecentFile($@"C:\documents\file{i}.txt", OpenContentKind.TextFile);
+
+            List<HistoryInfo> recent = service.GetRecentFiles();
+            Assert.Equal(10, recent.Count);
+            Assert.Equal(@"C:\documents\file11.txt", recent[0].SourcePath);
+            Assert.DoesNotContain(recent, item => item.SourcePath.EndsWith("file0.txt", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(recent, item => item.SourcePath.EndsWith("file1.txt", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            AppUtilities.TextGrabSettings.UseHistory = originalUseHistory;
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [WpfFact]
+    public void RecentFiles_UpdatesAcrossHistoryServiceInstances()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"text-grab-recent-files-{Guid.NewGuid():N}");
+        AutomationProfile profile = AutomationProfile.TryCreate(
+            new[] {"Text-Grab.exe"},
+            name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
+            ?? throw new InvalidOperationException("Failed to create automation profile.");
+        using IDisposable scope = AutomationProfile.OverrideCurrentForTests(profile);
+        bool originalUseHistory = AppUtilities.TextGrabSettings.UseHistory;
+        AppUtilities.TextGrabSettings.UseHistory = true;
+        try
+        {
+            using HistoryService first = new();
+            using HistoryService second = new();
+            Assert.Empty(first.GetRecentFiles());
+            second.RecordRecentFile(@"C:\documents\opened.pdf", OpenContentKind.PdfDocument);
+            Assert.Equal(@"C:\documents\opened.pdf", Assert.Single(first.GetRecentFiles()).SourcePath);
+            first.RecordRecentFile(@"C:\documents\notes.md", OpenContentKind.TextFile);
+            Assert.Equal(2, second.GetRecentFiles().Count);
+        }
+        finally
+        {
+            AppUtilities.TextGrabSettings.UseHistory = originalUseHistory;
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
     }
 
     [Fact]
@@ -135,7 +258,7 @@ public class HistoryServiceTests
             SourceContentKind = OpenContentKind.PdfDocument,
         };
 
-        Assert.Null(HistoryFileUtilities.GetMostRecentGrab([pdf]));
+        Assert.Null(HistoryFileUtilities.GetMostRecentGrab(new[] {pdf}));
     }
 
     [Fact]
@@ -167,9 +290,13 @@ public class HistoryServiceTests
         Assert.Contains(itemsToRemove, history => history.ID == "pdf-1");
     }
 
-    [WpfFact]
-    public async Task ImageHistory_KeepsInlineWordBorderJsonWhileMirroringSidecarStorage()
+    [WpfTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImageHistory_WritesWordBorderSidecar_AndKeepsInlineJsonOnlyInClassicMode(bool fileBackedSettings)
     {
+        const string historyFileName = "HistoryWithImage.json";
+        const string sidecarFileName = "image-with-borders.wordborders.json";
         string inlineWordBorderJson = JsonSerializer.Serialize(
             new List<WordBorderInfo>
             {
@@ -187,49 +314,70 @@ public class HistoryServiceTests
             },
             HistoryJsonOptions);
 
-        await SaveHistoryFileAsync(
-            "HistoryWithImage.json",
-            [
-                new HistoryInfo
-                {
-                    ID = "image-with-borders",
-                    CaptureDateTime = new DateTimeOffset(2024, 1, 3, 12, 0, 0, TimeSpan.Zero),
-                    TextContent = "history with borders",
-                    ImagePath = "borders.bmp",
-                    SourceMode = TextGrabMode.GrabFrame,
-                    WordBorderInfoJson = inlineWordBorderJson,
-                    ManualTableColumnSeparators = [44],
-                    ManualTableRowSeparators = [18]
-                }
-            ]);
+        string root = Path.Combine(Path.GetTempPath(), $"text-grab-history-borders-{Guid.NewGuid():N}");
+        AutomationProfile profile = AutomationProfile.TryCreate(
+            new[] {"Text-Grab.exe"},
+            name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
+            ?? throw new InvalidOperationException("Failed to create automation profile.");
+        Settings settings = new() { EnableFileBackedManagedSettings = fileBackedSettings };
+        using IDisposable scope = AutomationProfile.OverrideCurrentForTests(profile);
+        try
+        {
+            SettingsAccess.SetResolver(() => settings);
 
-        HistoryService historyService = new();
-        HistoryInfo historyItem = Assert.Single(historyService.GetRecentGrabs());
+            Assert.True(await SaveHistoryFileAsync(
+                historyFileName,
+                [
+                    new HistoryInfo
+                    {
+                        ID = "image-with-borders",
+                        CaptureDateTime = new DateTimeOffset(2024, 1, 3, 12, 0, 0, TimeSpan.Zero),
+                        TextContent = "history with borders",
+                        ImagePath = "borders.bmp",
+                        SourceMode = TextGrabMode.GrabFrame,
+                        WordBorderInfoJson = inlineWordBorderJson,
+                        ManualTableColumnSeparators = [44],
+                        ManualTableRowSeparators = [18]
+                    }
+                ]));
 
-        Assert.Equal(inlineWordBorderJson, historyItem.WordBorderInfoJson);
-        Assert.Equal("image-with-borders.wordborders.json", historyItem.WordBorderInfoFileName);
-        Assert.Equal([44d], historyItem.ManualTableColumnSeparators);
-        Assert.Equal([18d], historyItem.ManualTableRowSeparators);
+            using HistoryService historyService = new();
+            HistoryInfo historyItem = Assert.Single(historyService.GetRecentGrabs());
+            Assert.Equal(fileBackedSettings ? null : inlineWordBorderJson, historyItem.WordBorderInfoJson);
+            Assert.Equal(sidecarFileName, historyItem.WordBorderInfoFileName);
 
-        List<WordBorderInfo> wordBorderInfos = await historyService.GetWordBorderInfosAsync(historyItem);
-        WordBorderInfo wordBorderInfo = Assert.Single(wordBorderInfos);
-        Assert.Equal("hello", wordBorderInfo.Word);
-        Assert.Equal($"hello{Environment.NewLine}world", wordBorderInfo.DisplayText);
-        Assert.Equal(30d, wordBorderInfo.BorderRect.Width);
-        Assert.Equal(40d, wordBorderInfo.BorderRect.Height);
-        Assert.Equal(18d, wordBorderInfo.DisplayLineHeight);
-        Assert.True(wordBorderInfo.KeepSingleLineOutput);
+            historyService.ReleaseLoadedHistories();
 
-        historyService.ReleaseLoadedHistories();
+            string savedHistoryJson = await FileUtilities.GetTextFileAsync(historyFileName, FileStorageKind.WithHistory);
+            using JsonDocument savedHistory = JsonDocument.Parse(savedHistoryJson);
+            JsonElement savedItem = Assert.Single(savedHistory.RootElement.EnumerateArray());
+            Assert.Equal(sidecarFileName, savedItem.GetProperty(nameof(HistoryInfo.WordBorderInfoFileName)).GetString());
+            bool hasInlineJson = savedItem.TryGetProperty(nameof(HistoryInfo.WordBorderInfoJson), out JsonElement savedInlineJson);
+            Assert.Equal(!fileBackedSettings, hasInlineJson);
+            if (!fileBackedSettings)
+                Assert.Equal(inlineWordBorderJson, savedInlineJson.GetString());
 
-        string savedHistoryJson = await FileUtilities.GetTextFileAsync("HistoryWithImage.json", FileStorageKind.WithHistory);
-        Assert.Contains("\"WordBorderInfoJson\"", savedHistoryJson);
-        Assert.Contains("\"WordBorderInfoFileName\"", savedHistoryJson);
-        Assert.Contains("\"ManualTableColumnSeparators\"", savedHistoryJson);
-        Assert.Contains("\"ManualTableRowSeparators\"", savedHistoryJson);
+            string savedWordBorderJson = await FileUtilities.GetTextFileAsync(sidecarFileName, FileStorageKind.WithHistory);
+            Assert.Equal(inlineWordBorderJson, savedWordBorderJson);
 
-        string savedWordBorderJson = await FileUtilities.GetTextFileAsync(historyItem.WordBorderInfoFileName!, FileStorageKind.WithHistory);
-        Assert.Contains("hello", savedWordBorderJson);
+            HistoryInfo reloadedItem = Assert.Single(historyService.GetRecentGrabs());
+            Assert.Equal([44d], reloadedItem.ManualTableColumnSeparators);
+            Assert.Equal([18d], reloadedItem.ManualTableRowSeparators);
+
+            WordBorderInfo wordBorderInfo = Assert.Single(await historyService.GetWordBorderInfosAsync(reloadedItem));
+            Assert.Equal("hello", wordBorderInfo.Word);
+            Assert.Equal($"hello{Environment.NewLine}world", wordBorderInfo.DisplayText);
+            Assert.Equal(30d, wordBorderInfo.BorderRect.Width);
+            Assert.Equal(40d, wordBorderInfo.BorderRect.Height);
+            Assert.Equal(18d, wordBorderInfo.DisplayLineHeight);
+            Assert.True(wordBorderInfo.KeepSingleLineOutput);
+        }
+        finally
+        {
+            SettingsAccess.SetResolver(static () => AppUtilities.TextGrabSettings);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
     }
 
     [WpfFact]
@@ -288,6 +436,47 @@ public class HistoryServiceTests
 
         Assert.Equal(EtwEditorMode.Markdown, historyItem.EditorMode);
         Assert.Equal("# Heading\r\n\r\n**bold**", historyItem.TextContent);
+    }
+
+    [WpfFact]
+    public void TextHistory_UpdatesOpenedEditWindowInsteadOfAddingANewItem()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"text-grab-history-update-{Guid.NewGuid():N}");
+        AutomationProfile profile = AutomationProfile.TryCreate(
+            new[] {"Text-Grab.exe"},
+            name => name == AutomationProfile.ProfileEnvironmentVariable ? root : null)
+            ?? throw new InvalidOperationException("Failed to create automation profile.");
+        bool originalUseHistory = AppUtilities.TextGrabSettings.UseHistory;
+        using IDisposable scope = AutomationProfile.OverrideCurrentForTests(profile);
+        AppUtilities.TextGrabSettings.UseHistory = true;
+
+        try
+        {
+            HistoryInfo original = new()
+            {
+                ID = "edit-history-item",
+                CaptureDateTime = new DateTimeOffset(2024, 1, 5, 12, 0, 0, TimeSpan.Zero),
+                TextContent = "original text",
+                SourceMode = TextGrabMode.EditText,
+            };
+            using HistoryService historyService = new();
+            SetPrivateField(historyService, "HistoryTextOnly", new List<HistoryInfo> { original });
+            SetPrivateField(historyService, "_textHistoryLoaded", true);
+
+            EditTextWindow reopenedWindow = new(original);
+            reopenedWindow.Session.Text = "edited text";
+            historyService.SaveToHistory(reopenedWindow);
+
+            HistoryInfo updated = Assert.Single(historyService.GetEditWindows());
+            Assert.Equal(original.ID, updated.ID);
+            Assert.Equal("edited text", updated.TextContent);
+        }
+        finally
+        {
+            AppUtilities.TextGrabSettings.UseHistory = originalUseHistory;
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
     }
 
     [WpfFact]

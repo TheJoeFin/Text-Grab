@@ -1,8 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
-    <WindowsSdkPackageVersion>10.0.22621.48</WindowsSdkPackageVersion>
+    <TargetFramework>net11.0-windows10.0.22621.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <RootNamespace>Text_Grab.Tests.Core.Windows</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -20,7 +19,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="xunit.v3" Version="4.0.2" />
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
   </ItemGroup>
 
   <ItemGroup>
@@ -28,6 +27,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="..\Text-Grab-Package\Package.appxmanifest" Link="TextGrabPackage.appxmanifest">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+
     <!-- Exclusively used by OcrTests.OcrComplexTableTestImage (batch 7a), so it moved here
          wholesale instead of being linked back to Tests. -->
     <None Update="TextFiles\Table-Complex-WordBorders.json">
@@ -43,6 +46,15 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="..\Tests\Images\font_sample.png" Link="Images\font_sample.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- OcrServiceTests (v5 F3) OCRs this, font_sample.png and FontTest.png headlessly against
+         the same expected text the app-hosted Tests\OcrSourceTests.cs asserts. -->
+    <Content Include="..\Tests\Images\paragraph-test-image.png" Link="Images\paragraph-test-image.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- The bundled English model, so the in-process Tesseract engine can be exercised end to end. -->
+    <Content Include="..\Text-Grab\tessdata-bundled\eng.traineddata" Link="tessdata-bundled\eng.traineddata">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

@@ -13,7 +13,7 @@ public class WindowSelectionUtilitiesTests
         WindowSelectionCandidate lowerCandidate = new((nint)2, new Rect(0, 0, 60, 60), "Lower", 101);
 
         WindowSelectionCandidate? found = WindowSelectionUtilities.FindWindowAtPoint(
-            [topCandidate, lowerCandidate],
+            new[] {topCandidate, lowerCandidate},
             new Point(20, 20));
 
         Assert.Same(topCandidate, found);
@@ -25,7 +25,7 @@ public class WindowSelectionUtilitiesTests
         WindowSelectionCandidate candidate = new((nint)1, new Rect(0, 0, 40, 40), "Only", 100);
 
         WindowSelectionCandidate? found = WindowSelectionUtilities.FindWindowAtPoint(
-            [candidate],
+            new[] {candidate},
             new Point(80, 80));
 
         Assert.Null(found);

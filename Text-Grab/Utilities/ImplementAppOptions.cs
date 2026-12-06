@@ -1,13 +1,17 @@
-﻿using Microsoft.Win32;
+﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Win32;
 using System;
 using System.Diagnostics;
 using System.Threading.Tasks;
+using Text_Grab.Services;
 using Windows.ApplicationModel;
 
 namespace Text_Grab.Utilities;
 
 internal class ImplementAppOptions
 {
+    private const string OpenWithApplicationKeyPath = @"SOFTWARE\Classes\Applications\Text-Grab.exe";
+
     private static readonly string[] SupportedOpenWithExtensions =
     [
         .. IoUtilities.ImageExtensions,
@@ -36,9 +40,9 @@ internal class ImplementAppOptions
         }
         else
         {
-            App app = (App)App.Current;
-            app.TextGrabIcon?.Close();
-            app.TextGrabIcon = null;
+            AppRuntimeState state = AppServices.Provider.GetRequiredService<AppRuntimeState>();
+            state.TextGrabIcon?.Close();
+            state.TextGrabIcon = null;
         }
     }
 
@@ -82,8 +86,7 @@ internal class ImplementAppOptions
             }
 
             // Register in the Applications key so Windows recognizes it
-            string appRegKey = @"SOFTWARE\Classes\Applications\Text-Grab.exe";
-            using (RegistryKey? key = Registry.CurrentUser.CreateSubKey(appRegKey))
+            using (RegistryKey? key = Registry.CurrentUser.CreateSubKey(OpenWithApplicationKeyPath))
             {
                 if (key is null)
                     return;
@@ -135,8 +138,12 @@ internal class ImplementAppOptions
                 }
             }
 
-            // Remove the Applications key
-            Registry.CurrentUser.DeleteSubKeyTree(@"SOFTWARE\Classes\Applications\Text-Grab.exe", false);
+            // Text files may still use the executable as their selected default.
+            using (RegistryKey? supportedTypes = Registry.CurrentUser.OpenSubKey($@"{OpenWithApplicationKeyPath}\SupportedTypes", true))
+            {
+                foreach (string ext in SupportedOpenWithExtensions)
+                    supportedTypes?.DeleteValue(ext, throwOnMissingValue: false);
+            }
 
             NativeMethods.SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero);
         }

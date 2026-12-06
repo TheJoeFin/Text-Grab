@@ -38,7 +38,7 @@ public class UiAutomationUtilitiesTests
 
         WindowSelectionCandidate? candidate = UIAutomationUtilities.FindTargetWindowCandidate(
             new Rect(100, 10, 20, 20),
-            [first, second]);
+            new[] {first, second});
 
         Assert.Same(second, candidate);
     }
@@ -51,7 +51,7 @@ public class UiAutomationUtilitiesTests
 
         WindowSelectionCandidate? candidate = UIAutomationUtilities.FindTargetWindowCandidate(
             new Rect(40, 40, 30, 30),
-            [first, second]);
+            new[] {first, second});
 
         Assert.Same(second, candidate);
     }
@@ -154,12 +154,12 @@ public class UiAutomationUtilitiesTests
     public void SortOverlayItems_OrdersTopThenLeft()
     {
         IReadOnlyList<UiAutomationOverlayItem> sorted = UIAutomationUtilities.SortOverlayItems(
-        [
+        new[] {
             new UiAutomationOverlayItem("Bottom", new Rect(40, 30, 10, 10), UiAutomationOverlaySource.ElementBounds),
             new UiAutomationOverlayItem("Right", new Rect(25, 10, 10, 10), UiAutomationOverlaySource.ElementBounds),
             new UiAutomationOverlayItem("Left", new Rect(10, 10, 10, 10), UiAutomationOverlaySource.ElementBounds),
-        ]);
+        });
 
-        Assert.Equal(["Left", "Right", "Bottom"], sorted.Select(item => item.Text));
+        Assert.Equal(new[] {"Left", "Right", "Bottom"}, sorted.Select(item => item.Text));
     }
 }

@@ -147,6 +147,7 @@ public static class DiagnosticsUtilities
             // Core behavior
             FirstRun = s.FirstRun,
             ShowToast = s.ShowToast,
+            ReduceMotion = s.ReduceMotion,
             StartupOnLogin = s.StartupOnLogin,
             RunInBackground = s.RunInTheBackground,
             NeverAutoUseClipboard = s.NeverAutoUseClipboard,
@@ -206,6 +207,7 @@ public static class DiagnosticsUtilities
             FSGMakeSingleLineToggle = s.FSGMakeSingleLineToggle,
             FsgDefaultMode = s.FsgDefaultMode ?? string.Empty,
             FsgSelectionStyle = s.FsgSelectionStyle ?? string.Empty,
+            FsgFindEnterAction = s.FsgFindEnterAction ?? string.Empty,
             FsgShadeOverlay = s.FsgShadeOverlay,
             FsgSendEtwToggle = s.FsgSendEtwToggle,
 
@@ -230,6 +232,7 @@ public static class DiagnosticsUtilities
             CalcShowErrors = s.CalcShowErrors,
             CalcShowPane = s.CalcShowPane,
             CalcPaneWidth = s.CalcPaneWidth,
+            EtwPaneLayout = s.EtwPaneLayout,
 
             // Web search (name only, not URLs)
             DefaultWebSearch = s.DefaultWebSearch ?? string.Empty,
@@ -396,7 +399,8 @@ public static class DiagnosticsUtilities
     {
         try
         {
-            bool canLocate = TesseractHelper.CanLocateTesseractExe();
+            TesseractEngineMode engineMode = TesseractHelper.Mode;
+            bool canLocate = TesseractHelper.IsAvailable();
             List<string> availableLanguages = [];
 
             if (canLocate)
@@ -411,11 +415,21 @@ public static class DiagnosticsUtilities
                 }
             }
 
+            string version = "Version info not publicly available";
+            if (engineMode == TesseractEngineMode.Bundled)
+            {
+                BundledTesseractStatus status = await TesseractHelper.GetBundledStatusAsync();
+                version = status.State == BundledTesseractState.Ready ? status.Version : status.State.ToString();
+            }
+
             return new TesseractInfoModel
             {
+                EngineMode = engineMode.ToString(),
                 IsInstalled = canLocate,
-                ExecutablePath = canLocate ? "Located (path redacted)" : "Not found",
-                Version = "Version info not publicly available",
+                ExecutablePath = engineMode == TesseractEngineMode.Bundled
+                    ? "Bundled with Text Grab"
+                    : canLocate ? "Located (path redacted)" : "Not found",
+                Version = version,
                 AvailableLanguages = availableLanguages,
                 ConfiguredLanguages = ["Will be populated from Tesseract installation"]
             };
@@ -503,6 +517,7 @@ public class SettingsInfoModel
     // Core behavior
     public bool FirstRun { get; set; }
     public bool ShowToast { get; set; }
+    public bool ReduceMotion { get; set; }
     public bool StartupOnLogin { get; set; }
     public bool RunInBackground { get; set; }
     public bool NeverAutoUseClipboard { get; set; }
@@ -562,6 +577,7 @@ public class SettingsInfoModel
     public bool FSGMakeSingleLineToggle { get; set; }
     public string FsgDefaultMode { get; set; } = string.Empty;
     public string FsgSelectionStyle { get; set; } = string.Empty;
+    public string FsgFindEnterAction { get; set; } = string.Empty;
     public bool FsgShadeOverlay { get; set; }
     public bool FsgSendEtwToggle { get; set; }
 
@@ -586,6 +602,7 @@ public class SettingsInfoModel
     public bool CalcShowErrors { get; set; }
     public bool CalcShowPane { get; set; }
     public int CalcPaneWidth { get; set; }
+    public string EtwPaneLayout { get; set; } = string.Empty;
 
     // Web search (name of default search only — URLs are not included)
     public string DefaultWebSearch { get; set; } = string.Empty;
@@ -657,6 +674,8 @@ public class LanguageInfoModel
 
 public class TesseractInfoModel
 {
+    /// <summary>Bundled (in-process) or External (user-installed tesseract.exe).</summary>
+    public string EngineMode { get; set; } = string.Empty;
     public bool IsInstalled { get; set; }
     public string ExecutablePath { get; set; } = string.Empty;
     public string Version { get; set; } = string.Empty;

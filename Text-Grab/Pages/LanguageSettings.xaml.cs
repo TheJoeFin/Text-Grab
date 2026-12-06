@@ -1,8 +1,10 @@
-﻿using System;
+﻿using Microsoft.Extensions.DependencyInjection;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -10,6 +12,7 @@ using System.Windows.Navigation;
 using Text_Grab.Interfaces;
 using Text_Grab.Models;
 using Text_Grab.Properties;
+using Text_Grab.Services;
 using Text_Grab.Utilities;
 using Windows.Globalization;
 using Windows.Media.Ocr;
@@ -41,7 +44,14 @@ public partial class LanguageSettings : Page
 
         RemoveFuriganaToggle.IsChecked = DefaultSettings.RemoveFurigana;
 
-        if (DefaultSettings.UseTesseract)
+        // Bundled mode: the list, download picker and folder button live on the Tesseract page.
+        // External mode (existing installs): the legacy section stays exactly as it was.
+        bool useLegacySection = DefaultSettings.UseTesseract && TesseractHelper.Mode == TesseractEngineMode.External;
+        TesseractBundledLinkPanel.Visibility = DefaultSettings.UseTesseract && !useLegacySection
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        if (useLegacySection)
         {
             TesseractLanguagesStackPanel.Visibility = Visibility.Visible;
             await LoadTesseractContent();
@@ -159,11 +169,23 @@ public partial class LanguageSettings : Page
         string tesseractFilePath = $"{tesseractPath}\\tessdata\\{pickedLanguageFile}";
         string tempFilePath = Path.Combine(AutomationProfile.GetTemporaryDirectory(), pickedLanguageFile);
 
-        TesseractGitHubFileDownloader fileDownloader = new();
-        await fileDownloader.DownloadFileAsync(pickedLanguageFile, tempFilePath);
+        TesseractGitHubFileDownloader fileDownloader = new(AppServices.Provider.GetRequiredService<HttpClient>());
+        TesseractDownloadResult result = await fileDownloader.DownloadFileAsync(pickedLanguageFile, tempFilePath);
+        if (!result.Success)
+        {
+            ErrorsAndOutputText.Text = result.Error;
+            return;
+        }
+
+        ErrorsAndOutputText.Text = string.Empty;
         await CopyFileWithElevatedPermissions(tempFilePath, tesseractFilePath);
         await LoadTesseractContent();
         File.Delete(tempFilePath);
+    }
+
+    private void OpenTesseractPageLink_Click(object sender, RoutedEventArgs e)
+    {
+        NavigationService?.Navigate(new TesseractSettings());
     }
 
     private void HyperlinkButton_Click(object sender, RoutedEventArgs e)

@@ -32,7 +32,7 @@ public class ResultTableManualSeparatorTests
         manualTable.AnalyzeAsTable(
             manualInfos,
             new Rectangle(0, 0, 200, 200),
-            manualRowSeparators: [18d],
+            manualRowSeparators: new[] {18d},
             manualColumnSeparators: null);
 
         StringBuilder manualText = new();
@@ -73,7 +73,7 @@ public class ResultTableManualSeparatorTests
             manualInfos,
             new Rectangle(0, 0, 200, 200),
             manualRowSeparators: null,
-            manualColumnSeparators: [25d]);
+            manualColumnSeparators: new[] {25d});
 
         StringBuilder manualText = new();
         ResultTable.GetTextFromTabledWordBorders(manualText, manualInfos, true);

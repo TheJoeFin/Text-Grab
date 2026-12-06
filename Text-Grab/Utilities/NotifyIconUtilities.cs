@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
@@ -20,37 +21,38 @@ public static class NotifyIconUtilities
         if (AutomationProfile.Current is { AllowsSystemIntegration: false })
             return;
 
-        App app = (App)App.Current;
-        if (app.TextGrabIcon is not null
-            || app.NumberOfRunningInstances > 1)
+        AppRuntimeState state = RuntimeState;
+        if (state.TextGrabIcon is not null
+            || state.NumberOfRunningInstances > 1)
         {
             return;
         }
-        RegisterHotKeys(app);
+        RegisterHotKeys();
 
-        app.TextGrabIcon = CreateNotifyIconWindow();
+        state.TextGrabIcon = CreateNotifyIconWindow();
     }
 
     public static async Task ResetNotifyIcon()
     {
-        App app = (App)App.Current;
-        app.TextGrabIcon = null;
+        AppRuntimeState state = RuntimeState;
+        state.TextGrabIcon = null;
 
-        UnregisterHotkeys(app);
+        UnregisterHotkeys();
 
         NotifyIconWindow? existingIcon = GetExistingNotifyIconWindow();
         existingIcon?.Close();
 
-        RegisterHotKeys(app);
+        RegisterHotKeys();
 
-        app.TextGrabIcon = CreateNotifyIconWindow();
+        state.TextGrabIcon = CreateNotifyIconWindow();
     }
 
-    public static void RegisterHotKeys(App app)
+    public static void RegisterHotKeys()
     {
         if (AutomationProfile.Current is { AllowsSystemIntegration: false })
             return;
 
+        AppRuntimeState state = RuntimeState;
         IEnumerable<ShortcutKeySet> shortcuts = ShortcutKeysUtilities.GetShortcutKeySetsFromSettings();
 
         foreach (ShortcutKeySet keySet in shortcuts)
@@ -59,7 +61,7 @@ public static class NotifyIconUtilities
                 continue;
 
             if (HotKeyManager.RegisterHotKey(keySet) is int id)
-                app.HotKeyIds.Add(id);
+                state.HotKeyIds.Add(id);
             else
                 AutomationDiagnostics.Record("hotkey-registration-failed", new { keySet.Action, keySet.Name, keySet.NonModifierKey, keySet.Modifiers });
         }
@@ -68,20 +70,25 @@ public static class NotifyIconUtilities
         HotKeyManager.HotKeyPressed += new EventHandler<HotKeyEventArgs>(HotKeyManager_HotKeyPressed);
     }
 
-    public static void UnregisterHotkeys(App app)
+    public static void UnregisterHotkeys()
     {
         HotKeyManager.HotKeyPressed -= new EventHandler<HotKeyEventArgs>(HotKeyManager_HotKeyPressed);
 
-        foreach (int hotKeyId in app.HotKeyIds)
+        List<int> hotKeyIds = RuntimeState.HotKeyIds;
+        foreach (int hotKeyId in hotKeyIds)
             HotKeyManager.UnregisterHotKey(hotKeyId);
+
+        // These IDs are no longer registered. Keeping them would make the list grow with every
+        // Settings open/close cycle, since RegisterHotKeys always adds fresh IDs.
+        hotKeyIds.Clear();
     }
 
     private static void trayIcon_Disposed(object? sender, EventArgs e)
     {
-        App app = (App)App.Current;
-
-        UnregisterHotkeys(app);
+        UnregisterHotkeys();
     }
+
+    private static AppRuntimeState RuntimeState => AppServices.Provider.GetRequiredService<AppRuntimeState>();
 
     private static void HotKeyManager_HotKeyPressed(object? sender, HotKeyEventArgs e)
     {
@@ -95,129 +102,12 @@ public static class NotifyIconUtilities
             if (keySet.Equals(e))
                 pressedAction = keySet.Action;
 
-        switch (pressedAction)
-        {
-            case ShortcutKeyActions.None:
-                break;
-            case ShortcutKeyActions.Settings:
-                break;
-            case ShortcutKeyActions.Fullscreen:
-                System.Windows.Application.Current.Dispatcher.Invoke(new Action(() =>
-                {
-                    WindowUtilities.LaunchFullScreenGrab();
-                }));
-                break;
-            case ShortcutKeyActions.GrabFrame:
-                System.Windows.Application.Current.Dispatcher.Invoke(new Action(() =>
-                {
-                    GrabFrame gf = new();
-                    gf.Show();
-                }));
-                break;
-            case ShortcutKeyActions.Lookup:
-                System.Windows.Application.Current.Dispatcher.Invoke(new Action(() =>
-                {
-                    QuickSimpleLookup qsl = new();
-                    qsl.Show();
-                }));
-                break;
-            case ShortcutKeyActions.EditWindow:
-                System.Windows.Application.Current.Dispatcher.Invoke(new Action(() =>
-                {
-                    EditTextWindow etw = new();
-                    etw.Show();
-                    etw.Activate();
-                }));
-                break;
-            case ShortcutKeyActions.PreviousRegionGrab:
-                System.Windows.Application.Current.Dispatcher.Invoke(new Action(() =>
-                {
-                    OcrSourceUtilities.GetCopyTextFromPreviousRegion();
-                }));
-                break;
-            case ShortcutKeyActions.PreviousEditWindow:
-                System.Windows.Application.Current.Dispatcher.Invoke(new Action(() =>
-                {
-                    HistoryInfo? historyInfo = Singleton<HistoryService>.Instance.GetEditWindows().LastOrDefault();
-
-                    if (historyInfo is null)
-                    {
-                        EditTextWindow etw = new();
-                        etw.Show();
-                        return;
-                    }
-
-                    EditTextWindow etwHistory = new(historyInfo);
-                    etwHistory.Show();
-                }));
-                break;
-            case ShortcutKeyActions.PreviousGrabFrame:
-                System.Windows.Application.Current.Dispatcher.Invoke(new Action(() =>
-                {
-                    Singleton<HistoryService>.Instance.GetLastHistoryAsGrabFrame();
-                }));
-                break;
-            case ShortcutKeyActions.OpenClipboardContent:
-                System.Windows.Application.Current.Dispatcher.Invoke(new Action(() =>
-                {
-                    if (System.Windows.Clipboard.ContainsText())
-                    {
-                        string text = System.Windows.Clipboard.GetText();
-                        EditTextWindow etw = new(text, false);
-                        etw.Show();
-                        etw.Activate();
-                        return;
-                    }
-
-                    if (System.Windows.Clipboard.ContainsFileDropList())
-                    {
-                        StringCollection files = System.Windows.Clipboard.GetFileDropList();
-                        string? imagePath = files.Cast<string?>().FirstOrDefault(f => f is not null && IoUtilities.IsImageFile(f!));
-                        if (imagePath is not null)
-                        {
-                            GrabFrame gf = new(imagePath);
-                            gf.Show();
-                            gf.Activate();
-                            return;
-                        }
-                    }
-
-                    (bool success, System.Windows.Media.ImageSource? clipboardImage) = ClipboardUtilities.TryGetImageFromClipboard();
-                    if (!success || clipboardImage is null)
-                        return;
-
-                    BitmapSource? bitmapSource = null;
-                    if (clipboardImage is System.Windows.Interop.InteropBitmap interopBitmap)
-                    {
-                        System.Drawing.Bitmap bmp = ImageMethods.InteropBitmapToBitmap(interopBitmap);
-                        bitmapSource = ImageMethods.BitmapToImageSource(bmp);
-                        bmp.Dispose();
-                    }
-                    else if (clipboardImage is BitmapSource source)
-                    {
-                        bitmapSource = source;
-                    }
-
-                    if (bitmapSource is null)
-                        return;
-
-                    string tempPath = Path.Combine(AutomationProfile.GetTemporaryDirectory(), $"TextGrab_Clipboard_{Guid.NewGuid()}.png");
-                    using (FileStream fileStream = new(tempPath, FileMode.Create))
-                    {
-                        PngBitmapEncoder encoder = new();
-                        encoder.Frames.Add(BitmapFrame.Create(bitmapSource));
-                        encoder.Save(fileStream);
-                    }
-
-                    GrabFrame grabFrame = new(tempPath);
-                    grabFrame.Show();
-                    grabFrame.Activate();
-                }));
-                break;
-            default:
-                break;
-        }
+        // Unregistered actions (None, Settings) do nothing, as they always have.
+        AppServices.Provider.GetRequiredService<HotkeyActionRouter>().TryInvoke(pressedAction);
     }
+
+    /// <summary>The Flyout hotkey's handler, registered by <see cref="HotkeyActionRouter.RegisterTrayActions"/>.</summary>
+    internal static void ToggleFlyoutFromHotkey() => TrayFlyoutController.Toggle(fromTrayIcon: false);
 
     private static NotifyIconWindow CreateNotifyIconWindow()
     {
@@ -236,14 +126,19 @@ public static class NotifyIconUtilities
     {
         // Windows theme changes are observed via a registry watcher that raises its event on a
         // background thread, but NotifyIcon.Icon is a DependencyProperty owned by the UI thread.
-        System.Windows.Threading.Dispatcher dispatcher = Application.Current.Dispatcher;
+        // No Application means no tray icon to restyle (the test host constructs windows without one).
+        if (Application.Current?.Dispatcher is not System.Windows.Threading.Dispatcher dispatcher)
+            return;
+
         if (!dispatcher.CheckAccess())
         {
             dispatcher.BeginInvoke(RefreshTrayIconStyle);
             return;
         }
 
-        GetExistingNotifyIconWindow()?.ApplyTrayIconStyle();
+        NotifyIconWindow? notifyIconWindow = GetExistingNotifyIconWindow();
+        notifyIconWindow?.ApplyTrayIconStyle();
+        notifyIconWindow?.ApplyTooltip();
     }
 
     private static NotifyIconWindow? GetExistingNotifyIconWindow()

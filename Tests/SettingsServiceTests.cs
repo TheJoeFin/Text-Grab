@@ -115,14 +115,14 @@ public partial class SettingsServiceTests : IDisposable
         SettingsService service = CreateService(settings);
 
         service.SaveStoredRegexes(
-        [
+        new[] {
             new StoredRegex
             {
                 Id = "clear-me",
                 Name = "Clear Me",
                 Pattern = ".*"
             }
-        ]);
+        });
 
         string regexFilePath = Path.Combine(_tempFolder, "RegexList.json");
         Assert.NotEmpty(settings.RegexList);
@@ -286,6 +286,19 @@ public partial class SettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public void ReduceMotion_RoundTripsThroughTheRegularSettingsSidecar()
+    {
+        Settings settings = new() { FirstRun = false, EnableFileBackedManagedSettings = true, ReduceMotion = false };
+        using (SettingsService service = CreateService(settings))
+            settings.ReduceMotion = true;
+
+        Settings reloaded = new() { FirstRun = false, EnableFileBackedManagedSettings = true, ReduceMotion = false };
+        using SettingsService reloadedService = CreateService(reloaded);
+
+        Assert.True(reloaded.ReduceMotion);
+    }
+
+    [Fact]
     public void LoadStoredRegexes_SidecarSurvivesSimulatedPackageUpgrade()
     {
         // Simulate a package upgrade: sidecar file already exists (from the previous
@@ -317,7 +330,7 @@ public partial class SettingsServiceTests : IDisposable
         };
         SettingsService service = CreateService(settings);
 
-        service.SaveHiddenSmartPatternIds(["email", "url"]);
+        service.SaveHiddenSmartPatternIds(new[] {"email", "url"});
 
         string filePath = Path.Combine(_tempFolder, "HiddenSmartPatternIds.json");
         Assert.Contains("email", settings.HiddenSmartPatternIds);

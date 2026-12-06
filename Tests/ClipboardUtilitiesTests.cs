@@ -1,9 +1,32 @@
+using System.IO;
 using Text_Grab.Utilities;
 
 namespace Tests;
 
 public class ClipboardUtilitiesTests
 {
+    [Theory]
+    [InlineData("{0}", true)]
+    [InlineData("\"{0}\"", true)]
+    [InlineData("  \"{0}\"\r\n", true)]
+    [InlineData("\"{0}", false)]
+    [InlineData("\"{0}\"\r\n\"{0}\"", false)]
+    [InlineData("See \"{0}\" for details", false)]
+    [InlineData("\"{0}.missing\"", false)]
+    public void GetExistingFilePathFromText_RecognizesOnlyASingleExistingFile(string format, bool isPath)
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "TextFiles", "Text-Grab-Test-PDF.pdf");
+        Assert.True(File.Exists(path));
+        Assert.Equal(isPath ? path : null, ClipboardUtilities.GetExistingFilePathFromText(string.Format(format, path)));
+    }
+
+    [Fact]
+    public void GetExistingFilePathFromText_DoesNotMatchDirectoryOrRelativePath()
+    {
+        Assert.Null(ClipboardUtilities.GetExistingFilePathFromText($"\"{AppContext.BaseDirectory}\""));
+        Assert.Null(ClipboardUtilities.GetExistingFilePathFromText("global.json"));
+    }
+
     private const string SampleCfHtml = """
         Version:1.0
         StartHTML:00000097
@@ -187,10 +210,10 @@ public class ClipboardUtilitiesTests
     public void BuildCfHtmlTable_RoundTripsThroughConvertHtmlToTabSeparated()
     {
         string cfHtml = CfHtmlTableUtilities.BuildCfHtmlTable(
-            [
-                ["Month", "Int", "Season"],
-                ["January", "1", "Winter"],
-            ]);
+            new[] {
+                new[] {"Month", "Int", "Season"},
+                new[] {"January", "1", "Winter"},
+            });
 
         string result = CfHtmlTableUtilities.ConvertHtmlToTabSeparated(cfHtml);
 
@@ -203,7 +226,7 @@ public class ClipboardUtilitiesTests
     [Fact]
     public void BuildCfHtmlTable_HeaderOffsetsPointAtFragmentBoundaries()
     {
-        string cfHtml = CfHtmlTableUtilities.BuildCfHtmlTable([["a", "b"]]);
+        string cfHtml = CfHtmlTableUtilities.BuildCfHtmlTable(new[] {new[] {"a", "b"}});
 
         int startHtml = int.Parse(cfHtml.Substring(cfHtml.IndexOf("StartHTML:") + "StartHTML:".Length, 10));
         int endHtml = int.Parse(cfHtml.Substring(cfHtml.IndexOf("EndHTML:") + "EndHTML:".Length, 10));
@@ -224,7 +247,7 @@ public class ClipboardUtilitiesTests
     [Fact]
     public void BuildCfHtmlTable_EscapesHtmlAndConvertsNewlinesToBreaks()
     {
-        string cfHtml = CfHtmlTableUtilities.BuildCfHtmlTable([["<b>A & B</b>", "line1\r\nline2"]]);
+        string cfHtml = CfHtmlTableUtilities.BuildCfHtmlTable(new[] {new[] {"<b>A & B</b>", "line1\r\nline2"}});
 
         string result = CfHtmlTableUtilities.ConvertHtmlToTabSeparated(cfHtml);
 

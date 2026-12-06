@@ -18,14 +18,14 @@ public class EditTextWindowSpreadsheetTests
 
         EditTextWindow.ClearSpreadsheetCellValues(
             dataTable,
-            [
+            new[] {
                 (0, 0),
                 (1, 2),
                 (1, 2),
                 (-1, 1),
                 (5, 0),
                 (0, 5)
-            ]);
+            });
 
         Assert.Equal(string.Empty, dataTable.Rows[0][0]);
         Assert.Equal("b1", dataTable.Rows[0][1]);
@@ -49,14 +49,14 @@ public class EditTextWindowSpreadsheetTests
 
         bool didCut = EditTextWindow.TryCutSpreadsheetCellValues(
             dataTable,
-            [
+            new[] {
                 (1, 2),
                 (0, 1),
                 (1, 0),
                 (0, 1),
                 (-1, 0),
                 (5, 5)
-            ],
+            },
             text =>
             {
                 clipboardText = text;
@@ -83,10 +83,10 @@ public class EditTextWindowSpreadsheetTests
 
         bool didCut = EditTextWindow.TryCutSpreadsheetCellValues(
             dataTable,
-            [
+            new[] {
                 (0, 0),
                 (0, 1)
-            ],
+            },
             _ => false);
 
         Assert.False(didCut);
@@ -106,14 +106,14 @@ public class EditTextWindowSpreadsheetTests
 
         string selectionText = EditTextWindow.BuildSpreadsheetSelectionText(
             dataTable,
-            [
+            new[] {
                 (1, 2),
                 (0, 1),
                 (1, 0),
                 (0, 1),
                 (-1, 0),
                 (5, 5)
-            ]);
+            });
 
         Assert.Equal("b1" + Environment.NewLine + "a2\tc2", selectionText);
     }
@@ -130,14 +130,14 @@ public class EditTextWindowSpreadsheetTests
 
         string html = EditTextWindow.BuildSpreadsheetSelectionHtml(
             dataTable,
-            [
+            new[] {
                 (0, 0),
                 (0, 2),
                 (1, 0),
                 (1, 2),
                 (-1, 0),
                 (5, 5)
-            ]);
+            });
 
         string tabSeparated = Text_Grab.Utilities.CfHtmlTableUtilities.ConvertHtmlToTabSeparated(html);
 
@@ -153,10 +153,10 @@ public class EditTextWindowSpreadsheetTests
 
         string html = EditTextWindow.BuildSpreadsheetSelectionHtml(
             dataTable,
-            [
+            new[] {
                 (-1, 0),
                 (5, 5)
-            ]);
+            });
 
         Assert.Equal(string.Empty, html);
     }
@@ -173,14 +173,14 @@ public class EditTextWindowSpreadsheetTests
 
         string markdown = EditTextWindow.BuildSpreadsheetSelectionMarkdown(
             dataTable,
-            [
+            new[] {
                 (0, 0),
                 (0, 2),
                 (1, 0),
                 (1, 2),
                 (-1, 0),
                 (5, 5)
-            ]);
+            });
 
         string expected = string.Join(
             Environment.NewLine,
@@ -201,10 +201,10 @@ public class EditTextWindowSpreadsheetTests
 
         string markdown = EditTextWindow.BuildSpreadsheetSelectionMarkdown(
             dataTable,
-            [
+            new[] {
                 (0, 0),
                 (0, 1)
-            ]);
+            });
 
         string expected = string.Join(
             Environment.NewLine,
@@ -223,10 +223,10 @@ public class EditTextWindowSpreadsheetTests
 
         string markdown = EditTextWindow.BuildSpreadsheetSelectionMarkdown(
             dataTable,
-            [
+            new[] {
                 (-1, 0),
                 (5, 5)
-            ]);
+            });
 
         Assert.Equal(string.Empty, markdown);
     }
@@ -243,7 +243,7 @@ public class EditTextWindowSpreadsheetTests
 
         List<double> numbers = EditTextWindow.ExtractSpreadsheetSelectionNumbers(
             dataTable,
-            [
+            new[] {
                 (0, 0),
                 (0, 1),
                 (1, 0),
@@ -251,7 +251,7 @@ public class EditTextWindowSpreadsheetTests
                 (1, 1),
                 (-1, 0),
                 (5, 5)
-            ]);
+            });
 
         Assert.Equal([10d, 20.5d, 1234d, 3.5d], numbers);
     }
@@ -266,10 +266,10 @@ public class EditTextWindowSpreadsheetTests
 
         List<double> numbers = EditTextWindow.ExtractSpreadsheetSelectionNumbers(
             dataTable,
-            [
+            new[] {
                 (0, 0),
                 (0, 1)
-            ]);
+            });
 
         Assert.Empty(numbers);
     }
@@ -321,12 +321,12 @@ public class EditTextWindowSpreadsheetTests
 
         string previewText = EditTextWindow.BuildSpreadsheetSelectionNumbersPreviewText(
             dataTable,
-            [
+            new[] {
                 (0, 0),
                 (0, 1),
                 (1, 0),
                 (1, 1)
-            ]);
+            });
 
         Assert.Equal("200" + Environment.NewLine + "17" + Environment.NewLine + "7" + Environment.NewLine + "1", previewText);
     }
@@ -355,13 +355,13 @@ public class EditTextWindowSpreadsheetTests
 
         List<(int RowIndex, int ColumnIndex)> coordinates = EditTextWindow.GetSelectedOrPopulatedSpreadsheetCellCoordinates(
             dataTable,
-            [
+            new[] {
                 (0, 1),
                 (1, 2),
                 (1, 2),
                 (-1, 0),
                 (5, 5)
-            ]);
+            });
 
         Assert.Equal([(0, 1), (1, 2)], coordinates);
     }
@@ -378,10 +378,10 @@ public class EditTextWindowSpreadsheetTests
 
         List<(int RowIndex, int ColumnIndex)> coordinates = EditTextWindow.GetSelectedOrPopulatedSpreadsheetCellCoordinates(
             dataTable,
-            [
+            new[] {
                 (-1, 0),
                 (10, 10)
-            ]);
+            });
 
         Assert.Equal([(0, 0), (1, 1), (1, 2)], coordinates);
     }
@@ -393,13 +393,13 @@ public class EditTextWindowSpreadsheetTests
 
         EditTextWindow.TransformSpreadsheetDocumentCellValues(
             document,
-            [
+            new[] {
                 (0, 0),
                 (1, 2),
                 (1, 2),
                 (-1, 0),
                 (5, 5)
-            ],
+            },
             value => $"[{value}]");
 
         Assert.Equal("[a1]\tb1\tc1\r\na2\tb2\t[c2]", document.SerializeToText());
@@ -412,12 +412,12 @@ public class EditTextWindowSpreadsheetTests
 
         EditTextWindow.SetSpreadsheetDocumentCellValues(
             document,
-            [
+            new[] {
                 (0, 1, "B!"),
                 (1, 0, "A!"),
                 (1, 0, "A!"),
                 (8, 1, "ignored")
-            ]);
+            });
 
         Assert.Equal("a1\tB!\tc1\r\nA!\tb2\tc2", document.SerializeToText());
     }
@@ -429,13 +429,13 @@ public class EditTextWindowSpreadsheetTests
 
         EditTextWindow.SetSpreadsheetDocumentCellWrapState(
             document,
-            [
+            new[] {
                 (0, 1),
                 (1, 2),
                 (1, 2),
                 (-1, 0),
                 (9, 9)
-            ],
+            },
             shouldWrap: true);
 
         Assert.False(document.IsCellWrapped(0, 0));
@@ -455,19 +455,19 @@ public class EditTextWindowSpreadsheetTests
 
         Assert.True(EditTextWindow.AreSpreadsheetDocumentCellsWrapped(
             document,
-            [
+            new[] {
                 (0, 1),
                 (1, 2),
                 (1, 2),
                 (-1, 0)
-            ]));
+            }));
 
         Assert.False(EditTextWindow.AreSpreadsheetDocumentCellsWrapped(
             document,
-            [
+            new[] {
                 (0, 1),
                 (1, 1)
-            ]));
+            }));
     }
 
     [Fact]
@@ -477,7 +477,7 @@ public class EditTextWindowSpreadsheetTests
         document.SetRowHeight(0, 32);
         document.SetRowHeight(1, 48);
 
-        EditTextWindow.ClearSpreadsheetDocumentRowHeights(document, [1, 1, -1, 8]);
+        EditTextWindow.ClearSpreadsheetDocumentRowHeights(document, new[] {1, 1, -1, 8});
 
         Assert.Equal(32, document.RowHeights[0]);
         Assert.Null(document.RowHeights[1]);

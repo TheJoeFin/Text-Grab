@@ -1,8 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
-    <WindowsSdkPackageVersion>10.0.22621.48</WindowsSdkPackageVersion>
+    <TargetFramework>net11.0-windows10.0.22621.0</TargetFramework>
     <RootNamespace>Text_Grab</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -15,6 +14,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Text-Grab.Core\Text-Grab.Core.csproj" />
+    <EmbeddedResource Include="..\Text-Grab\Images\Code.ico;..\Text-Grab\Images\Header.ico;..\Text-Grab\Images\Markdown.ico;..\Text-Grab\Images\Markup.ico;..\Text-Grab\Images\Table.ico;..\Text-Grab\Images\Text.ico" LogicalName="Text_Grab.FileIcons.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!--
@@ -45,17 +45,24 @@
 
   <ItemGroup>
     <!-- Windows AI OCR (RecognizedText/RecognizedLine/RecognizedWord) for WinAiOcrLinesWords. -->
-    <PackageReference Include="Microsoft.WindowsAppSDK.AI" Version="2.5.5" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.AI" Version="2.7.0" />
     <!-- GDI+ Bitmap barcode reading/writing (BarcodeReader/BarcodeWriter) for BarcodeUtilities. -->
-    <PackageReference Include="ZXing.Net.Bindings.Windows.Compatibility" Version="0.16.16" />
-    <!-- Tesseract.exe process invocation for TesseractHelper. -->
+    <PackageReference Include="ZXing.Net.Bindings.Windows.Compatibility" Version="0.16.17" />
+    <!-- Tesseract.exe process invocation for the legacy External engine in TesseractHelper. -->
     <PackageReference Include="CliWrap" Version="3.10.5" />
+    <!-- In-process Tesseract 5.5 (win-x64 + win-arm64 natives) for the Bundled engine. -->
+    <PackageReference Include="Tesseract.CrossPlatform" Version="5.5.2.200" />
+    <!-- ToastContentBuilder / ToastNotificationManagerCompat for ToastService (v5 F4): the same
+         toast plumbing, AUMID and COM-activator registration the app's NotificationUtilities use.
+         Same version as Text-Grab.csproj, which keeps its own reference because app code calls
+         these types directly. Its net5.0-windows asset references no WPF assembly. -->
+    <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
     <!-- IDXGIOutput6/DXGI enumeration for DisplayHdrInfo. -->
     <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
     <PackageReference Include="Vortice.DXGI" Version="3.8.3" />
     <!-- Magick.NET Compare for ImageChangeDetector. -->
-    <PackageReference Include="Magick.NET-Q16-AnyCPU" Version="15.0.0" />
-    <PackageReference Include="Magick.NET.SystemDrawing" Version="9.0.0" />
+    <PackageReference Include="Magick.NET-Q16-AnyCPU" Version="15.1.1" />
+    <PackageReference Include="Magick.NET.SystemDrawing" Version="9.0.2" />
     <!--
         Audio transcription runs on local Whisper (whisper.cpp) models via Whisper.net. This is a
         stable, CPU-based on-device path (x64 + arm64 native binaries) that replaced the unstable
@@ -64,7 +71,7 @@
     -->
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
-    <PackageReference Include="NAudio" Version="3.2.0" />
+    <PackageReference Include="NAudio" Version="3.3.0" />
   </ItemGroup>
 
 </Project>

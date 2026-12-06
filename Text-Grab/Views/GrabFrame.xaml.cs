@@ -216,7 +216,7 @@ public partial class GrabFrame : Window
     /// Creates a GrabFrame and loads the specified image or PDF file.
     /// </summary>
     /// <param name="imagePath">The path to the file to load.</param>
-    public GrabFrame(string imagePath)
+    public GrabFrame(string imagePath, bool recordRecentFile = true)
     {
         StandardInitialize();
 
@@ -250,7 +250,7 @@ public partial class GrabFrame : Window
             return;
         }
 
-        Loaded += async (s, e) => await TryLoadDocumentFromPath(absolutePath);
+        Loaded += async (s, e) => await TryLoadDocumentFromPath(absolutePath, recordRecentFile);
     }
 
     public GrabFrame(HistoryInfo historyInfo, string sourcePath)
@@ -308,7 +308,7 @@ public partial class GrabFrame : Window
         if (!string.IsNullOrEmpty(template.SourceImagePath) && File.Exists(template.SourceImagePath))
         {
             isStaticImageSource = true;
-            await TryLoadDocumentFromPath(template.SourceImagePath);
+            await TryLoadDocumentFromPath(template.SourceImagePath, recordRecentFile: false);
             reDrawTimer.Stop();
         }
         else
@@ -954,8 +954,7 @@ public partial class GrabFrame : Window
         if (dialog.ShowDialog() != true)
             return;
 
-        List<int> pageIndices = GrabPageRangeDialog.BuildPageIndices(dialog.FirstPageIndex, dialog.LastPageIndex, dialog.PageParity);
-        await GrabPageRangeAsync(pageIndices, dialog.InsertBlankLineBetweenPages);
+        await GrabPageRangeAsync(dialog.PageIndices, dialog.InsertBlankLineBetweenPages);
     }
 
     /// <summary>
@@ -2359,7 +2358,7 @@ public partial class GrabFrame : Window
     private IReadOnlyCollection<IntPtr>? GetUiAutomationExcludedHandles()
     {
         IntPtr handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        return handle == IntPtr.Zero ? null : [handle];
+        return handle == IntPtr.Zero ? null : (IntPtr[])[handle];
     }
 
     private (double ViewBoxZoomFactor, double BorderToCanvasX, double BorderToCanvasY) GetOverlayRenderMetrics()
@@ -2413,7 +2412,7 @@ public partial class GrabFrame : Window
         List<OcrUtilities.PositionedOcrLine> positionedLines)
     {
         return
-        [
+        (OcrBorderRenderInfo[])[
             .. positionedLines.Select(line => new OcrBorderRenderInfo
             {
                 DisplayText = line.Text,
@@ -2456,7 +2455,7 @@ public partial class GrabFrame : Window
         double viewBoxZoomFactor)
     {
         return
-        [
+        (OcrBorderRenderInfo[])[
             .. OcrUtilities.GroupWrappedParagraphLines(positionedLines)
                 .Select(group => new OcrBorderRenderInfo
                 {
@@ -2497,7 +2496,7 @@ public partial class GrabFrame : Window
 
         string fullText = textBuilder.ToString();
         return
-        [
+        (OcrBorderRenderInfo[])[
             new OcrBorderRenderInfo
             {
                 DisplayText = fullText,
@@ -2709,7 +2708,7 @@ public partial class GrabFrame : Window
             if (frameContentImageSource is BitmapSource frozenBmp)
             {
                 using System.Drawing.Bitmap bmpForOcr = ImageMethods.BitmapSourceToBitmap(frozenBmp);
-                recognition = await OcrSourceUtilities.GetOcrResultFromBitmapAsync(bmpForOcr, CurrentLanguage);
+                recognition = await OcrEngineUtilities.GetOcrResultFromBitmapAsync(bmpForOcr, CurrentLanguage);
             }
             else
             {
@@ -4040,7 +4039,7 @@ public partial class GrabFrame : Window
         if (capturedImagePath is null)
             return;
 
-        await TryLoadDocumentFromPath(capturedImagePath);
+        await TryLoadDocumentFromPath(capturedImagePath, recordRecentFile: false);
 
         reDrawTimer.Start();
     }
@@ -4113,6 +4112,7 @@ public partial class GrabFrame : Window
         GrabFrame grabFrame = new(historyInfo);
         grabFrame.Show();
         grabFrame.Activate();
+        Singleton<HistoryService>.Instance.RecordRecentFile(dlg.FileName, OpenContentKind.Image);
     }
 
     private async void PasteExecuted(object sender, ExecutedRoutedEventArgs? e = null)
@@ -4720,7 +4720,7 @@ public partial class GrabFrame : Window
         {
             (string lineText, IReadOnlyList<(int SourceIndex, int Start, int Length)> textSegments) =
                 BuildSearchText(
-                    [.. lineWords.Select(wordBorder => (wordBorder.Word, wordBorder.Left))],
+                    ((string Text, double Left)[])[.. lineWords.Select(wordBorder => (wordBorder.Word, wordBorder.Left))],
                     isSpaceJoining,
                     isRightToLeft);
 
@@ -4782,27 +4782,7 @@ public partial class GrabFrame : Window
         bool isSpaceJoining,
         bool isRightToLeft)
     {
-        IEnumerable<(string Text, double Left, int SourceIndex)> orderedItems = sourceItems
-            .Select((item, index) => (item.Text, item.Left, SourceIndex: index));
-        orderedItems = isRightToLeft
-            ? orderedItems.OrderByDescending(item => item.Left)
-            : orderedItems.OrderBy(item => item.Left);
-
-        string separator = isSpaceJoining ? " " : string.Empty;
-        StringBuilder text = new();
-        List<(int SourceIndex, int Start, int Length)> segments = [];
-
-        foreach ((string itemText, double _, int sourceIndex) in orderedItems)
-        {
-            if (text.Length > 0)
-                text.Append(separator);
-
-            int start = text.Length;
-            text.Append(itemText);
-            segments.Add((sourceIndex, start, itemText.Length));
-        }
-
-        return (text.ToString(), segments);
+        return TextSearchUtilities.BuildSearchText(sourceItems, isSpaceJoining, isRightToLeft);
     }
 
     internal static bool AreOnSameSearchLine(
@@ -4823,10 +4803,7 @@ public partial class GrabFrame : Window
 
     internal static bool SpansOverlap(int firstStart, int firstLength, int secondStart, int secondLength)
     {
-        return firstLength > 0
-            && secondLength > 0
-            && firstStart < secondStart + secondLength
-            && secondStart < firstStart + firstLength;
+        return TextSearchUtilities.SpansOverlap(firstStart, firstLength, secondStart, secondLength);
     }
 
     private void ResetGrabFrame()
@@ -5375,18 +5352,18 @@ public partial class GrabFrame : Window
         UpdateFrameText();
     }
 
-    private async Task TryLoadDocumentFromPath(string path)
+    private async Task TryLoadDocumentFromPath(string path, bool recordRecentFile = true)
     {
         if (IoUtilities.IsPdfFileExtension(Path.GetExtension(path)))
         {
-            await TryLoadPdfFromPath(path);
+            await TryLoadPdfFromPath(path, recordRecentFile);
             return;
         }
 
-        await TryLoadImageFromPath(path);
+        await TryLoadImageFromPath(path, recordRecentFile);
     }
 
-    private async Task TryLoadImageFromPath(string path)
+    private async Task TryLoadImageFromPath(string path, bool recordRecentFile)
     {
         Uri fileURI = new(path);
         try
@@ -5429,10 +5406,13 @@ public partial class GrabFrame : Window
                 Content = "Not an image",
                 CloseButtonText = "OK"
             }.ShowDialogAsync();
+            return;
         }
+        if (recordRecentFile)
+            Singleton<HistoryService>.Instance.RecordRecentFile(path, OpenContentKind.Image);
     }
 
-    private async Task TryLoadPdfFromPath(string path)
+    private async Task TryLoadPdfFromPath(string path, bool recordRecentFile)
     {
         try
         {
@@ -5457,7 +5437,10 @@ public partial class GrabFrame : Window
                 Content = $"Failed to open PDF.{Environment.NewLine}{ex.Message}",
                 CloseButtonText = "OK"
             }.ShowDialogAsync();
+            return;
         }
+        if (recordRecentFile)
+            Singleton<HistoryService>.Instance.RecordRecentFile(path, OpenContentKind.PdfDocument);
     }
 
     private void TryToAlphaMenuItem_Click(object sender, RoutedEventArgs e)

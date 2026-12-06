@@ -1,4 +1,5 @@
-﻿using Microsoft.Toolkit.Uwp.Notifications;
+﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Toolkit.Uwp.Notifications;
 using Microsoft.Win32;
 using RegistryUtils;
 using System;
@@ -10,6 +11,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using Text_Grab.Controls;
+using Text_Grab.Core.Layouts;
 using Text_Grab.Models;
 using Text_Grab.Properties;
 using Text_Grab.Services;
@@ -25,11 +27,16 @@ namespace Text_Grab;
 /// </summary>
 public partial class App : System.Windows.Application
 {
+    /// <param name="LayoutId">
+    /// The Edit Text Window layout <c>--layout &lt;id&gt;</c> asked for (v5 E4a), unvalidated: the layout
+    /// store refuses an ID that cannot be a layout's, and the window then says why.
+    /// </param>
     internal readonly record struct StartupArguments(
         bool IsQuiet,
         bool OpenInGrabFrame,
         string? PrimaryArgument,
-        string? GrabFramePath);
+        string? GrabFramePath,
+        string? LayoutId = null);
 
     #region Fields
 
@@ -42,16 +49,37 @@ public partial class App : System.Windows.Application
 
     #region Properties
 
-    public List<int> HotKeyIds { get; set; } = [];
-    public int NumberOfRunningInstances { get; set; } = 0;
-    public NotifyIconWindow? TextGrabIcon { get; set; }
+    // These forward to AppRuntimeState in the container; new code should resolve that instead.
+    public List<int> HotKeyIds
+    {
+        get => RuntimeState.HotKeyIds;
+        set => RuntimeState.HotKeyIds = value;
+    }
+
+    public int NumberOfRunningInstances
+    {
+        get => RuntimeState.NumberOfRunningInstances;
+        set => RuntimeState.NumberOfRunningInstances = value;
+    }
+
+    public NotifyIconWindow? TextGrabIcon
+    {
+        get => RuntimeState.TextGrabIcon;
+        set => RuntimeState.TextGrabIcon = value;
+    }
+
+    private static AppRuntimeState RuntimeState => AppServices.Provider.GetRequiredService<AppRuntimeState>();
     #endregion Properties
 
     public App()
     {
+        TouchUtilities.EnsureTouchDevicesEnumerated();
+
         // WPF reads the process render mode when it creates its first window, so this has to
         // happen here rather than in the Startup handler.
         RenderingUtilities.ApplyRenderingMode(_defaultSettings);
+
+        SmoothScrollBehavior.RegisterGlobally();
     }
 
     #region Methods
@@ -117,7 +145,7 @@ public partial class App : System.Windows.Application
         if (dataObject.GetData(DataFormats.FileDrop, true) is not string[] paths || paths.Length == 0)
             return [];
 
-        return [.. paths.Where(File.Exists)];
+        return (string[])[.. paths.Where(File.Exists)];
     }
 
     public static async Task<bool> TryToOpenDroppedFilesAsync(IDataObject? dataObject, bool isQuiet = false)
@@ -230,16 +258,26 @@ public partial class App : System.Windows.Application
 
         _themeRegistryKey = key;
         _themeRegistryMonitor = new RegistryMonitor(key);
-        _themeRegistryMonitor.RegChanged += new EventHandler(SetTheme);
+        _themeRegistryMonitor.RegChanged += OnThemeRegistryChanged;
         _themeRegistryMonitor.Start();
         SetTheme();
+    }
+
+    // RegistryMonitor raises this on a background thread; theme changes must run on the UI thread.
+    private static void OnThemeRegistryChanged(object? sender, EventArgs e)
+    {
+        Dispatcher? dispatcher = Current?.Dispatcher;
+        if (dispatcher is null)
+            return;
+
+        dispatcher.BeginInvoke(() => SetTheme());
     }
 
     private static void StopWatchingTheme()
     {
         if (_themeRegistryMonitor is not null)
         {
-            _themeRegistryMonitor.RegChanged -= new EventHandler(SetTheme);
+            _themeRegistryMonitor.RegChanged -= OnThemeRegistryChanged;
             try { _themeRegistryMonitor.Dispose(); }
             catch (ObjectDisposedException) { }
             _themeRegistryMonitor = null;
@@ -267,6 +305,7 @@ public partial class App : System.Windows.Application
         bool openInGrabFrame = false;
         string? primaryArgument = null;
         string? grabFramePath = null;
+        string? layoutId = null;
 
         string[] startupArgs = [.. args];
         for (int index = 0; index < startupArgs.Length; index++)
@@ -276,6 +315,14 @@ public partial class App : System.Windows.Application
             {
                 if (string.Equals(arg, "--automation-profile", StringComparison.OrdinalIgnoreCase))
                     index++;
+
+                continue;
+            }
+
+            if (string.Equals(arg, "--layout", StringComparison.OrdinalIgnoreCase))
+            {
+                if (index + 1 < startupArgs.Length)
+                    layoutId = startupArgs[++index];
 
                 continue;
             }
@@ -309,7 +356,7 @@ public partial class App : System.Windows.Application
             }
         }
 
-        return new StartupArguments(isQuiet, openInGrabFrame, primaryArgument, grabFramePath);
+        return new StartupArguments(isQuiet, openInGrabFrame, primaryArgument, grabFramePath, layoutId);
     }
 
     private static async Task<bool> HandleStartupArgs(string[] args)
@@ -345,7 +392,14 @@ public partial class App : System.Windows.Application
         }
 
         if (string.IsNullOrWhiteSpace(startupArguments.PrimaryArgument))
-            return false;
+        {
+            // "--layout <id>" on its own opens an Edit Text Window in that layout.
+            if (string.IsNullOrWhiteSpace(startupArguments.LayoutId))
+                return false;
+
+            WindowUtilities.OpenNewEditTextWindow(startupArguments.LayoutId);
+            return true;
+        }
 
         string currentArgument = startupArguments.PrimaryArgument;
 
@@ -365,11 +419,11 @@ public partial class App : System.Windows.Application
 
         if (isStandardMode)
         {
-            LaunchStandardMode(launchMode);
+            LaunchStandardMode(launchMode, startupArguments.LayoutId);
             return true;
         }
 
-        bool openedFile = await TryToOpenFilePathAsync(currentArgument, startupArguments.IsQuiet);
+        bool openedFile = await TryToOpenFilePathAsync(currentArgument, startupArguments.IsQuiet, startupArguments.LayoutId);
         if (openedFile)
             return true;
 
@@ -396,9 +450,16 @@ public partial class App : System.Windows.Application
                     etw.Activate();
                     return true;
                 }
+            case "paste-markdown":
+            case "paste-code":
             case "edit-text":
                 {
-                    EditTextWindow etw = new();
+                    // text-grab://edit-text?layout=<id> (v5 E4a). Any web page can open the link, so an ID
+                    // that cannot be a layout's is dropped here rather than shown back in a notice.
+                    EditTextWindow etw = ProtocolUtilities.TryGetLayoutId(parameters, out string layoutId)
+                        ? new(new LayoutRequest(RequestedId: layoutId))
+                        : new();
+
                     try
                     {
                         string clipboardText = Clipboard.GetText();
@@ -407,8 +468,14 @@ public partial class App : System.Windows.Application
                     }
                     catch (Exception ex)
                     {
-                        Debug.WriteLine($"edit-text protocol: clipboard read failed. {ex.Message}");
+                        Debug.WriteLine($"{command} protocol: clipboard read failed. {ex.Message}");
                     }
+
+                    if (command == "paste-markdown")
+                        etw.EnterMarkdownMode();
+                    else if (command == "paste-code")
+                        etw.EnterCodeMode();
+
                     etw.Show();
                     etw.Activate();
                     return true;
@@ -486,12 +553,13 @@ public partial class App : System.Windows.Application
         }
     }
 
-    private static void LaunchStandardMode(TextGrabMode launchMode)
+    private static void LaunchStandardMode(TextGrabMode launchMode, string? layoutId = null)
     {
         switch (launchMode)
         {
             case TextGrabMode.EditText:
-                EditTextWindow manipulateTextWindow = new();
+                // The layout is given to the window as it is made, so it renders that layout first.
+                EditTextWindow manipulateTextWindow = new(new LayoutRequest(RequestedId: layoutId));
                 manipulateTextWindow.Show();
                 break;
             case TextGrabMode.GrabFrame:
@@ -519,7 +587,8 @@ public partial class App : System.Windows.Application
         _defaultSettings.Save();
     }
 
-    public static async Task<bool> TryToOpenFilePathAsync(string possiblePath, bool isQuiet = false)
+    /// <param name="layoutId">The Edit Text Window layout to open a text file in (<c>--layout</c>), or null.</param>
+    public static async Task<bool> TryToOpenFilePathAsync(string possiblePath, bool isQuiet = false, string? layoutId = null)
     {
         if (!File.Exists(possiblePath))
             return false;
@@ -529,7 +598,10 @@ public partial class App : System.Windows.Application
 
         if (isQuiet)
         {
-            (string pathContent, _) = await FileOpenUtilities.GetContentFromPath(possiblePath);
+            var result = await FileOpenUtilities.GetContentFromPath(possiblePath);
+            if (result is not (string pathContent, OpenContentKind kind))
+                return false;
+            Singleton<HistoryService>.Instance.RecordRecentFile(possiblePath, kind);
             OutputUtilities.HandleTextFromOcr(
                 pathContent,
                 false,
@@ -543,10 +615,13 @@ public partial class App : System.Windows.Application
         }
         else
         {
-            EditTextWindow manipulateTextWindow = new();
-            manipulateTextWindow.OpenPath(possiblePath);
+            // The file's path goes in with the layout, so that a window for a file with a default layout
+            // (.mmd) renders that layout first instead of Classic and then it.
+            EditTextWindow manipulateTextWindow = new(new LayoutRequest(RequestedId: layoutId, FilePath: possiblePath));
+            Task openTask = manipulateTextWindow.OpenPath(possiblePath);
             manipulateTextWindow.Show();
             manipulateTextWindow.Activate();
+            await openTask;
         }
         return true;
     }
@@ -561,6 +636,8 @@ public partial class App : System.Windows.Application
 
         if (historyInfo is null)
             return false;
+
+        Singleton<HistoryService>.Instance.RecordRecentFile(path, OpenContentKind.Image);
 
         if (isQuiet)
         {
@@ -581,7 +658,7 @@ public partial class App : System.Windows.Application
         AutomationDiagnostics.Record("exit", new { e.ApplicationExitCode });
         TextGrabIcon?.Close();
 
-        NotifyIconUtilities.UnregisterHotkeys(this);
+        NotifyIconUtilities.UnregisterHotkeys();
         HotKeyIds.Clear();
 
         StopWatchingTheme();
@@ -603,12 +680,13 @@ public partial class App : System.Windows.Application
         NumberOfRunningInstances = Process.GetProcessesByName("Text-Grab").Length;
         Current.DispatcherUnhandledException += CurrentDispatcherUnhandledException;
 
-        // Per-user text-grab:// and .tggf registration for unpackaged installs
+        // Per-user protocol and file association registration for unpackaged installs
         // (packaged installs register these via the MSIX manifest).
         if (_automationProfile is null || _automationProfile.AllowsPersistentRegistration)
         {
             ProtocolHandlerUtilities.EnsureProtocolRegistration();
             FileAssociationUtilities.EnsureGrabFrameFileAssociation();
+            FileAssociationUtilities.EnsureTextFileAssociations();
         }
 
         // Register COM server and activator type

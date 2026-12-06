@@ -33,7 +33,7 @@ public class ResultTableBoundsFilterTests
         RectangleF bounds = new(0, 0, 100, 100);
 
         List<WordBorderInfo> filtered = ResultTable.FilterWordBordersWithinBounds(
-            [straddlingInside, straddlingOutside],
+            new[] {straddlingInside, straddlingOutside},
             bounds);
 
         Assert.Single(filtered);

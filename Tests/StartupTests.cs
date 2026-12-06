@@ -122,10 +122,25 @@ public class StartupTests
     [Fact]
     public void ParseStartupArguments_IgnoresFlagsWhenSelectingPrimaryArgument()
     {
-        App.StartupArguments startupArguments = App.ParseStartupArguments(["--windowless", "Settings"]);
+        App.StartupArguments startupArguments = App.ParseStartupArguments(new[] {"--windowless", "Settings"});
 
         Assert.True(startupArguments.IsQuiet);
         Assert.Equal("Settings", startupArguments.PrimaryArgument);
+    }
+
+    [Theory]
+    [InlineData(new[] { "--layout", "mermaid", "EditText" }, "mermaid", "EditText")]
+    [InlineData(new[] { "EditText", "--LAYOUT", "mermaid" }, "mermaid", "EditText")]
+    [InlineData(new[] { "--layout", "second" }, "second", null)]
+    [InlineData(new[] { "--automation-profile", @"C:\profile", "--layout", "second", "EditText" }, "second", "EditText")]
+    [InlineData(new[] { "EditText", "--layout" }, null, "EditText")]
+    [InlineData(new[] { "EditText" }, null, "EditText")]
+    public void ParseStartupArguments_ReadsTheLayoutWithoutTakingItAsThePrimaryArgument(string[] args, string? layoutId, string? primary)
+    {
+        App.StartupArguments startupArguments = App.ParseStartupArguments(args);
+
+        Assert.Equal(layoutId, startupArguments.LayoutId);
+        Assert.Equal(primary, startupArguments.PrimaryArgument);
     }
 
     [Fact]
@@ -135,7 +150,7 @@ public class StartupTests
 
         try
         {
-            App.StartupArguments startupArguments = App.ParseStartupArguments(["--GRABFRAME", tempFilePath]);
+            App.StartupArguments startupArguments = App.ParseStartupArguments(new[] {"--GRABFRAME", tempFilePath});
 
             Assert.True(startupArguments.OpenInGrabFrame);
             Assert.Equal(tempFilePath, startupArguments.PrimaryArgument);
