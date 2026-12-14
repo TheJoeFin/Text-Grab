@@ -199,8 +199,26 @@ public static partial class WindowUtilities
             allFullscreenGrab.Add(new FullscreenGrab());
         }
 
-        int count = 0;
+        // Cache each display before showing any overlay: activation can dismiss another app's popup.
+        for (int i = 0; i < allScreens.Length; i++)
+        {
+            DisplayInfo screen = allScreens[i];
+            var bounds = new System.Drawing.Rectangle(
+                screen.Bounds.Left, screen.Bounds.Top, screen.Bounds.Width, screen.Bounds.Height);
 
+            try
+            {
+                using var bitmap = BitmapUtilities.CaptureScreenRegion(bounds);
+                allFullscreenGrab[i].SetLaunchSnapshot(ImageMethods.BitmapToImageSource(bitmap), bounds);
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                // Keep the original capture path as a fallback (e.g. display removed during launch).
+                Debug.WriteLine(ex);
+            }
+        }
+
+        int count = 0;
         double sideLength = 40;
 
         foreach (DisplayInfo screen in allScreens)

@@ -112,7 +112,52 @@ public partial class FullscreenGrab : Window
 
     #region Methods
 
+    private BitmapSource? launchSnapshot;
+    private System.Drawing.Rectangle launchSnapshotBounds;
+
+    internal void SetLaunchSnapshot(BitmapSource source, System.Drawing.Rectangle bounds)
+    {
+        launchSnapshot = source;
+        launchSnapshotBounds = bounds;
+    }
+
+    private bool TryApplyLaunchSnapshot()
+    {
+        BitmapSource? snapshot = launchSnapshot;
+        launchSnapshot = null;
+        if (snapshot is null)
+            return false;
+
+        Int32Rect rect = GetLaunchSnapshotCrop(
+            launchSnapshotBounds, ImageMethods.GetWindowPixelBounds(this), snapshot.PixelWidth, snapshot.PixelHeight);
+        if (rect.IsEmpty)
+            return false;
+
+        CroppedBitmap crop = new(snapshot, rect);
+        crop.Freeze();
+        DisposeBitmapSource(BackgroundImage);
+        BackgroundImage.Source = crop;
+        BackgroundBrush.Opacity = DefaultSettings.FsgShadeOverlay ? 0.2 : 0.0;
+        RefreshFindOnScreenSearch();
+        return true;
+    }
+
+    internal static Int32Rect GetLaunchSnapshotCrop(
+        System.Drawing.Rectangle displayBounds, System.Drawing.Rectangle windowBounds, int snapshotWidth, int snapshotHeight)
+    {
+        if (windowBounds.Width <= 0 || windowBounds.Height <= 0 || !displayBounds.Contains(windowBounds)
+            || snapshotWidth != displayBounds.Width || snapshotHeight != displayBounds.Height)
+        {
+            return Int32Rect.Empty;
+        }
+
+        // A maximized overlay can be smaller than the physical display (e.g. a taskbar).
+        return new Int32Rect(windowBounds.Left - displayBounds.Left, windowBounds.Top - displayBounds.Top,
+            windowBounds.Width, windowBounds.Height);
+    }
+
     public void SetImageToBackground()
+
     {
         // Dispose old image source if it exists
         DisposeBitmapSource(BackgroundImage);
@@ -1083,7 +1128,8 @@ public partial class FullscreenGrab : Window
         KeyDown += FullscreenGrab_KeyDown;
         KeyUp += FullscreenGrab_KeyUp;
 
-        SetImageToBackground();
+        if (!TryApplyLaunchSnapshot())
+            SetImageToBackground();
 
         // Remove legacy pre-load toggle selection; we'll apply defaults after languages are loaded
         // to account for Table mode availability based on OCR engine.
