@@ -90,7 +90,7 @@ public static class ImageMethods
         return bmp;
     }
 
-    public static Bitmap GetWindowsBoundsBitmap(Window passedWindow)
+    internal static Rectangle GetWindowPixelBounds(Window passedWindow)
     {
         DpiScale dpi = VisualTreeHelper.GetDpi(passedWindow);
         int windowWidth = (int)(passedWindow.ActualWidth * dpi.DpiScaleX);
@@ -101,6 +101,11 @@ public static class ImageMethods
         int thisCorrectedLeft = (int)absPosPoint.X;
         int thisCorrectedTop = (int)absPosPoint.Y;
 
+        return new Rectangle(thisCorrectedLeft, thisCorrectedTop, windowWidth, windowHeight);
+    }
+
+    public static Bitmap GetWindowsBoundsBitmap(Window passedWindow)
+    {
         if (passedWindow is GrabFrame grabFrame)
         {
             Rect imageRect = grabFrame.GetImageContentRect();
@@ -113,22 +118,15 @@ public static class ImageMethods
                 Rectangle contentRect = grabFrame.GetContentAreaScreenRect();
                 if (contentRect == Rectangle.Empty)
                     return new Bitmap(1, 1);
-                thisCorrectedLeft = contentRect.X;
-                thisCorrectedTop = contentRect.Y;
-                windowWidth = contentRect.Width;
-                windowHeight = contentRect.Height;
+                return BitmapUtilities.CaptureScreenRegion(contentRect);
             }
-            else
-            {
-                thisCorrectedLeft = (int)imageRect.Left;
-                thisCorrectedTop = (int)imageRect.Top;
-                windowWidth = (int)imageRect.Width;
-                windowHeight = (int)imageRect.Height;
-            }
+
+            Rectangle imageBounds = new((int)imageRect.Left, (int)imageRect.Top,
+                (int)imageRect.Width, (int)imageRect.Height);
+            return BitmapUtilities.CaptureScreenRegion(imageBounds);
         }
 
-        Rectangle windowRegion = new(thisCorrectedLeft, thisCorrectedTop, windowWidth, windowHeight);
-        return BitmapUtilities.CaptureScreenRegion(windowRegion);
+        return BitmapUtilities.CaptureScreenRegion(GetWindowPixelBounds(passedWindow));
     }
 
     public static ImageSource GetWindowBoundsImage(Window passedWindow)
