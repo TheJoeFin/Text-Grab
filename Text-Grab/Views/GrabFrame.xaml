@@ -358,6 +358,45 @@
                                 x:Name="AddTableColumnMenuItem"
                                 Click="AddTableColumnMenuItem_Click"
                                 Header="Add Column" />
+                            <MenuItem
+                                x:Name="ResetTableDividersMenuItem"
+                                Click="ResetTableDividersMenuItem_Click"
+                                Header="Reset Dividers"
+                                ToolTip="Undo every added and removed divider and the dragged table bounds" />
+                            <MenuItem
+                                x:Name="MergeWordsIntoCellsMenuItem"
+                                Click="MergeWordsIntoCellsMenuItem_Click"
+                                Header="Merge Words into Cells"
+                                ToolTip="Join the boxes that share a cell into one box per cell" />
+                            <Separator />
+                            <MenuItem x:Name="TableGridSourceMenuItem" Header="Find Grid From">
+                                <MenuItem
+                                    x:Name="TableGridAutoMenuItem"
+                                    Click="TableGridSourceMenuItem_Click"
+                                    Header="Automatic"
+                                    IsCheckable="True"
+                                    Tag="Auto"
+                                    ToolTip="The PDF's table lines when it has them, otherwise how the text lines up" />
+                                <MenuItem
+                                    x:Name="TableGridRulingLinesMenuItem"
+                                    Click="TableGridSourceMenuItem_Click"
+                                    Header="PDF Lines"
+                                    IsCheckable="True"
+                                    Tag="RulingLines"
+                                    ToolTip="The cell borders drawn in the PDF" />
+                                <MenuItem
+                                    x:Name="TableGridTextAlignmentMenuItem"
+                                    Click="TableGridSourceMenuItem_Click"
+                                    Header="Text Alignment"
+                                    IsCheckable="True"
+                                    Tag="TextAlignment"
+                                    ToolTip="Gaps between columns and rows of text" />
+                            </MenuItem>
+                            <MenuItem
+                                x:Name="SkipEmptyTableRowsMenuItem"
+                                Click="SkipEmptyTableRowsMenuItem_Click"
+                                Header="Skip Empty Rows"
+                                IsCheckable="True" />
                             <Separator />
                             <MenuItem
                                 x:Name="CancelTablePlacementMenuItem"
@@ -1234,6 +1273,14 @@
                                         x:Name="TableToggleAddColumnMenuItem"
                                         Click="AddTableColumnMenuItem_Click"
                                         Header="Add Column" />
+                                    <MenuItem
+                                        x:Name="TableToggleResetDividersMenuItem"
+                                        Click="ResetTableDividersMenuItem_Click"
+                                        Header="Reset Dividers" />
+                                    <MenuItem
+                                        x:Name="TableToggleMergeWordsIntoCellsMenuItem"
+                                        Click="MergeWordsIntoCellsMenuItem_Click"
+                                        Header="Merge Words into Cells" />
                                     <Separator />
                                     <MenuItem
                                         x:Name="TableToggleCancelPlacementMenuItem"

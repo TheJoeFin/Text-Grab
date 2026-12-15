@@ -544,6 +544,9 @@ public partial class GrabFrame : Window
 
             if (info.DisplayLineHeight > 0)
                 info.DisplayLineHeight *= scaleY;
+
+            if (info.DisplayFontSize > 0)
+                info.DisplayFontSize *= scaleY;
         }
 
         if (history.ManualTableRowSeparators is not null)
@@ -825,6 +828,21 @@ public partial class GrabFrame : Window
         TableToggleAddColumnMenuItem.IsEnabled = canEditTable;
         TableToggleCancelPlacementMenuItem.IsEnabled = tableEditState.IsPlacementActive;
 
+        bool canResetDividers = canEditTable && HasTableGridEdits;
+        ResetTableDividersMenuItem.IsEnabled = canResetDividers;
+        TableToggleResetDividersMenuItem.IsEnabled = canResetDividers;
+        MergeWordsIntoCellsMenuItem.IsEnabled = canEditTable;
+        TableToggleMergeWordsIntoCellsMenuItem.IsEnabled = canEditTable;
+
+        // Where the grid comes from only matters for a PDF page with its own text.
+        bool isPdfTextPage = _currentPdfPageContent?.HasNativeText is true;
+        TableGridSourceMenuItem.IsEnabled = isPdfTextPage;
+        SkipEmptyTableRowsMenuItem.IsEnabled = isPdfTextPage;
+        TableGridAutoMenuItem.IsChecked = tableDetectionMode == TableGridDetectionMode.Auto;
+        TableGridRulingLinesMenuItem.IsChecked = tableDetectionMode == TableGridDetectionMode.RulingLines;
+        TableGridTextAlignmentMenuItem.IsChecked = tableDetectionMode == TableGridDetectionMode.TextAlignment;
+        SkipEmptyTableRowsMenuItem.IsChecked = skipEmptyTableRows;
+
         TablePlacementBanner.Visibility = tableEditState.IsPlacementActive ? Visibility.Visible : Visibility.Collapsed;
 
         if (!tableEditState.IsPlacementActive)
@@ -1009,7 +1027,16 @@ public partial class GrabFrame : Window
                     return;
 
                 if (ignoredElementsPerPage is not null)
-                    RemoveIgnoredPageTextElements(ignoredElementsPerPage[position]);
+                {
+                    HashSet<int> ignoredElements = ignoredElementsPerPage[position];
+
+                    // A table's header row repeats at the top of every page: keep the first page's
+                    // copy so the sheet still has its column headings.
+                    if (position == 0)
+                        ignoredElements = ExceptPdfTableCells(ignoredElements);
+
+                    RemoveIgnoredPageTextElements(ignoredElements);
+                }
 
                 UpdateFrameText();
                 string pageText = await ResolveGrabOutputTextAsync();
@@ -1041,7 +1068,8 @@ public partial class GrabFrame : Window
         // table so the rows from every page line up as one sheet.
         EditTextWindow? resultWindow = WindowUtilities.OpenTextInNewEditTextWindow(
             outputText,
-            enterSpreadsheetMode: TableToggleButton.IsChecked is true);
+            enterSpreadsheetMode: TableToggleButton.IsChecked is true,
+            autoFitSpreadsheet: TableToggleButton.IsChecked is true);
 
         if (resultWindow is null)
             return;
@@ -1366,6 +1394,9 @@ public partial class GrabFrame : Window
 
             if (wordBorder.DisplayLineHeight > 0)
                 wordBorder.DisplayLineHeight *= heightScale;
+
+            if (wordBorder.DisplayFontSize > 0)
+                wordBorder.DisplayFontSize *= heightScale;
         }
 
         foreach (PdfTextLineOverlay pdfTextLine in pdfTextLineOverlays)
@@ -1839,82 +1870,16 @@ public partial class GrabFrame : Window
         if (!IsFreezeMode)
             FreezeGrabFrame();
 
-        List<WordBorder> selectedWordBorders = [.. wordBorders.Where(w => w.IsSelected).OrderBy(o => o.Left)];
+        List<WordBorder> selectedWordBorders = [.. wordBorders.Where(w => w.IsSelected)];
 
         if (selectedWordBorders.Count < 2)
             return;
 
-        Windows.Foundation.Rect bounds = new()
-        {
-            X = selectedWordBorders.Select(w => w.Left).Min(),
-            Y = selectedWordBorders.Select(w => w.Top).Min(),
-            Width = selectedWordBorders.Select(w => w.Right).Max() - selectedWordBorders.Select(w => w.Left).Min(),
-            Height = selectedWordBorders.Select(w => w.Bottom).Max() - selectedWordBorders.Select(w => w.Top).Min()
-        };
+        isSpaceJoining = CurrentLanguage.IsSpaceJoining();
 
         UndoRedo.StartTransaction();
-
-        List<WordBorder> deletedWordBorders = DeleteSelectedWordBorders();
-        UndoRedo.InsertUndoRedoOperation(UndoRedoOperation.RemoveWordBorder,
-            new GrabFrameOperationArgs()
-            {
-                RemovingWordBorders = deletedWordBorders,
-                WordBorders = wordBorders,
-                GrabFrameCanvas = RectanglesCanvas
-            });
-
-
-        DpiScale dpi = VisualTreeHelper.GetDpi(this);
-        // Build merged content via model-only ResultTable
-        List<WordBorderInfo> selInfos = [.. selectedWordBorders.Select(wb => WordBorderInfoFactory.Create(wb))];
-        ResultTable tmp = new();
-        tmp.AnalyzeAsTable(selInfos, new System.Drawing.Rectangle(0, 0, (int)ActualWidth, (int)ActualHeight));
-        StringBuilder sb = new();
-        ResultTable.GetTextFromTabledWordBorders(sb, selInfos, CurrentLanguage.IsSpaceJoining());
-        string mergedContent = sb.ToString().Replace('\t', ' ');
-
-        SolidColorBrush backgroundBrush = new(Colors.Black);
-        System.Drawing.Bitmap? bmp = null;
-
-        if (frameContentImageSource is BitmapImage bmpImg)
-            bmp = ImageMethods.BitmapSourceToBitmap(bmpImg);
-
-        Windows.Foundation.Rect lineRect = new()
-        {
-            X = bounds.X * windowFrameImageScale,
-            Y = bounds.Y * windowFrameImageScale,
-            Width = bounds.Width * windowFrameImageScale,
-            Height = bounds.Height * windowFrameImageScale,
-        };
-
-        if (bmp is not null)
-            backgroundBrush = GetBackgroundBrushFromBitmap(ref dpi, windowFrameImageScale, bmp, ref lineRect);
-
-        WordBorder wordBorderBox = new()
-        {
-            Width = bounds.Width,
-            Height = bounds.Height,
-            Word = mergedContent,
-            OwnerGrabFrame = this,
-            Top = bounds.Top,
-            Left = bounds.Left,
-            MatchingBackground = backgroundBrush,
-        };
-
-        wordBorders.Add(wordBorderBox);
-        _ = RectanglesCanvas.Children.Add(wordBorderBox);
-
-        UndoRedo.InsertUndoRedoOperation(UndoRedoOperation.AddWordBorder,
-            new GrabFrameOperationArgs()
-            {
-                WordBorder = wordBorderBox,
-                WordBorders = wordBorders,
-                GrabFrameCanvas = RectanglesCanvas
-            });
+        _ = MergeWordBordersCore(selectedWordBorders);
         UndoRedo.EndTransaction();
-        // Get a Result Table of the selected borders
-
-        // Go from 0,0 from the top down, left to right adding to word Border
 
         reSearchTimer.Start();
     }
@@ -2333,6 +2298,7 @@ public partial class GrabFrame : Window
         currentSearchMatches.Clear();
         RectanglesCanvas.Children.Clear();
         wordBorders.Clear();
+        ClearPdfTableState();
         ClearRenderedPdfTextLines();
 
         // When a UIA client (Narrator, touch keyboard, etc.) is connected,
@@ -2565,13 +2531,15 @@ public partial class GrabFrame : Window
         double borderToCanvasY,
         string? displayText = null,
         bool keepSingleLineOutput = false,
-        double displayLineHeight = 0)
+        double displayLineHeight = 0,
+        double displayFontSize = 0)
     {
         double contentScale = IsFreezeMode ? frozenFrameContentScale : 1;
 
         WordBorder wordBorder = new()
         {
             DisplayLineHeight = displayLineHeight * contentScale,
+            DisplayFontSize = displayFontSize * contentScale,
             Width = ((sourceRect.Width / (dpi.DpiScaleX * sourceScale)) + 2) / viewBoxZoomFactor * contentScale,
             Height = ((sourceRect.Height / (dpi.DpiScaleY * sourceScale)) + 2) / viewBoxZoomFactor * contentScale,
             KeepSingleLineOutput = keepSingleLineOutput,
@@ -2679,7 +2647,7 @@ public partial class GrabFrame : Window
         if (_currentPdfPageContent?.HasNativeText is true)
         {
             if (TableToggleButton.IsChecked is true)
-                await DrawPdfWordRectanglesAsync(searchWord);
+                await DrawPdfCellRectanglesAsync(searchWord);
             else
                 await DrawPdfRectanglesAsync(searchWord);
             return;
@@ -2853,75 +2821,6 @@ public partial class GrabFrame : Window
 
             PdfTextLineOverlay overlay = CreatePdfTextLineOverlay(pageLine.SourceRect, 1, lineText, dpi);
             AddRenderedPdfTextLine(overlay);
-        }
-
-        if (DefaultSettings.TryToReadBarcodes)
-            TryToReadBarcodes(dpi);
-
-        isDrawing = false;
-        reSearchTimer.Start();
-
-        if (isTranslationEnabled && WinAiTranslator.IsAvailable())
-        {
-            translationTimer.Stop();
-            translationTimer.Start();
-        }
-    }
-
-    /// <summary>
-    /// Renders a native-text PDF page as per-word borders instead of per-line overlays,
-    /// so Table mode has the individual word gaps it needs to detect columns and rows.
-    /// </summary>
-    private async Task DrawPdfWordRectanglesAsync(string searchWord = "")
-    {
-        if (isDrawing || IsDragOver || _loadedPdfDocument is null || _currentPdfPageContent is null || _currentPdfPageIndex < 0)
-            return;
-
-        isDrawing = true;
-        IsOcrValid = true;
-        windowFrameImageScale = 1;
-        ocrResultOfWindow = null;
-
-        if (string.IsNullOrWhiteSpace(searchWord))
-            searchWord = SearchBar.SearchText;
-
-        ClearRenderedWordBorders();
-
-        if (frameContentImageSource is not BitmapSource bmpImg)
-        {
-            isDrawing = false;
-            reDrawTimer.Start();
-            return;
-        }
-
-        DpiScale dpi = VisualTreeHelper.GetDpi(this);
-        SyncRectanglesCanvasSizeToImage();
-        isSpaceJoining = CurrentLanguage!.IsSpaceJoining();
-
-        IReadOnlyList<PdfPageTextLine> pageWords = await _loadedPdfDocument.GetSelectableWordsAsync(_currentPdfPageIndex, CurrentLanguage);
-        if (!IsCurrentRedraw)
-            return;
-
-        using System.Drawing.Bitmap bmp = ImageMethods.BitmapSourceToBitmap(bmpImg);
-
-        foreach (PdfPageTextLine pageWord in pageWords)
-        {
-            string wordText = pageWord.IsNativeText ? pageWord.Text : GetNormalizedOcrWordText(pageWord.Text);
-            Windows.Foundation.Rect wordRect = pageWord.SourceRect;
-            SolidColorBrush backgroundBrush = GetBackgroundBrushFromOcrBitmap(1, bmp, ref wordRect);
-
-            WordBorder wordBorderBox = CreateWordBorderFromSourceRect(
-                wordRect,
-                1,
-                wordText,
-                lineNumber: 0,
-                backgroundBrush,
-                dpi,
-                1.0,
-                0.0,
-                0.0);
-
-            AddRenderedWordBorder(wordBorderBox);
         }
 
         if (DefaultSettings.TryToReadBarcodes)
@@ -4210,6 +4109,8 @@ public partial class GrabFrame : Window
                 return;
         }
 
+        NoteTableDividerPress(e);
+
         isSelecting = true;
         clickedPoint = e.GetPosition(RectanglesCanvas);
         interactionSurface.CaptureMouse();
@@ -4358,6 +4259,13 @@ public partial class GrabFrame : Window
             if (!IsPdfDocumentLoaded)
                 FreezeGrabFrame();
             reDrawTimer.Start();
+            return;
+        }
+
+        // A click (not a drag) on a table divider removes it and leaves the selection alone.
+        if (movingWordBordersDictionary.Count == 0 && TryCompleteTableDividerClick(e))
+        {
+            try { RectanglesCanvas.Children.Remove(selectBorder); } catch { }
             return;
         }
 
@@ -5481,6 +5389,13 @@ public partial class GrabFrame : Window
     {
         RemoveTableLines();
 
+        if (IsPdfCellModeActive)
+        {
+            // The PDF's grid comes from the page itself; its text is in currentPdfTableRows.
+            TryToPlacePdfTable();
+            return [];
+        }
+
         List<WordBorderInfo> wbInfos = [.. wordBorders.Select(wb => WordBorderInfoFactory.Create(wb))];
         if (wbInfos.Count == 0)
         {
@@ -5519,7 +5434,9 @@ public partial class GrabFrame : Window
                 wbInfos,
                 rectCanvasSize,
                 tableEditState.ManualRowSeparators,
-                tableEditState.ManualColumnSeparators);
+                tableEditState.ManualColumnSeparators,
+                tableEditState.SuppressedRowSeparators,
+                tableEditState.SuppressedColumnSeparators);
             tableEditState.SetManualSeparators(
                 AnalyzedResultTable.ManualRowSeparators,
                 AnalyzedResultTable.ManualColumnSeparators);
@@ -5530,9 +5447,7 @@ public partial class GrabFrame : Window
             if (isBoundsOverrideApplied && tableBoundsOverride is System.Drawing.RectangleF appliedBounds)
                 AnalyzedResultTable.BoundingRect = appliedBounds;
 
-            Canvas tableLinesCanvas = ResultTableRenderer.BuildTableLines(AnalyzedResultTable, includeBoundsHandles: true);
-            RectanglesCanvas.Children.Add(tableLinesCanvas);
-            WireUpTableBoundsHandles(tableLinesCanvas);
+            DrawTableOverlay(BuildOcrTableStatusText());
         }
         catch (Exception ex)
         {
@@ -5997,10 +5912,14 @@ public partial class GrabFrame : Window
                     .Where(line => line.IsSelected)
                     .Select(line => (line.Top, line.Left, line.Height, line.Text, AllowParagraphJoin: true)))];
 
-        if (TableToggleButton.IsChecked is true && wordBorders.Count > 0)
+        bool isTableText = TableToggleButton.IsChecked is true && wordBorders.Count > 0;
+        if (isTableText)
         {
             List<WordBorderInfo> infos = TryToPlaceTable();
-            ResultTable.GetTextFromTabledWordBorders(stringBuilder, infos, isSpaceJoining);
+            if (IsPdfCellModeActive)
+                stringBuilder.Append(TableTextBuilder.ToTabSeparatedText(currentPdfTableRows));
+            else
+                ResultTable.GetTextFromTabledWordBorders(stringBuilder, infos, isSpaceJoining);
         }
         else
         {
@@ -6043,6 +5962,11 @@ public partial class GrabFrame : Window
                 preserveLinkedSpreadsheetSelection,
                 IsLinkedEditTextWindowInSpreadsheetMode()))
         {
+            // A table lands in the spreadsheet with its columns sized to it and long cells wrapped:
+            // now, or when a window in another mode next switches to spreadsheet mode.
+            if (isTableText && Window.GetWindow(destinationTextBox) is EditTextWindow linkedWindow)
+                linkedWindow.RequestSpreadsheetAutoFit();
+
             destinationTextBox.SelectedText = FrameText;
         }
 
