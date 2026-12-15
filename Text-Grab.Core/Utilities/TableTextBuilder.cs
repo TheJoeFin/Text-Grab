@@ -71,20 +71,46 @@ public static class TableTextBuilder
         bool isSpaceJoining,
         bool skipEmptyRows)
     {
-        TableCellAssignment<(RectangleF Rect, string Text)> assignment = AssignToCells(
-            layout,
-            pieces.Where(piece => !string.IsNullOrWhiteSpace(piece.Text)),
-            piece => piece.Rect);
+        TableCellAssignment<(RectangleF Rect, string Text)> assignment = AssignTextToCells(layout, pieces);
 
         int columnCount = layout.ColumnCount;
         List<List<string>> rows = [];
 
         AddOutsideRows(rows, assignment.Above, columnCount, isSpaceJoining);
+        rows.AddRange(BuildGridRows(layout, assignment, isSpaceJoining));
+        AddOutsideRows(rows, assignment.Below, columnCount, isSpaceJoining);
 
+        if (skipEmptyRows)
+            rows.RemoveAll(row => row.All(string.IsNullOrWhiteSpace));
+
+        return rows;
+    }
+
+    /// <summary>
+    /// The cell text of every row of the grid, in order, one cell per column: row <c>i</c> is the
+    /// grid's row <c>i</c>, empty rows included. Text outside the grid is left out.
+    /// </summary>
+    public static List<List<string>> BuildGridRows(
+        TableGridLayout layout,
+        IEnumerable<(RectangleF Rect, string Text)> pieces,
+        bool isSpaceJoining) =>
+        BuildGridRows(layout, AssignTextToCells(layout, pieces), isSpaceJoining);
+
+    private static TableCellAssignment<(RectangleF Rect, string Text)> AssignTextToCells(
+        TableGridLayout layout,
+        IEnumerable<(RectangleF Rect, string Text)> pieces) =>
+        AssignToCells(layout, pieces.Where(piece => !string.IsNullOrWhiteSpace(piece.Text)), piece => piece.Rect);
+
+    private static List<List<string>> BuildGridRows(
+        TableGridLayout layout,
+        TableCellAssignment<(RectangleF Rect, string Text)> assignment,
+        bool isSpaceJoining)
+    {
+        List<List<string>> rows = [];
         for (int row = 0; row < layout.RowCount; row++)
         {
             List<string> cells = [];
-            for (int column = 0; column < columnCount; column++)
+            for (int column = 0; column < layout.ColumnCount; column++)
             {
                 cells.Add(assignment.Cells.TryGetValue((row, column), out List<(RectangleF Rect, string Text)>? cellPieces)
                     ? TableCellTextBuilder.BuildCellText(cellPieces, isSpaceJoining)
@@ -93,11 +119,6 @@ public static class TableTextBuilder
 
             rows.Add(cells);
         }
-
-        AddOutsideRows(rows, assignment.Below, columnCount, isSpaceJoining);
-
-        if (skipEmptyRows)
-            rows.RemoveAll(row => row.All(string.IsNullOrWhiteSpace));
 
         return rows;
     }
