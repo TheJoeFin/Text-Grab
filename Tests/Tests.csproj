@@ -66,6 +66,9 @@
         <Content Include="TextFiles\Text-Grab-Test-PDF.pdf">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
+        <Content Include="TextFiles\demo-table.pdf">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </Content>
     </ItemGroup>
 
 
