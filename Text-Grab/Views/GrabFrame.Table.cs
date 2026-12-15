@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -44,12 +45,28 @@ public partial class GrabFrame
     private TableGridLayout? currentPdfTableLayout;
     private List<List<string>> currentPdfTableRows = [];
 
+    /// <summary>The word boxes the OCR'd table was last laid out from, with the row and column each is in.</summary>
+    private List<WordBorderInfo> ocrTableWordInfos = [];
+
     /// <summary>The grid the current cell boxes were made for, and the content scale it was in.</summary>
     private TableGridLayout? pdfCellBordersLayout;
     private double pdfCellBordersContentScale = 1;
 
     /// <summary>Each generated cell box and the text it was made with, to tell whether the user changed any.</summary>
     private readonly Dictionary<WordBorder, string> pdfGeneratedCellText = [];
+
+    /// <summary>While a table edit is being recorded (<see cref="RecordTableEdit"/>): rebuilt cell boxes join its undo step.</summary>
+    private bool isRecordingTableEdit;
+
+    /// <summary>While the frame is laid out after an undo or redo, which put back cell boxes and grid together.</summary>
+    private bool isRefreshingAfterUndoRedo;
+
+    /// <summary>
+    /// How much zooming a frozen frame has scaled the canvas, across and down, so a table snapshot
+    /// taken at another zoom can be scaled to this one.
+    /// </summary>
+    private double tableOverlayScaleX = 1;
+    private double tableOverlayScaleY = 1;
 
     private bool IsPdfCellModeActive =>
         pdfTableWords is not null
@@ -124,9 +141,6 @@ public partial class GrabFrame
 
         isDrawing = false;
         reSearchTimer.Start();
-
-        if (!isAutoOcrRedrawPass && layout is not null && layout.ColumnCount > 1)
-            ShowFrameMessage($"Found a table with {layout.ColumnCount} columns, {DescribeGridSource(layout)}. Click a divider to remove it.");
 
         if (isTranslationEnabled && WinAiTranslator.IsAvailable())
         {
@@ -436,18 +450,15 @@ public partial class GrabFrame
             return;
         }
 
-        if (!IsSameGrid(layout, CurrentContentScale, pdfCellBordersLayout, pdfCellBordersContentScale)
+        // After an undo or redo the boxes and the grid were put back together, so they already match.
+        if (!isRefreshingAfterUndoRedo
+            && !IsSameGrid(layout, CurrentContentScale, pdfCellBordersLayout, pdfCellBordersContentScale)
             && ArePdfCellBordersUnedited())
         {
             RebuildPdfCellBorders(layout, dpi);
         }
 
-        currentPdfTableRows = TableTextBuilder.BuildRows(
-            layout,
-            wordBorders.Where(wordBorder => !wordBorder.IsBarcode)
-                .Select(wordBorder => (GetWordBorderRect(wordBorder), GetTableCellText(wordBorder))),
-            isSpaceJoining,
-            skipEmptyTableRows);
+        currentPdfTableRows = TableTextBuilder.BuildRows(layout, GetPdfTableTextPieces(), isSpaceJoining, skipEmptyTableRows);
 
         AnalyzedResultTable = new ResultTable
         {
@@ -469,8 +480,8 @@ public partial class GrabFrame
 
     /// <summary>
     /// Replaces the cell boxes with ones for <paramref name="layout"/>. Only called while the boxes
-    /// are as generated, so nothing the user did is lost; undo history, which points at the old
-    /// boxes, is cleared.
+    /// are as generated, so nothing the user did is lost. During a table edit the swap is part of
+    /// the edit's undo step; otherwise the undo history, which points at the old boxes, is cleared.
     /// </summary>
     private void RebuildPdfCellBorders(TableGridLayout layout, DpiScale dpi)
     {
@@ -481,10 +492,22 @@ public partial class GrabFrame
         using (System.Drawing.Bitmap bmp = ImageMethods.BitmapSourceToBitmap(bmpImg))
             newBorders = CreatePdfCellBorders(layout, dpi, bmp);
 
-        foreach (WordBorder oldBorder in wordBorders.Where(wordBorder => !wordBorder.IsBarcode).ToList())
+        List<WordBorder> oldBorders = [.. wordBorders.Where(wordBorder => !wordBorder.IsBarcode)];
+        foreach (WordBorder oldBorder in oldBorders)
         {
             RectanglesCanvas.Children.Remove(oldBorder);
             wordBorders.Remove(oldBorder);
+        }
+
+        if (isRecordingTableEdit)
+        {
+            UndoRedo.InsertUndoRedoOperation(UndoRedoOperation.RemoveWordBorder,
+                new GrabFrameOperationArgs()
+                {
+                    RemovingWordBorders = oldBorders,
+                    WordBorders = wordBorders,
+                    GrabFrameCanvas = RectanglesCanvas
+                });
         }
 
         foreach (WordBorder newBorder in newBorders)
@@ -494,9 +517,22 @@ public partial class GrabFrame
 
             if (IsWordEditMode)
                 newBorder.EnterEdit();
+
+            if (isRecordingTableEdit)
+            {
+                UndoRedo.InsertUndoRedoOperation(UndoRedoOperation.AddWordBorder,
+                    new GrabFrameOperationArgs()
+                    {
+                        WordBorder = newBorder,
+                        WordBorders = wordBorders,
+                        GrabFrameCanvas = RectanglesCanvas
+                    });
+            }
         }
 
-        UndoRedo.Reset();
+        if (!isRecordingTableEdit)
+            UndoRedo.Reset();
+
         ResetAutomationPeerChildrenCache(RectanglesCanvas);
         reSearchTimer.Start();
     }
@@ -521,6 +557,11 @@ public partial class GrabFrame
             && first.RowSeparators.Zip(second.RowSeparators).All(pair => IsClose(pair.First, pair.Second))
             && first.ColumnSeparators.Zip(second.ColumnSeparators).All(pair => IsClose(pair.First, pair.Second));
     }
+
+    /// <summary>Each text box on the page, where it sits and its text as one table cell.</summary>
+    private IEnumerable<(RectangleF Rect, string Text)> GetPdfTableTextPieces() =>
+        wordBorders.Where(wordBorder => !wordBorder.IsBarcode)
+            .Select(wordBorder => (GetWordBorderRect(wordBorder), GetTableCellText(wordBorder)));
 
     private static RectangleF GetWordBorderRect(WordBorder wordBorder) =>
         new((float)wordBorder.Left, (float)wordBorder.Top, (float)wordBorder.Width, (float)wordBorder.Height);
@@ -565,7 +606,9 @@ public partial class GrabFrame
             includeBoundsHandles: true,
             statusText,
             includeDividers: false,
-            chipScale: 1 / GetCanvasScreenScale());
+            chipScale: 1 / GetCanvasScreenScale(),
+            includeCopyButtons: true,
+            canvasSize: new Size(RectanglesCanvas.ActualWidth, RectanglesCanvas.ActualHeight));
         RectanglesCanvas.Children.Add(tableLinesCanvas);
         WireUpTableBoundsHandles(tableLinesCanvas);
 
@@ -573,6 +616,102 @@ public partial class GrabFrame
             .Where(element => Equals(element.Tag, ResultTableRenderer.StatusChipTag)))
         {
             chip.MouseLeftButtonDown += TableStatusChip_MouseLeftButtonDown;
+        }
+
+        foreach (Button copyButton in tableLinesCanvas.Children.OfType<Button>()
+            .Where(button => button.Tag is TableCopyTarget))
+        {
+            copyButton.Click += TableCopyButton_Click;
+        }
+    }
+
+    private void TableCopyButton_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+
+        if (sender is not Button { Tag: TableCopyTarget target } button)
+            return;
+
+        List<List<string>> rows = GetTableCopyRows(target);
+        if (rows.All(row => row.All(string.IsNullOrWhiteSpace)))
+            return;
+
+        if (TryCopyTableToClipboard(rows))
+            ResultTableRenderer.ShowCopied(button);
+    }
+
+    private void CopyTableMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        List<List<string>> rows = [.. GetTableGridRows().Select(row => row.Cells)];
+        if (rows.All(row => row.All(string.IsNullOrWhiteSpace)))
+            return;
+
+        _ = TryCopyTableToClipboard(rows);
+    }
+
+    /// <summary>
+    /// One row or column of the table as a table of its own: a row is one row of cells, a column
+    /// one cell per row. Rows the table's text leaves out (rows without text) are left out here too.
+    /// </summary>
+    private List<List<string>> GetTableCopyRows(TableCopyTarget target)
+    {
+        List<(int GridRow, List<string> Cells)> gridRows = GetTableGridRows();
+
+        if (target.IsRow)
+            return [.. gridRows.Where(row => row.GridRow == target.Index).Select(row => row.Cells)];
+
+        return [.. gridRows.Select(row => new List<string>
+        {
+            target.Index < row.Cells.Count ? row.Cells[target.Index] : string.Empty,
+        })];
+    }
+
+    /// <summary>
+    /// The rows of the table's text, each with the grid row it is and one cell per column. Text
+    /// outside the grid is left out.
+    /// </summary>
+    private List<(int GridRow, List<string> Cells)> GetTableGridRows()
+    {
+        if (IsPdfCellModeActive)
+        {
+            if (currentPdfTableLayout is not TableGridLayout layout)
+                return [];
+
+            return [.. TableTextBuilder.BuildGridRows(layout, GetPdfTableTextPieces(), isSpaceJoining)
+                .Select((cells, gridRow) => (gridRow, cells))
+                .Where(row => !skipEmptyTableRows || row.cells.Any(cell => !string.IsNullOrWhiteSpace(cell)))];
+        }
+
+        if (AnalyzedResultTable is not ResultTable table)
+            return [];
+
+        int columnCount = table.ColumnLines.Count + 1;
+        return [.. ResultTable.GetCellsFromTabledWordBorders(ocrTableWordInfos)
+            .Select(row =>
+            {
+                List<string> cells = row.Value;
+                while (cells.Count < columnCount)
+                    cells.Add(string.Empty);
+
+                return (row.Key, cells);
+            })];
+    }
+
+    /// <summary>Puts the rows on the clipboard as tab-separated text and as an HTML table.</summary>
+    private static bool TryCopyTableToClipboard(List<List<string>> rows)
+    {
+        try
+        {
+            DataObject dataObject = new();
+            dataObject.SetText(TableTextBuilder.ToTabSeparatedText(rows));
+            dataObject.SetData(DataFormats.Html, CfHtmlTableUtilities.BuildCfHtmlTable(rows));
+            Clipboard.SetDataObject(dataObject, true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Copying a table row or column failed: {ex.Message}");
+            return false;
         }
     }
 
@@ -681,14 +820,15 @@ public partial class GrabFrame
             return false;
         }
 
-        if (!tableEditState.RemoveSeparator(divider.IsRow, divider.Position))
-            return false;
+        return RecordTableEdit(() =>
+        {
+            if (!tableEditState.RemoveSeparator(divider.IsRow, divider.Position))
+                return false;
 
-        FreezeFrameForWordEditing();
-        hasUnsavedWordEdits = true;
-        UpdateFrameText();
-        ShowTableGridEditMessage($"Removed a {(divider.IsRow ? "row" : "column")} divider. Reset Dividers brings it back.");
-        return true;
+            // Freeze after the edit: the divider's position is in the canvas as it is now.
+            FreezeFrameForWordEditing();
+            return true;
+        });
     }
 
     private void TableStatusChip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -707,6 +847,15 @@ public partial class GrabFrame
     private ContextMenu CreateTableOptionsMenu()
     {
         ContextMenu menu = new();
+
+        MenuItem copyTableItem = new()
+        {
+            Header = "Copy Table",
+            ToolTip = "Copy the table's cells, to paste as a table",
+        };
+        copyTableItem.Click += CopyTableMenuItem_Click;
+        menu.Items.Add(copyTableItem);
+        menu.Items.Add(new Separator());
 
         if (IsPdfCellModeActive)
         {
@@ -787,37 +936,37 @@ public partial class GrabFrame
             return;
         }
 
-        tableDetectionMode = mode;
-
-        // Removed dividers name positions in the old grid; dividers the user placed still apply.
-        tableEditState.ClearRemovedSeparators();
-        UpdateTableEditingUiState();
-
-        if (!IsPdfCellModeActive)
-            return;
-
-        UpdateFrameText();
-
-        if (currentPdfTableLayout is TableGridLayout layout)
+        _ = RecordTableEdit(() =>
         {
-            ShowTableGridEditMessage(layout.RulingLinesUnavailable
-                ? "No table lines in this PDF form a grid, so the text alignment is used."
-                : $"Table grid {DescribeGridSource(layout)}.");
-        }
+            tableDetectionMode = mode;
+
+            // Removed dividers name positions in the old grid; dividers the user placed still apply.
+            tableEditState.ClearRemovedSeparators();
+            return true;
+        });
+
+        // The chip names the source the grid came from; say why it isn't the one just picked.
+        if (IsPdfCellModeActive && currentPdfTableLayout is { RulingLinesUnavailable: true })
+            ShowFrameMessage("No table lines in this PDF form a grid, so the text alignment is used.");
     }
 
     private void SkipEmptyTableRowsMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        skipEmptyTableRows = !skipEmptyTableRows;
-        UpdateTableEditingUiState();
-        UpdateFrameText();
+        bool skipEmptyRows = !skipEmptyTableRows;
+        _ = RecordTableEdit(() =>
+        {
+            skipEmptyTableRows = skipEmptyRows;
+            return true;
+        });
     }
 
     private void ResetTableDividersMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        CancelTablePlacement(clearManualSeparators: true);
-        UpdateFrameText();
-        ShowTableGridEditMessage("Table dividers reset.");
+        _ = RecordTableEdit(() =>
+        {
+            CancelTablePlacement(clearManualSeparators: true);
+            return true;
+        });
     }
 
     private void MergeWordsIntoCellsMenuItem_Click(object sender, RoutedEventArgs e)
@@ -840,7 +989,6 @@ public partial class GrabFrame
 
         UpdateFrameText();
         reSearchTimer.Start();
-        ShowFrameMessage($"Merged words into {cellsToMerge.Count} {(cellsToMerge.Count == 1 ? "cell" : "cells")}.");
     }
 
     /// <summary>The boxes of each table cell that holds more than one.</summary>
@@ -864,22 +1012,126 @@ public partial class GrabFrame
             .Where(cellBorders => cellBorders.Count > 1)];
     }
 
-    /// <summary>
-    /// Shows a message after a grid edit, noting when the cell boxes were kept as they were
-    /// because the user had edited them (the table's text still follows the new grid).
-    /// </summary>
-    private void ShowTableGridEditMessage(string message)
-    {
-        if (IsPdfCellModeActive
-            && !IsSameGrid(currentPdfTableLayout, CurrentContentScale, pdfCellBordersLayout, pdfCellBordersContentScale))
-        {
-            message += " Your edited boxes were kept; Merge Words into Cells joins any that now share a cell.";
-        }
+    #endregion Table overlay, dividers and options
 
-        ShowFrameMessage(message);
+    #region Undo and redo of table edits
+
+    /// <summary>
+    /// Everything a table edit can change, so the edit can be undone and redone as one step: the
+    /// dividers placed and removed, the dragged bounds, how the grid is found, whether empty rows
+    /// are skipped and, on a PDF page, which grid the cell boxes were made for. Positions are in
+    /// canvas units at the zoom <see cref="OverlayScaleX"/> and <see cref="OverlayScaleY"/> record.
+    /// </summary>
+    private sealed record TableEditSnapshot(
+        GrabFrameTableSeparators Separators,
+        RectangleF? BoundsOverride,
+        TableGridDetectionMode DetectionMode,
+        bool SkipEmptyRows,
+        double OverlayScaleX,
+        double OverlayScaleY,
+        TableGridLayout? PdfCellBordersLayout,
+        double PdfCellBordersContentScale,
+        IReadOnlyDictionary<WordBorder, string> PdfGeneratedCellText)
+    {
+        /// <summary>Whether <paramref name="other"/> leaves the table as this one does.</summary>
+        public bool IsSameTable(TableEditSnapshot other) =>
+            Separators.Equals(other.Separators)
+            && BoundsOverride == other.BoundsOverride
+            && DetectionMode == other.DetectionMode
+            && SkipEmptyRows == other.SkipEmptyRows
+            && ReferenceEquals(PdfCellBordersLayout, other.PdfCellBordersLayout);
     }
 
-    #endregion Table overlay, dividers and options
+    private TableEditSnapshot CaptureTableEditSnapshot() => new(
+        tableEditState.CaptureSeparators(),
+        tableBoundsOverride,
+        tableDetectionMode,
+        skipEmptyTableRows,
+        tableOverlayScaleX,
+        tableOverlayScaleY,
+        pdfCellBordersLayout,
+        pdfCellBordersContentScale,
+        new Dictionary<WordBorder, string>(pdfGeneratedCellText));
+
+    /// <summary>
+    /// Puts the table back as <paramref name="snapshot"/> had it. Runs in the middle of an undo or
+    /// redo, so it only sets values; <see cref="ApplyUndoOrRedo"/> lays the table out afterwards.
+    /// </summary>
+    private void ApplyTableEditSnapshot(TableEditSnapshot snapshot)
+    {
+        // Zooming a frozen frame scales the dividers and bounds in place; a snapshot taken at
+        // another zoom is scaled the same way.
+        double columnScale = tableOverlayScaleX / snapshot.OverlayScaleX;
+        double rowScale = tableOverlayScaleY / snapshot.OverlayScaleY;
+        bool isRescaled = Math.Abs(columnScale - 1) > 0.0001 || Math.Abs(rowScale - 1) > 0.0001;
+
+        tableEditState.RestoreSeparators(isRescaled
+            ? snapshot.Separators.Scale(rowScale, columnScale)
+            : snapshot.Separators);
+
+        tableBoundsOverride = isRescaled && snapshot.BoundsOverride is RectangleF bounds
+            ? new RectangleF(
+                (float)(bounds.X * columnScale),
+                (float)(bounds.Y * rowScale),
+                (float)(bounds.Width * columnScale),
+                (float)(bounds.Height * rowScale))
+            : snapshot.BoundsOverride;
+
+        tableDetectionMode = snapshot.DetectionMode;
+        skipEmptyTableRows = snapshot.SkipEmptyRows;
+
+        pdfCellBordersLayout = snapshot.PdfCellBordersLayout;
+        pdfCellBordersContentScale = snapshot.PdfCellBordersContentScale;
+        pdfGeneratedCellText.Clear();
+        foreach ((WordBorder cellBorder, string generatedText) in snapshot.PdfGeneratedCellText)
+            pdfGeneratedCellText[cellBorder] = generatedText;
+    }
+
+    /// <summary>
+    /// Makes a table edit one undo step: runs <paramref name="edit"/>, lays the table out again
+    /// and records what changed, cell boxes rebuilt for the new grid included. Returns false when
+    /// <paramref name="edit"/> did nothing (it returned false).
+    /// </summary>
+    private bool RecordTableEdit(Func<bool> edit)
+    {
+        // Close steps recorded outside a transaction (a redraw's new boxes) so undoing this edit
+        // doesn't undo them too.
+        UndoRedo.EndTransaction();
+        UndoRedo.StartTransaction();
+
+        TableEditSnapshot before = CaptureTableEditSnapshot();
+
+        isRecordingTableEdit = true;
+        try
+        {
+            if (!edit())
+                return false;
+
+            UpdateFrameText();
+        }
+        finally
+        {
+            isRecordingTableEdit = false;
+        }
+
+        RecordTableEditStep(before);
+        UndoRedo.EndTransaction();
+        UpdateTableEditingUiState();
+        return true;
+    }
+
+    /// <summary>
+    /// Adds the table's change since <paramref name="before"/> to the current transaction, if it
+    /// changed. Taken after the table is laid out, which can tidy the dividers.
+    /// </summary>
+    private void RecordTableEditStep(TableEditSnapshot before)
+    {
+        TableEditSnapshot after = CaptureTableEditSnapshot();
+        if (!before.IsSameTable(after))
+            UndoRedo.InsertStateChange(before, after, ApplyTableEditSnapshot);
+    }
+
+    #endregion Undo and redo of table edits
 
     #region Merging
 

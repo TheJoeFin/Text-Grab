@@ -64,6 +64,7 @@ public partial class GrabFrame : Window
     /// </summary>
     private System.Drawing.RectangleF? tableBoundsOverride;
     private System.Drawing.RectangleF tableBoundsLiveRect;
+    private System.Drawing.RectangleF tableBoundsDragStartRect;
     private Border? tableBoundsOutlineVisual;
     private Thumb[]? tableBoundsHandleVisuals;
     private Point clickedPoint;
@@ -389,7 +390,7 @@ public partial class GrabFrame : Window
 
     private async Task LoadContentFromHistory(HistoryInfo history)
     {
-        CancelTablePlacement(clearManualSeparators: true);
+        ForgetEditsOfPreviousContent();
         FrameText = history.TextContent;
         currentLanguage = history.OcrLanguage;
         SyncLanguageComboBoxSelection(currentLanguage);
@@ -735,6 +736,16 @@ public partial class GrabFrame : Window
         CancelTablePlacement();
     }
 
+    /// <summary>
+    /// For new content (an image, a PDF page, a paste, a history item): drops the table dividers
+    /// placed or removed and the undo history, which belong to what was shown before.
+    /// </summary>
+    private void ForgetEditsOfPreviousContent(bool keepTableBounds = false)
+    {
+        CancelTablePlacement(clearManualSeparators: true, keepTableBounds);
+        UndoRedo.Reset();
+    }
+
     private void ClearTablePlacementPreview()
     {
         TablePlacementOverlayCanvas.Children.Clear();
@@ -779,24 +790,24 @@ public partial class GrabFrame : Window
     {
         UpdateTablePlacementPreview(pointerPosition);
 
-        if (!tableEditState.TryCommitPreview())
+        bool isPlaced = RecordTableEdit(() =>
+        {
+            if (!tableEditState.TryCommitPreview())
+                return false;
+
+            // A manually placed divider is a real edit worth protecting: freeze the frame so
+            // the reDrawTimer/content-change watcher stop resetting it out from under the user.
+            FreezeFrameForWordEditing();
+            return true;
+        });
+
+        if (!isPlaced)
         {
             ShowFrameMessage("Move farther from the table edge or another divider.");
             return true;
         }
 
-        // A manually placed divider is a real edit worth protecting: freeze the frame so
-        // the reDrawTimer/content-change watcher stop resetting it out from under the user.
-        FreezeFrameForWordEditing();
-        hasUnsavedWordEdits = true;
-
-        string placementLabel = tableEditState.PlacementMode == GrabFrameTablePlacementMode.AddRow
-            ? "row"
-            : "column";
-
-        UpdateFrameText();
         UpdateTablePlacementPreview(pointerPosition);
-        ShowFrameMessage($"Added {placementLabel} divider.");
         return true;
     }
 
@@ -960,8 +971,8 @@ public partial class GrabFrame : Window
             return;
 
         // Every page in the range is re-rendered and re-read, including the current one, so
-        // any hand edits to the current page's words would be lost.
-        if (!await ConfirmDiscardWordEditsAsync())
+        // any hand edits to the current page's words and table dividers would be lost.
+        if (!await ConfirmDiscardWordEditsAsync(discardsTableAdjustments: true))
             return;
 
         GrabPageRangeDialog dialog = new(_currentPdfPageIndex, _loadedPdfDocument.PageCount, TableToggleButton.IsChecked is true)
@@ -1178,7 +1189,7 @@ public partial class GrabFrame : Window
             reDrawTimer.Stop();
             // Keep the dragged table boundary across pages: tables that repeat on every page
             // of a document sit in the same place, so the region should carry over.
-            CancelTablePlacement(clearManualSeparators: true, keepTableBounds: true);
+            ForgetEditsOfPreviousContent(keepTableBounds: true);
             ResetGrabFrame();
             await Task.Delay(300, ct);
 
@@ -1416,6 +1427,8 @@ public partial class GrabFrame : Window
         }
 
         tableEditState.ScaleSeparators(heightScale, widthScale);
+        tableOverlayScaleX *= widthScale;
+        tableOverlayScaleY *= heightScale;
 
         if (tableBoundsOverride is System.Drawing.RectangleF bounds)
         {
@@ -1886,15 +1899,35 @@ public partial class GrabFrame : Window
         reSearchTimer.Start();
     }
 
-    public void OnRedo()
-    {
-        UndoRedo.Redo();
-        reSearchTimer.Start();
-    }
+    public void OnRedo() => ApplyUndoOrRedo(isUndo: false);
 
-    public void OnUndo()
+    public void OnUndo() => ApplyUndoOrRedo(isUndo: true);
+
+    /// <summary>
+    /// Undoes or redoes the newest step, then lays out the table and the frame's text for what it
+    /// put back: the steps themselves only put values back (see <see cref="ChangeState{TState}"/>).
+    /// </summary>
+    private void ApplyUndoOrRedo(bool isUndo)
     {
-        UndoRedo.Undo();
+        if (isUndo ? !UndoRedo.HasUndoOperations() : !UndoRedo.HasRedoOperations())
+            return;
+
+        if (isUndo)
+            UndoRedo.Undo();
+        else
+            UndoRedo.Redo();
+
+        isRefreshingAfterUndoRedo = true;
+        try
+        {
+            UpdateFrameText();
+        }
+        finally
+        {
+            isRefreshingAfterUndoRedo = false;
+        }
+
+        UpdateTableEditingUiState();
         reSearchTimer.Start();
     }
 
@@ -4033,7 +4066,7 @@ public partial class GrabFrame : Window
         reDrawTimer.Stop();
 
         ClearLoadedVisualDocumentState();
-        CancelTablePlacement(clearManualSeparators: true);
+        ForgetEditsOfPreviousContent();
         ResetGrabFrame();
         await Task.Delay(300);
 
@@ -4311,7 +4344,7 @@ public partial class GrabFrame : Window
 
     private void RedoExecuted(object sender, ExecutedRoutedEventArgs e)
     {
-        UndoRedo.Redo();
+        OnRedo();
     }
 
     private async void ReDrawTimer_Tick(object? sender, EventArgs? e)
@@ -4436,14 +4469,22 @@ public partial class GrabFrame : Window
             return;
         }
 
-        if (!await ConfirmDiscardWordEditsAsync())
+        if (!await ConfirmDiscardWordEditsAsync(discardsTableAdjustments: true, isRefresh: true))
             return;
 
         HideFrameMessage();
         reDrawTimer.Stop();
         hasUnsavedWordEdits = false;
 
+        // Close steps recorded outside a transaction so undoing the refresh leaves them be.
+        UndoRedo.EndTransaction();
         UndoRedo.StartTransaction();
+
+        // A refresh reads the frame afresh, as turning to another page does: the dividers the
+        // user placed or removed go (undoing the refresh brings them back) and the dragged
+        // table bounds stay.
+        TableEditSnapshot tableBeforeRefresh = CaptureTableEditSnapshot();
+        CancelTablePlacement(clearManualSeparators: true, keepTableBounds: true);
 
         UndoRedo.InsertUndoRedoOperation(UndoRedoOperation.RemoveWordBorder,
         new GrabFrameOperationArgs()
@@ -4484,6 +4525,9 @@ public partial class GrabFrame : Window
         if (SearchBar.SearchText is string searchText)
             await DrawRectanglesAroundWords(searchText);
 
+        // After the redraw, so undoing the refresh also puts back which boxes a PDF page's grid
+        // made.
+        RecordTableEditStep(tableBeforeRefresh);
         UndoRedo.EndTransaction();
     }
 
@@ -4783,24 +4827,53 @@ public partial class GrabFrame : Window
     }
 
     /// <summary>
-    /// Gate for soft/automatic refresh paths (middle-mouse window move, etc.) that would
-    /// otherwise silently discard word borders the user has tweaked. Returns true immediately,
-    /// with no prompt, when there is nothing unsaved to lose.
+    /// Gate for refresh paths (the Refresh button, middle-mouse window move, etc.) that would
+    /// otherwise silently discard word borders or table dividers the user has tweaked. Returns
+    /// true immediately, with no prompt, when there are none. With
+    /// <paramref name="discardsTableAdjustments"/> (the path also drops the dividers placed or
+    /// removed) the prompt counts them.
     /// </summary>
-    private async Task<bool> ConfirmDiscardWordEditsAsync()
+    private async Task<bool> ConfirmDiscardWordEditsAsync(bool discardsTableAdjustments = false, bool isRefresh = false)
     {
-        if (!hasUnsavedWordEdits)
+        if (!hasUnsavedWordEdits && !tableEditState.HasSeparatorEdits)
             return true;
+
+        int addedDividers = discardsTableAdjustments ? tableEditState.AddedSeparatorCount : 0;
+        int removedDividers = discardsTableAdjustments ? tableEditState.RemovedSeparatorCount : 0;
 
         Wpf.Ui.Controls.MessageBoxResult result = await new Wpf.Ui.Controls.MessageBox
         {
             Title = "Text Grab",
-            Content = "This Grab Frame has edits that haven't been saved. Continuing will discard them and re-run OCR.\n\nContinue anyway?",
+            Content = BuildDiscardEditsMessage(hasUnsavedWordEdits, addedDividers, removedDividers, isRefresh),
             PrimaryButtonText = "Discard Edits",
             CloseButtonText = "Cancel"
         }.ShowDialogAsync();
 
         return result == Wpf.Ui.Controls.MessageBoxResult.Primary;
+    }
+
+    /// <summary>The discard-edits prompt: what the frame has that would be lost, and what loses it.</summary>
+    internal static string BuildDiscardEditsMessage(bool hasWordEdits, int addedDividers, int removedDividers, bool isRefresh)
+    {
+        List<string> dividerChanges = [];
+        if (addedDividers > 0)
+            dividerChanges.Add($"{addedDividers} {(addedDividers == 1 ? "divider" : "dividers")} added");
+        if (removedDividers > 0)
+            dividerChanges.Add(addedDividers > 0 ? $"{removedDividers} removed" : $"{removedDividers} {(removedDividers == 1 ? "divider" : "dividers")} removed");
+
+        string tableAdjustments = $"table adjustments ({string.Join(", ", dividerChanges)})";
+        string whatWouldBeLost = (hasWordEdits, dividerChanges.Count > 0) switch
+        {
+            (true, true) => $"edits that haven't been saved and {tableAdjustments}",
+            (false, true) => tableAdjustments,
+            _ => "edits that haven't been saved",
+        };
+
+        // A refresh can itself be undone, so it undoes the table adjustments rather than losing them.
+        string undoneOrDiscarded = isRefresh && dividerChanges.Count > 0 ? "undo them" : "discard them";
+        return isRefresh
+            ? $"This Grab Frame has {whatWouldBeLost}. Refreshing will {undoneOrDiscarded} and re-run OCR.\n\nRefresh anyway?"
+            : $"This Grab Frame has {whatWouldBeLost}. Continuing will {undoneOrDiscarded} and re-run OCR.\n\nContinue anyway?";
     }
 
     private void SearchBar_SearchChanged(object? sender, EventArgs e)
@@ -5262,6 +5335,10 @@ public partial class GrabFrame : Window
         if (isNativePdfTextPage || ShouldRefreshOcrBordersForTableModeActivation())
         {
             await DrawRectanglesAroundWords(SearchBar.SearchText);
+
+            // The redraw replaced every box without recording it, so earlier steps point at boxes
+            // that are gone; redoing one could put them back on top of the new ones.
+            UndoRedo.Reset();
             UpdateFrameText();
             return;
         }
@@ -5287,7 +5364,7 @@ public partial class GrabFrame : Window
         {
             ClearLoadedPdfDocument();
             ClearLoadedVisualDocumentState();
-            CancelTablePlacement(clearManualSeparators: true);
+            ForgetEditsOfPreviousContent();
             ResetGrabFrame();
             await Task.Delay(300);
             BitmapImage droppedImage = new();
@@ -5397,6 +5474,7 @@ public partial class GrabFrame : Window
     private List<WordBorderInfo> TryToPlaceTable()
     {
         RemoveTableLines();
+        ocrTableWordInfos = [];
 
         if (IsPdfCellModeActive)
         {
@@ -5456,6 +5534,7 @@ public partial class GrabFrame : Window
             if (isBoundsOverrideApplied && tableBoundsOverride is System.Drawing.RectangleF appliedBounds)
                 AnalyzedResultTable.BoundingRect = appliedBounds;
 
+            ocrTableWordInfos = wbInfos;
             DrawTableOverlay(BuildOcrTableStatusText());
         }
         catch (Exception ex)
@@ -5485,6 +5564,7 @@ public partial class GrabFrame : Window
         // (it already equals the override when the override was applied), so start there to
         // avoid the outline jumping on the first drag delta.
         tableBoundsLiveRect = AnalyzedResultTable?.BoundingRect ?? tableBoundsOverride ?? default;
+        tableBoundsDragStartRect = tableBoundsLiveRect;
     }
 
     private void TableBoundsHandle_DragDelta(object sender, DragDeltaEventArgs e)
@@ -5532,11 +5612,20 @@ public partial class GrabFrame : Window
 
     private void TableBoundsHandle_DragCompleted(object sender, DragCompletedEventArgs e)
     {
-        tableBoundsOverride = tableBoundsLiveRect;
-        FreezeFrameForWordEditing();
+        System.Drawing.RectangleF draggedBounds = tableBoundsLiveRect;
+
         // Not flagged as an unsaved edit: the dragged bounds survive a refresh, so there is
-        // nothing for the discard-edits prompt to protect.
-        UpdateFrameText();
+        // nothing for the discard-edits prompt to protect. Undo still takes it back.
+        _ = RecordTableEdit(() =>
+        {
+            // A press on a handle that didn't move it changes nothing.
+            if (draggedBounds == tableBoundsDragStartRect || tableBoundsOverride == draggedBounds)
+                return false;
+
+            tableBoundsOverride = draggedBounds;
+            FreezeFrameForWordEditing();
+            return true;
+        });
     }
 
     private void RenderTableBoundsPreview(System.Drawing.RectangleF bounds)
@@ -5680,7 +5769,7 @@ public partial class GrabFrame : Window
 
     private void UndoExecuted(object sender, ExecutedRoutedEventArgs e)
     {
-        UndoRedo.Undo();
+        OnUndo();
     }
 
     private void UnfreezeGrabFrame()
