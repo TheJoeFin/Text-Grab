@@ -15,9 +15,26 @@ public sealed class GrabFrameTableEditState
 {
     public const double MinimumSeparatorGap = 6;
 
+    /// <summary>
+    /// How close an automatic divider has to be to a removed one's position to stay removed.
+    /// </summary>
+    public const double SeparatorMatchTolerance = 3;
+
     public List<double> ManualColumnSeparators { get; private set; } = [];
 
     public List<double> ManualRowSeparators { get; private set; } = [];
+
+    /// <summary>Positions of automatic column dividers the user removed.</summary>
+    public List<double> SuppressedColumnSeparators { get; private set; } = [];
+
+    /// <summary>Positions of automatic row dividers the user removed.</summary>
+    public List<double> SuppressedRowSeparators { get; private set; } = [];
+
+    public bool HasSeparatorEdits =>
+        ManualRowSeparators.Count > 0
+        || ManualColumnSeparators.Count > 0
+        || SuppressedRowSeparators.Count > 0
+        || SuppressedColumnSeparators.Count > 0;
 
     public GrabFrameTablePlacementMode PlacementMode { get; private set; }
 
@@ -46,6 +63,84 @@ public sealed class GrabFrameTableEditState
         CancelPlacement();
         ManualRowSeparators = [];
         ManualColumnSeparators = [];
+        ClearRemovedSeparators();
+    }
+
+    /// <summary>
+    /// Forgets the automatic dividers the user removed, keeping the ones they placed. For when the
+    /// automatic dividers are found another way and the removed positions no longer name any.
+    /// Returns true when there were some.
+    /// </summary>
+    public bool ClearRemovedSeparators()
+    {
+        bool hadRemovedSeparators = SuppressedRowSeparators.Count > 0 || SuppressedColumnSeparators.Count > 0;
+        SuppressedRowSeparators = [];
+        SuppressedColumnSeparators = [];
+        return hadRemovedSeparators;
+    }
+
+    /// <summary>
+    /// Removes the divider at <paramref name="position"/>: one the user placed is deleted, an
+    /// automatic one is remembered as removed so the next analysis leaves it out. Returns false
+    /// when there was nothing to remove there.
+    /// </summary>
+    public bool RemoveSeparator(bool isRow, double position)
+    {
+        if (!double.IsFinite(position))
+            return false;
+
+        List<double> manualSeparators = isRow ? ManualRowSeparators : ManualColumnSeparators;
+        int manualIndex = manualSeparators.FindIndex(existing => Math.Abs(existing - position) <= SeparatorMatchTolerance);
+        if (manualIndex >= 0)
+        {
+            manualSeparators.RemoveAt(manualIndex);
+            return true;
+        }
+
+        List<double> suppressedSeparators = isRow ? SuppressedRowSeparators : SuppressedColumnSeparators;
+        if (suppressedSeparators.Any(existing => Math.Abs(existing - position) <= SeparatorMatchTolerance))
+            return false;
+
+        suppressedSeparators.Add(position);
+        suppressedSeparators.Sort();
+        return true;
+    }
+
+    /// <summary>
+    /// The dividers to use on one axis: the automatic ones minus those the user removed, plus
+    /// those the user placed that are inside the table and not on top of another divider.
+    /// </summary>
+    public List<double> ApplySeparatorEdits(
+        bool isRow,
+        IEnumerable<double> automaticSeparators,
+        double minimumPosition,
+        double maximumPosition)
+    {
+        List<double> suppressedSeparators = isRow ? SuppressedRowSeparators : SuppressedColumnSeparators;
+        List<double> manualSeparators = isRow ? ManualRowSeparators : ManualColumnSeparators;
+
+        List<double> separators = [.. automaticSeparators
+            .Where(double.IsFinite)
+            .Where(position => !suppressedSeparators.Any(removed => Math.Abs(removed - position) <= SeparatorMatchTolerance))];
+
+        foreach (double manualSeparator in manualSeparators.OrderBy(position => position))
+        {
+            if (!TryNormalizeSeparatorPosition(
+                manualSeparator,
+                minimumPosition + MinimumSeparatorGap,
+                maximumPosition - MinimumSeparatorGap,
+                separators,
+                MinimumSeparatorGap,
+                out double normalizedSeparator))
+            {
+                continue;
+            }
+
+            separators.Add(normalizedSeparator);
+        }
+
+        separators.Sort();
+        return separators;
     }
 
     public IReadOnlyList<double> GetExistingSeparatorsForPlacement()
@@ -71,6 +166,12 @@ public sealed class GrabFrameTableEditState
 
         if (double.IsFinite(columnScale) && columnScale > 0)
             ManualColumnSeparators = NormalizeSeparators(ManualColumnSeparators.Select(position => position * columnScale));
+
+        if (double.IsFinite(rowScale) && rowScale > 0)
+            SuppressedRowSeparators = [.. SuppressedRowSeparators.Select(position => position * rowScale)];
+
+        if (double.IsFinite(columnScale) && columnScale > 0)
+            SuppressedColumnSeparators = [.. SuppressedColumnSeparators.Select(position => position * columnScale)];
 
         if (PreviewPosition is not double previewPosition)
             return;
