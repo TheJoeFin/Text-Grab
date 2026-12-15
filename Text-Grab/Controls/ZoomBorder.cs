@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
+using Text_Grab.Utilities;
 
 // From StackOverFlow:
 // https://stackoverflow.com/questions/741956/pan-zoom-image
@@ -136,6 +137,91 @@ public class ZoomBorder : Border
         CanPan = scale > 1.0;
     }
 
+    /// <summary>
+    /// Pans the content by <paramref name="delta"/> (in this border's coordinates) as far as it can go
+    /// without leaving the frame. For trackpad slides and two-finger drags, which don't depend on the mouse's
+    /// Space-to-pan or scroll wheel settings. Returns whether the content moved.
+    /// </summary>
+    public bool PanBy(Vector delta)
+    {
+        if (child is null || !double.IsFinite(delta.X) || !double.IsFinite(delta.Y))
+            return false;
+
+        ScaleTransform st = GetScaleTransform(child);
+        TranslateTransform tt = GetTranslateTransform(child);
+        Size extent = GetChildExtent();
+
+        (double minX, double maxX) = ZoomPanMath.GetTranslationRange(extent.Width, st.ScaleX);
+        (double minY, double maxY) = ZoomPanMath.GetTranslationRange(extent.Height, st.ScaleY);
+        double x = ZoomPanMath.ClampWithoutJump(tt.X + delta.X, tt.X, minX, maxX);
+        double y = ZoomPanMath.ClampWithoutJump(tt.Y + delta.Y, tt.Y, minY, maxY);
+
+        if (x == tt.X && y == tt.Y)
+            return false;
+
+        tt.X = x;
+        tt.Y = y;
+        return true;
+    }
+
+    /// <summary>
+    /// Zooms by <paramref name="factor"/> around <paramref name="anchor"/> (in this border's coordinates),
+    /// keeping the content in the frame. For trackpad and touch pinches, which zoom smoothly by how far the
+    /// fingers moved; the mouse wheel keeps its own fixed steps.
+    /// </summary>
+    public void ZoomAt(Point anchor, double factor)
+    {
+        if (child is null || !double.IsFinite(anchor.X) || !double.IsFinite(anchor.Y))
+            return;
+
+        ScaleTransform st = GetScaleTransform(child);
+        TranslateTransform tt = GetTranslateTransform(child);
+        double oldScale = st.ScaleX;
+        if (!double.IsFinite(oldScale) || oldScale <= 0)
+            return;
+
+        double newScale = ZoomPanMath.GetGestureScale(oldScale, factor);
+        if (newScale == oldScale)
+            return;
+
+        // The translation is applied where layout put the child, which isn't this border's corner when the child
+        // is smaller and centered (an image of another shape than the frame). So find the anchor in the child's own
+        // coordinates, as the mouse wheel does, and express it in the space the translation lives in.
+        Point local = TranslatePoint(anchor, child);
+        double anchorX = tt.X + (oldScale * local.X);
+        double anchorY = tt.Y + (oldScale * local.Y);
+
+        Size extent = GetChildExtent();
+        double x = ZoomPanMath.ClampZoomTranslation(
+            ZoomPanMath.GetZoomTranslation(tt.X, anchorX, oldScale, newScale),
+            tt.X,
+            ZoomPanMath.GetTranslationRange(extent.Width, oldScale),
+            ZoomPanMath.GetTranslationRange(extent.Width, newScale));
+        double y = ZoomPanMath.ClampZoomTranslation(
+            ZoomPanMath.GetZoomTranslation(tt.Y, anchorY, oldScale, newScale),
+            tt.Y,
+            ZoomPanMath.GetTranslationRange(extent.Height, oldScale),
+            ZoomPanMath.GetTranslationRange(extent.Height, newScale));
+
+        st.ScaleX = newScale;
+        st.ScaleY = newScale;
+        tt.X = x;
+        tt.Y = y;
+
+        // Pinched all the way back out is the same as a reset view: the mouse selects again instead of panning.
+        CanPan = newScale != 1.0;
+    }
+
+    private Size GetChildExtent()
+    {
+        if (child is null)
+            return Size.Empty;
+
+        double width = child.RenderSize.Width > 0 ? child.RenderSize.Width : ActualWidth;
+        double height = child.RenderSize.Height > 0 ? child.RenderSize.Height : ActualHeight;
+        return new Size(width, height);
+    }
+
     private bool IsPanGestureActive() =>
         !RequireSpaceToPan || IsSpacePanModifierPressed || Keyboard.IsKeyDown(Key.Space);
 
@@ -175,7 +261,8 @@ public class ZoomBorder : Border
         ScaleTransform st = GetScaleTransform(child);
         TranslateTransform tt = GetTranslateTransform(child);
 
-        double zoom = e.Delta > 0 ? .2 : -.2;
+        // A full notch is a 0.2 step, as always; a high-resolution or touchpad tick is a fraction of one.
+        double zoom = .2 * ZoomPanMath.GetWheelStepFraction(e.Delta);
         if (!(e.Delta > 0) && (st.ScaleX < .4 || st.ScaleY < .4))
             return;
 

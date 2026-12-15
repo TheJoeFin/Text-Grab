@@ -1723,6 +1723,7 @@ public partial class GrabFrame : Window
         PreviewMouseWheel += HandlePreviewMouseWheel;
         PreviewKeyDown += Window_PreviewKeyDown;
         PreviewKeyUp += Window_PreviewKeyUp;
+        AttachGestureInput();
 
         RoutedCommand escapeCmd = new();
         _ = escapeCmd.InputGestures.Add(new KeyGesture(Key.Escape));
@@ -1773,6 +1774,7 @@ public partial class GrabFrame : Window
         PreviewMouseWheel -= HandlePreviewMouseWheel;
         PreviewKeyDown -= Window_PreviewKeyDown;
         PreviewKeyUp -= Window_PreviewKeyUp;
+        DetachGestureInput();
 
         reDrawTimer.Stop();
         reDrawTimer.Tick -= ReDrawTimer_Tick;
@@ -3651,6 +3653,12 @@ public partial class GrabFrame : Window
         // Source: StackOverflow, read on Sep. 10, 2021
         // https://stackoverflow.com/a/53698638/7438031
 
+        // Trackpad slides and pinches over the content never get here (see GrabFrame.Gestures.cs). Elsewhere
+        // in the window they go to whatever scrolls there, without resizing or zooming the frame. (Before
+        // Windows 11 24H2 they can't be told from a mouse wheel and land here, a step sized to each tick.)
+        if (IsTouchpadWheelOutsideContent(e))
+            return;
+
         if (WindowState == WindowState.Maximized
             || scrollBehavior == ScrollBehavior.None)
             return;
@@ -3677,7 +3685,8 @@ public partial class GrabFrame : Window
         e.Handled = true;
         double aspectRatio = (Height - 66) / (Width - 4);
 
-        float changeFraction = 0.2f;
+        // 20% per notch, as always; the small ticks of a high-resolution wheel are a fraction of that.
+        double changeFraction = 0.2 * Math.Abs(ZoomPanMath.GetWheelStepFraction(e.Delta));
         double widthDelta = Width * changeFraction;
         double offsetDelta = Width * (changeFraction / 2);
 
