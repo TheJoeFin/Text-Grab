@@ -1,0 +1,141 @@
+using System.Drawing;
+using Text_Grab.Models;
+using Text_Grab.Utilities;
+
+namespace Text_Grab.Tests.Core;
+
+public class TableTextBuilderTests
+{
+    [Fact]
+    public void SmartJoinLines_JoinsWrappedLinesWithSpace()
+    {
+        Assert.Equal(
+            "Alex Morgan alerts the on-call lead",
+            TableCellTextBuilder.SmartJoinLines(["Alex Morgan alerts", "the on-call lead"], isSpaceJoining: true));
+    }
+
+    [Theory]
+    [InlineData("3. Jordan Lee coordinates")]
+    [InlineData("b) Second option")]
+    [InlineData("(4) Fourth")]
+    [InlineData("• Bullet point")]
+    [InlineData("- Dash item")]
+    public void SmartJoinLines_KeepsLineBreakBeforeListItem(string listLine)
+    {
+        Assert.Equal(
+            $"1. First item\n{listLine}",
+            TableCellTextBuilder.SmartJoinLines(["1. First item", listLine], isSpaceJoining: true));
+    }
+
+    [Fact]
+    public void SmartJoinLines_JoinsHyphenatedWordWithoutSpace()
+    {
+        Assert.Equal("a well-known step", TableCellTextBuilder.SmartJoinLines(["a well-", "known step"], isSpaceJoining: true));
+        Assert.Equal("Phase 2 - Review", TableCellTextBuilder.SmartJoinLines(["Phase 2 -", "Review"], isSpaceJoining: true));
+    }
+
+    [Fact]
+    public void SmartJoinLines_NonSpaceJoiningLanguageJoinsWithNothing()
+    {
+        Assert.Equal("表格文字", TableCellTextBuilder.SmartJoinLines(["表格", "文字"], isSpaceJoining: false));
+    }
+
+    [Fact]
+    public void SmartJoinLines_SkipsBlankLines()
+    {
+        Assert.Equal("One two", TableCellTextBuilder.SmartJoinLines(["  One ", "", "two"], isSpaceJoining: true));
+        Assert.Equal(string.Empty, TableCellTextBuilder.SmartJoinLines([" ", ""], isSpaceJoining: true));
+    }
+
+    [Fact]
+    public void BuildCellText_ReadsWordsLeftToRight_EvenWithUnevenTops()
+    {
+        // A list number in a smaller font sits a little lower than the words after it, which the
+        // old tie-threshold sort read out of order ("Alex 1. Morgan").
+        List<(RectangleF Rect, string Text)> pieces =
+        [
+            (new RectangleF(52, 0, 40, 12), "Morgan"),
+            (new RectangleF(0, 3, 10, 8), "1."),
+            (new RectangleF(14, 1, 34, 12), "Alex"),
+            (new RectangleF(0, 18, 10, 8), "3."),
+            (new RectangleF(14, 16, 30, 12), "Lee"),
+        ];
+
+        Assert.Equal("1. Alex Morgan\n3. Lee", TableCellTextBuilder.BuildCellText(pieces, isSpaceJoining: true));
+    }
+
+    [Fact]
+    public void ToTabSeparatedText_QuotesCellsWithLineBreaksOrTabsOrQuotes()
+    {
+        string text = TableTextBuilder.ToTabSeparatedText(
+            [
+                ["Plain", "Two\nlines", "Has \"quote\"\tand tab"],
+                ["A", "B", "C"],
+            ],
+            newLine: "\r\n");
+
+        Assert.Equal("Plain\t\"Two\nlines\"\t\"Has \"\"quote\"\"\tand tab\"\r\nA\tB\tC", text);
+    }
+
+    [Fact]
+    public void ToTabSeparatedText_RoundTripsThroughSpreadsheetParser()
+    {
+        List<List<string>> rows =
+        [
+            ["Severity", "Process", "Response Time"],
+            ["Level 1", "1. Alex alerts the lead.\n3. Jordan posts an update.", "Less than 1hr"],
+            ["Level 2", "Says \"hi\"", ""],
+        ];
+
+        List<string[]> parsed = EditTextTableDocument.ParseTabSeparatedRows(TableTextBuilder.ToTabSeparatedText(rows));
+
+        Assert.Equal(rows.Count, parsed.Count);
+        for (int index = 0; index < rows.Count; index++)
+            Assert.Equal(rows[index], parsed[index]);
+    }
+
+    [Fact]
+    public void QuoteFieldsWithLineBreaks_QuotesOnlyFieldsWithLineBreaks()
+    {
+        Assert.Equal("A\t\"B\nC\"\tD", TableTextBuilder.QuoteFieldsWithLineBreaks("A\tB\nC\tD"));
+        Assert.Equal("A\tB", TableTextBuilder.QuoteFieldsWithLineBreaks("A\tB"));
+    }
+
+    [Fact]
+    public void BuildRows_TextOutsideTheGridBecomesRowsOfItsOwn()
+    {
+        TableGridLayout layout = new TableGridLayout { Bounds = new RectangleF(0, 20, 200, 40) }
+            .WithSeparators([40], [100]);
+
+        List<(RectangleF Rect, string Text)> pieces =
+        [
+            (new RectangleF(10, 0, 60, 10), "Title"),
+            (new RectangleF(10, 25, 30, 10), "A1"),
+            (new RectangleF(110, 25, 30, 10), "B1"),
+            (new RectangleF(10, 45, 30, 10), "A2"),
+            (new RectangleF(10, 70, 60, 10), "Footnote"),
+        ];
+
+        List<List<string>> rows = TableTextBuilder.BuildRows(layout, pieces, isSpaceJoining: true, skipEmptyRows: true);
+
+        Assert.Equal(
+            [
+                ["Title", ""],
+                ["A1", "B1"],
+                ["A2", ""],
+                ["Footnote", ""],
+            ],
+            rows);
+    }
+
+    [Fact]
+    public void BuildRows_SkipsEmptyRowsOnlyWhenAsked()
+    {
+        TableGridLayout layout = new TableGridLayout { Bounds = new RectangleF(0, 0, 100, 60) }
+            .WithSeparators([20, 40], []);
+        List<(RectangleF Rect, string Text)> pieces = [(new RectangleF(10, 5, 30, 10), "Only")];
+
+        Assert.Single(TableTextBuilder.BuildRows(layout, pieces, true, skipEmptyRows: true));
+        Assert.Equal(3, TableTextBuilder.BuildRows(layout, pieces, true, skipEmptyRows: false).Count);
+    }
+}
