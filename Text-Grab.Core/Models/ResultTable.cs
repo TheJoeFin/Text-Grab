@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Text;
+using Text_Grab.Utilities;
 
 namespace Text_Grab.Models;
 
@@ -110,6 +111,20 @@ public class ResultTable
         IReadOnlyCollection<double>? manualRowSeparators,
         IReadOnlyCollection<double>? manualColumnSeparators)
     {
+        AnalyzeAsTable(wordBorders, rectCanvasSize, manualRowSeparators, manualColumnSeparators, null, null);
+    }
+
+    /// <param name="suppressedRowSeparators">Automatic row dividers the user removed; any found
+    /// within <see cref="GrabFrameTableEditState.SeparatorMatchTolerance"/> of one is left out.</param>
+    /// <param name="suppressedColumnSeparators">The same for column dividers.</param>
+    public void AnalyzeAsTable(
+        ICollection<WordBorderInfo> wordBorders,
+        Rectangle rectCanvasSize,
+        IReadOnlyCollection<double>? manualRowSeparators,
+        IReadOnlyCollection<double>? manualColumnSeparators,
+        IReadOnlyCollection<double>? suppressedRowSeparators,
+        IReadOnlyCollection<double>? suppressedColumnSeparators)
+    {
         if (wordBorders == null || wordBorders.Count == 0)
         {
             Rows.Clear();
@@ -143,8 +158,19 @@ public class ResultTable
         Columns.Clear();
         Columns.AddRange(resultColumns);
         ParseRowAndColumnLines();
+        RowLines = RemoveSuppressedSeparators(RowLines, suppressedRowSeparators);
+        ColumnLines = RemoveSuppressedSeparators(ColumnLines, suppressedColumnSeparators);
         ApplyManualSeparators(manualRowSeparators, manualColumnSeparators);
         AssignWordBordersToFinalGrid(wordBorders);
+    }
+
+    private static List<double> RemoveSuppressedSeparators(List<double> separators, IReadOnlyCollection<double>? suppressedSeparators)
+    {
+        if (suppressedSeparators is null || suppressedSeparators.Count == 0)
+            return separators;
+
+        return [.. separators.Where(position => !suppressedSeparators.Any(removed =>
+            Math.Abs(removed - position) <= GrabFrameTableEditState.SeparatorMatchTolerance))];
     }
 
     private static List<ResultRow> BuildRowsByCenterClustering(ICollection<WordBorderInfo> wordBorders, double centerThreshold, double medianHeight)
@@ -413,7 +439,8 @@ public class ResultTable
                 // flush previous line
                 if (lineSb.Length > 0)
                 {
-                    string outLine = lineSb.ToString();
+                    // A merged cell can hold a line break; quote it so the row stays one row.
+                    string outLine = TableTextBuilder.QuoteFieldsWithLineBreaks(lineSb.ToString());
                     stringBuilder.Append(outLine);
                 }
                 stringBuilder.Append(Environment.NewLine);
@@ -547,7 +574,7 @@ public class ResultTable
 
         if (lineSb.Length > 0)
         {
-            string outLine = lineSb.ToString();
+            string outLine = TableTextBuilder.QuoteFieldsWithLineBreaks(lineSb.ToString());
             stringBuilder.Append(outLine);
         }
     }
