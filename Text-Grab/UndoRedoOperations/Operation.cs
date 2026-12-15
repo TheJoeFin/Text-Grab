@@ -21,6 +21,7 @@ public enum UndoRedoOperation
     ChangeWord,
     RemoveWordBorder,
     ResizeWordBorder,
+    ChangeState,
 }
 
 public interface IUndoRedoOperation
