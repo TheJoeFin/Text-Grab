@@ -52,6 +52,108 @@ public partial class EditTextWindow
     internal void EnterSpreadsheetMode() => SetEditorMode(EtwEditorMode.Spreadsheet);
 
     /// <summary>
+    /// The widest a column grows when auto-fitted; longer text wraps within it instead.
+    /// </summary>
+    private const double SpreadsheetAutoFitMaximumColumnWidth = 400;
+
+    /// <summary>Room for the cell's own padding and the grid lines around measured text.</summary>
+    private const double SpreadsheetAutoFitCellPadding = 16;
+
+    private bool isSpreadsheetAutoFitPending;
+
+    /// <summary>The width auto-fit last gave each column, to tell those from widths the user set.</summary>
+    private readonly Dictionary<int, double> spreadsheetAutoFitColumnWidths = [];
+
+    /// <summary>
+    /// Asks the spreadsheet to size its columns to its content the next time it loads text from a
+    /// table grab, or when the window next switches to spreadsheet mode. Column widths the user
+    /// set by hand are kept.
+    /// </summary>
+    internal void RequestSpreadsheetAutoFit()
+    {
+        isSpreadsheetAutoFitPending = true;
+    }
+
+    /// <summary>
+    /// Applies a pending <see cref="RequestSpreadsheetAutoFit"/> to <see cref="tableDocument"/>.
+    /// Returns true when it changed the document, so the caller rebuilds the grid.
+    /// </summary>
+    private bool ApplyPendingSpreadsheetAutoFit()
+    {
+        if (!isSpreadsheetAutoFitPending || tableDocument is null)
+            return false;
+
+        isSpreadsheetAutoFitPending = false;
+        return AutoFitSpreadsheetDocument(keepManualWidths: true);
+    }
+
+    private void AutoFitSpreadsheetColumnsMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (editorMode != EtwEditorMode.Spreadsheet)
+            return;
+
+        CommitSpreadsheetEditsAndCapturePendingHistory();
+        SyncSpreadsheetDocumentFromTable(writeText: false);
+        if (AutoFitSpreadsheetDocument(keepManualWidths: false))
+            RebuildSpreadsheetTable();
+    }
+
+    private bool AutoFitSpreadsheetDocument(bool keepManualWidths)
+    {
+        if (tableDocument is null)
+            return false;
+
+        HashSet<int> columnsToSkip = [];
+        if (keepManualWidths)
+        {
+            for (int columnIndex = 0; columnIndex < tableDocument.ColumnWidths.Count; columnIndex++)
+            {
+                if (tableDocument.ColumnWidths[columnIndex] is not double width)
+                    continue;
+
+                bool isDefaultWidth = Math.Abs(width - SpreadsheetDefaultColumnWidth) <= 1;
+                bool isAutoFitWidth = spreadsheetAutoFitColumnWidths.TryGetValue(columnIndex, out double autoFitWidth)
+                    && Math.Abs(width - autoFitWidth) <= 1;
+
+                if (!isDefaultWidth && !isAutoFitWidth)
+                    columnsToSkip.Add(columnIndex);
+            }
+        }
+
+        Typeface typeface = new(
+            SpreadsheetDataGrid.FontFamily,
+            SpreadsheetDataGrid.FontStyle,
+            SpreadsheetDataGrid.FontWeight,
+            SpreadsheetDataGrid.FontStretch);
+        double fontSize = SpreadsheetDataGrid.FontSize;
+        double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+
+        double MeasureTextWidth(string text) => new FormattedText(
+            text,
+            CultureInfo.CurrentUICulture,
+            System.Windows.FlowDirection.LeftToRight,
+            typeface,
+            fontSize,
+            Brushes.Black,
+            pixelsPerDip).WidthIncludingTrailingWhitespace;
+
+        List<int> fittedColumns = tableDocument.AutoFitColumns(
+            MeasureTextWidth,
+            SpreadsheetDefaultColumnWidth,
+            SpreadsheetAutoFitMaximumColumnWidth,
+            SpreadsheetAutoFitCellPadding,
+            columnsToSkip);
+
+        foreach (int columnIndex in fittedColumns)
+        {
+            if (tableDocument.ColumnWidths[columnIndex] is double width)
+                spreadsheetAutoFitColumnWidths[columnIndex] = width;
+        }
+
+        return fittedColumns.Count > 0;
+    }
+
+    /// <summary>
     /// Pastes the clipboard into the spreadsheet editor, parsing HTML tables
     /// (including colspan/rowspan) when present. Used by the text-grab://
     /// paste-spreadsheet protocol activation.
@@ -535,6 +637,7 @@ public partial class EditTextWindow
         if (existingDocument is not null)
             tableDocument.ApplyViewMetricsFrom(existingDocument);
 
+        ApplyPendingSpreadsheetAutoFit();
         RebuildSpreadsheetTable();
         UpdateLineAndColumnText();
     }
@@ -868,7 +971,9 @@ public partial class EditTextWindow
     /// cell; a real multi-cell table is appended as new rows at the bottom instead, landing
     /// column-aware. Returns true when it handled the insert itself.
     /// </summary>
-    internal bool TryInsertGrabbedTextIntoSpreadsheet(string grabbedText)
+    /// <param name="autoFitColumns">The text is a table grab: size the columns to it (keeping
+    /// widths the user set) and wrap long cells so all of their text shows.</param>
+    internal bool TryInsertGrabbedTextIntoSpreadsheet(string grabbedText, bool autoFitColumns = false)
     {
         if (editorMode != EtwEditorMode.Spreadsheet)
             return false;
@@ -889,7 +994,11 @@ public partial class EditTextWindow
         }
 
         ApplySpreadsheetDocumentChange(document =>
-            WriteGridIntoSpreadsheetDocument(document, parsedRows, document.GetFirstFullyEmptyRowIndex(), 0));
+        {
+            WriteGridIntoSpreadsheetDocument(document, parsedRows, document.GetFirstFullyEmptyRowIndex(), 0);
+            if (autoFitColumns)
+                AutoFitSpreadsheetDocument(keepManualWidths: true);
+        });
 
         return true;
     }
@@ -911,6 +1020,10 @@ public partial class EditTextWindow
         if (validCoordinates.Count == 0)
             return string.Empty;
 
+        // One cell copies as its plain text. Across several cells, a cell holding a line break or
+        // a tab is quoted, as spreadsheets do, so it pastes back as one cell.
+        bool quoteMultiLineCells = validCoordinates.Count > 1;
+
         return string.Join(
             Environment.NewLine,
             validCoordinates
@@ -919,7 +1032,8 @@ public partial class EditTextWindow
                 .Select(group => string.Join(
                     "\t",
                     group.OrderBy(cell => cell.ColumnIndex)
-                        .Select(cell => dataTable.Rows[cell.RowIndex][cell.ColumnIndex]?.ToString() ?? string.Empty))));
+                        .Select(cell => dataTable.Rows[cell.RowIndex][cell.ColumnIndex]?.ToString() ?? string.Empty)
+                        .Select(value => quoteMultiLineCells ? TableTextBuilder.QuoteCellIfNeeded(value) : value))));
     }
 
     internal static string BuildSpreadsheetSelectionHtml(

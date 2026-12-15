@@ -444,6 +444,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
                 SyncMarkdownTextFromDocument();
 
             EnsureSpreadsheetDocumentFromText();
+            ApplyPendingSpreadsheetAutoFit();
             RebuildSpreadsheetTable();
             PassedTextControl.Visibility = Visibility.Collapsed;
             MarkdownEditorControl.Visibility = Visibility.Collapsed;

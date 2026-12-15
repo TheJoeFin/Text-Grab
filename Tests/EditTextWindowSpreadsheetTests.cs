@@ -95,6 +95,21 @@ public class EditTextWindowSpreadsheetTests
     }
 
     [Fact]
+    public void BuildSpreadsheetSelectionText_QuotesMultiLineCellsOnlyWhenCopyingSeveralCells()
+    {
+        DataTable dataTable = new();
+        dataTable.Columns.Add("A", typeof(string));
+        dataTable.Columns.Add("B", typeof(string));
+        dataTable.Rows.Add("Level 1", "1. First step.\n3. Third step.");
+
+        string severalCells = EditTextWindow.BuildSpreadsheetSelectionText(dataTable, [(0, 0), (0, 1)]);
+        string oneCell = EditTextWindow.BuildSpreadsheetSelectionText(dataTable, [(0, 1)]);
+
+        Assert.Equal("Level 1\t\"1. First step.\n3. Third step.\"", severalCells);
+        Assert.Equal("1. First step.\n3. Third step.", oneCell);
+    }
+
+    [Fact]
     public void BuildSpreadsheetSelectionText_IncludesOnlySelectedCells()
     {
         DataTable dataTable = new();

@@ -462,12 +462,20 @@ public static partial class WindowUtilities
     /// in spreadsheet mode, regardless of whether other Edit Text Windows are open.
     /// </summary>
     /// <param name="layoutId">The layout to open in (v5 E4a), or null for the window's default.</param>
-    internal static EditTextWindow? OpenTextInNewEditTextWindow(string text, bool enterSpreadsheetMode = false, string? layoutId = null)
+    /// <param name="autoFitSpreadsheet">Size the spreadsheet's columns to the text (a table grab).</param>
+    internal static EditTextWindow? OpenTextInNewEditTextWindow(
+        string text,
+        bool enterSpreadsheetMode = false,
+        string? layoutId = null,
+        bool autoFitSpreadsheet = false)
     {
         EditTextWindow newWindow = new(text, isEncoded: false, layoutId);
 
         try
         {
+            if (enterSpreadsheetMode && autoFitSpreadsheet)
+                newWindow.RequestSpreadsheetAutoFit();
+
             // Switch modes before Show(): the mode switch only touches XAML elements that
             // InitializeComponent() already wired up, and the text is parsed into cells on entry.
             if (enterSpreadsheetMode)
