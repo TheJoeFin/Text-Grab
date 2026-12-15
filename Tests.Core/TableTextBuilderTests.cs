@@ -138,4 +138,30 @@ public class TableTextBuilderTests
         Assert.Single(TableTextBuilder.BuildRows(layout, pieces, true, skipEmptyRows: true));
         Assert.Equal(3, TableTextBuilder.BuildRows(layout, pieces, true, skipEmptyRows: false).Count);
     }
+
+    [Fact]
+    public void BuildGridRows_IsOneRowPerGridRow_WithoutTextOutsideTheGrid()
+    {
+        TableGridLayout layout = new TableGridLayout { Bounds = new RectangleF(0, 20, 200, 60) }
+            .WithSeparators([40, 60], [100]);
+
+        List<(RectangleF Rect, string Text)> pieces =
+        [
+            (new RectangleF(10, 0, 60, 10), "Title"),
+            (new RectangleF(10, 25, 30, 10), "A1"),
+            (new RectangleF(110, 25, 30, 10), "B1"),
+            (new RectangleF(110, 65, 30, 10), "B3"),
+            (new RectangleF(10, 90, 60, 10), "Footnote"),
+        ];
+
+        List<List<string>> rows = TableTextBuilder.BuildGridRows(layout, pieces, isSpaceJoining: true);
+
+        Assert.Equal(
+            [
+                ["A1", "B1"],
+                ["", ""],
+                ["", "B3"],
+            ],
+            rows);
+    }
 }

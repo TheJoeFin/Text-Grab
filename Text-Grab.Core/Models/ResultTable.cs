@@ -351,6 +351,36 @@ public class ResultTable
     // Build text from model-only borders
     public static void GetTextFromTabledWordBorders(StringBuilder stringBuilder, List<WordBorderInfo> wordBorders, bool isSpaceJoining)
     {
+        List<(int RowId, string Line)> lines = BuildTabledLines(wordBorders);
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (i > 0)
+                stringBuilder.Append(Environment.NewLine);
+
+            // A merged cell can hold a line break; quote it so the row stays one row.
+            stringBuilder.Append(TableTextBuilder.QuoteFieldsWithLineBreaks(lines[i].Line));
+        }
+    }
+
+    /// <summary>
+    /// The cells of each row <see cref="GetTextFromTabledWordBorders"/> writes, unquoted, keyed by
+    /// the row's <see cref="WordBorderInfo.ResultRowID"/>: cell <c>i</c> holds column <c>i</c>'s
+    /// text. A row ends at its last column with text; a row with no words is left out.
+    /// </summary>
+    public static SortedDictionary<int, List<string>> GetCellsFromTabledWordBorders(List<WordBorderInfo> wordBorders)
+    {
+        SortedDictionary<int, List<string>> rows = [];
+        foreach ((int rowId, string line) in BuildTabledLines(wordBorders))
+            rows[rowId] = [.. line.Split('\t')];
+
+        return rows;
+    }
+
+    /// <summary>Each row of the table as one tab-separated line, unquoted, with its row's ID.</summary>
+    private static List<(int RowId, string Line)> BuildTabledLines(List<WordBorderInfo> wordBorders)
+    {
+        List<(int RowId, string Line)> lines = [];
+
         // Work on a local copy to avoid mutating caller's list
         List<WordBorderInfo> selectedBorders = [.. wordBorders];
 
@@ -417,7 +447,7 @@ public class ResultTable
         // Build line-by-line using precise control over spaces/tabs
         StringBuilder lineSb = new();
         bool firstLineStarted = false;
-        int? lastLineNum = selectedBorders.Count > 0 ? selectedBorders[0].ResultRowID : null;
+        int lastLineNum = 0;
         int lastColumnNum = 0;
         WordBorderInfo? prevBorderOnLine = null;
 
@@ -437,13 +467,7 @@ public class ResultTable
             if (border.ResultRowID != lastLineNum)
             {
                 // flush previous line
-                if (lineSb.Length > 0)
-                {
-                    // A merged cell can hold a line break; quote it so the row stays one row.
-                    string outLine = TableTextBuilder.QuoteFieldsWithLineBreaks(lineSb.ToString());
-                    stringBuilder.Append(outLine);
-                }
-                stringBuilder.Append(Environment.NewLine);
+                lines.Add((lastLineNum, lineSb.ToString()));
 
                 // reset for new line
                 lineSb.Clear();
@@ -572,11 +596,10 @@ public class ResultTable
             }
         }
 
-        if (lineSb.Length > 0)
-        {
-            string outLine = TableTextBuilder.QuoteFieldsWithLineBreaks(lineSb.ToString());
-            stringBuilder.Append(outLine);
-        }
+        if (firstLineStarted)
+            lines.Add((lastLineNum, lineSb.ToString()));
+
+        return lines;
     }
 
     private static bool IsFootnoteToken(string? token)
