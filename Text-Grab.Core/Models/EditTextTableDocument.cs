@@ -118,21 +118,111 @@ public sealed class EditTextTableDocument
     /// Splits tab/newline delimited text (e.g. clipboard or OCR table output) into a grid of
     /// cell values, one string array per row. Trims the trailing empty row artifact produced by
     /// a final newline.
+    /// <para>
+    /// A field that starts with a double quote is read the way spreadsheets write it: up to the
+    /// closing quote, so it can hold tabs and line breaks, with "" standing for one quote. A quote
+    /// anywhere else is ordinary text.
+    /// </para>
     /// </summary>
     public static List<string[]> ParseTabSeparatedRows(string? text)
     {
         if (string.IsNullOrEmpty(text))
             return [];
 
-        string[] lines = text.Split('\n');
         List<string[]> rows = [];
-        foreach (string line in lines)
-            rows.Add(line.TrimEnd('\r').Split('\t'));
+        List<string> currentRow = [];
+        StringBuilder currentField = new();
+        int index = 0;
+
+        while (index <= text.Length)
+        {
+            bool isFieldStart = currentField.Length == 0;
+            if (isFieldStart && index < text.Length && text[index] == '"'
+                && TryReadQuotedField(text, index, '\t', out string quotedValue, out int nextIndex))
+            {
+                currentField.Append(quotedValue);
+                index = nextIndex;
+                continue;
+            }
+
+            if (index == text.Length)
+            {
+                currentRow.Add(currentField.ToString().TrimEnd('\r'));
+                rows.Add([.. currentRow]);
+                break;
+            }
+
+            char character = text[index];
+            if (character == '\t')
+            {
+                currentRow.Add(currentField.ToString());
+                currentField.Clear();
+            }
+            else if (character == '\n')
+            {
+                currentRow.Add(currentField.ToString().TrimEnd('\r'));
+                currentField.Clear();
+                rows.Add([.. currentRow]);
+                currentRow = [];
+            }
+            else
+            {
+                currentField.Append(character);
+            }
+
+            index++;
+        }
 
         while (rows.Count > 1 && rows[^1].Length == 1 && rows[^1][0].Length == 0)
             rows.RemoveAt(rows.Count - 1);
 
         return rows;
+    }
+
+    /// <summary>
+    /// Reads a quoted field starting at the opening quote at <paramref name="start"/>. Succeeds
+    /// only when the closing quote is followed by <paramref name="delimiter"/>, a line break or the
+    /// end of the text, so a field that merely starts with a quote mark ("Hi" she said) is left as
+    /// plain text.
+    /// </summary>
+    private static bool TryReadQuotedField(string text, int start, char delimiter, out string value, out int nextIndex)
+    {
+        StringBuilder builder = new();
+        int index = start + 1;
+
+        while (index < text.Length)
+        {
+            char character = text[index];
+            if (character != '"')
+            {
+                builder.Append(character);
+                index++;
+                continue;
+            }
+
+            if (index + 1 < text.Length && text[index + 1] == '"')
+            {
+                builder.Append('"');
+                index += 2;
+                continue;
+            }
+
+            int afterQuote = index + 1;
+            bool endsField = afterQuote == text.Length
+                || text[afterQuote] == delimiter
+                || text[afterQuote] is '\n' or '\r';
+
+            if (!endsField)
+                break;
+
+            value = builder.ToString();
+            nextIndex = afterQuote;
+            return true;
+        }
+
+        value = string.Empty;
+        nextIndex = start;
+        return false;
     }
 
     /// <summary>
@@ -439,6 +529,78 @@ public sealed class EditTextTableDocument
         }
 
         NormalizeWrappedCells();
+    }
+
+    /// <summary>
+    /// Sizes each column with text to its widest line (plus <paramref name="cellPadding"/>), between
+    /// <paramref name="minimumWidth"/> and <paramref name="maximumWidth"/>, and wraps the cells that
+    /// hold a line break or are still wider than their column, so their rows grow to show all of
+    /// the text. Columns in <paramref name="columnsToSkip"/> and empty columns keep their width.
+    /// Returns the columns it sized.
+    /// </summary>
+    public List<int> AutoFitColumns(
+        Func<string, double> measureTextWidth,
+        double minimumWidth,
+        double maximumWidth,
+        double cellPadding,
+        IReadOnlyCollection<int>? columnsToSkip = null)
+    {
+        ArgumentNullException.ThrowIfNull(measureTextWidth);
+        EnsureMinimumSize();
+
+        List<int> fittedColumns = [];
+        int rowLimit = Math.Min(RowCount, Rows.Count);
+
+        for (int columnIndex = 0; columnIndex < ColumnCount && columnIndex < ColumnWidths.Count; columnIndex++)
+        {
+            if (columnsToSkip?.Contains(columnIndex) is true)
+                continue;
+
+            double[] lineWidths = new double[rowLimit];
+            double widestLine = 0;
+            for (int rowIndex = 0; rowIndex < rowLimit; rowIndex++)
+            {
+                string cell = columnIndex < Rows[rowIndex].Count ? Rows[rowIndex][columnIndex] ?? string.Empty : string.Empty;
+                if (cell.Length == 0)
+                    continue;
+
+                lineWidths[rowIndex] = MeasureWidestLine(cell, measureTextWidth);
+                widestLine = Math.Max(widestLine, lineWidths[rowIndex]);
+            }
+
+            if (widestLine <= 0)
+                continue;
+
+            double width = Math.Clamp(widestLine + cellPadding, minimumWidth, Math.Max(minimumWidth, maximumWidth));
+            ColumnWidths[columnIndex] = width;
+            fittedColumns.Add(columnIndex);
+
+            for (int rowIndex = 0; rowIndex < rowLimit; rowIndex++)
+            {
+                string cell = columnIndex < Rows[rowIndex].Count ? Rows[rowIndex][columnIndex] ?? string.Empty : string.Empty;
+                bool needsWrap = cell.Contains('\n') || cell.Contains('\r') || lineWidths[rowIndex] + cellPadding > width + 0.5;
+                if (!needsWrap)
+                    continue;
+
+                SetCellWrap(rowIndex, columnIndex, true);
+                if (rowIndex < RowHeights.Count)
+                    RowHeights[rowIndex] = null;
+            }
+        }
+
+        return fittedColumns;
+    }
+
+    private static double MeasureWidestLine(string cell, Func<string, double> measureTextWidth)
+    {
+        double widest = 0;
+        foreach (string line in cell.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n', '\r'))
+        {
+            if (line.Length > 0)
+                widest = Math.Max(widest, measureTextWidth(line));
+        }
+
+        return widest;
     }
 
     private string SerializePlainText()
@@ -753,42 +915,28 @@ public sealed class EditTextTableDocument
         return lines.Select(line => new List<string> { line }).ToList();
     }
 
+    /// <summary>
+    /// Splits delimited text into rows of fields. A field that starts with a double quote and
+    /// closes with one right before a delimiter, a line break or the end is read as one value, so
+    /// it can hold delimiters and line breaks, with "" standing for one quote. Any other quote is
+    /// ordinary text, so a stray one (5" screws) cannot swallow the rest of the table.
+    /// </summary>
     private static List<List<string>> ParseDelimitedText(string text, char delimiter)
     {
         List<List<string>> rows = [];
         List<string> currentRow = [];
         StringBuilder currentField = new();
-        bool insideQuotes = false;
 
         for (int index = 0; index < text.Length; index++)
         {
             char character = text[index];
 
-            if (insideQuotes)
+            if (character == '"'
+                && currentField.Length == 0
+                && TryReadQuotedField(text, index, delimiter, out string quotedValue, out int nextIndex))
             {
-                if (character == '"')
-                {
-                    if (index + 1 < text.Length && text[index + 1] == '"')
-                    {
-                        currentField.Append('"');
-                        index++;
-                    }
-                    else
-                    {
-                        insideQuotes = false;
-                    }
-                }
-                else
-                {
-                    currentField.Append(character);
-                }
-
-                continue;
-            }
-
-            if (character == '"')
-            {
-                insideQuotes = true;
+                currentField.Append(quotedValue);
+                index = nextIndex - 1;
                 continue;
             }
 

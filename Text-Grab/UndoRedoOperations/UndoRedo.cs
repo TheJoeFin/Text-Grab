@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 
 namespace Text_Grab.UndoRedoOperations;
 
@@ -97,10 +98,25 @@ internal class UndoRedo
         }
 
         if (operation != UndoRedoOperation.None)
-        {
-            HighestUsedTransactionId = TransactionId;
-            ClearRedoStack();
-        }
+            MarkTransactionUsed();
+    }
+
+    /// <summary>
+    /// Records a change to state that isn't a word box as a step of the current transaction:
+    /// undoing it hands <paramref name="applyState"/> <paramref name="oldState"/>, redoing it
+    /// <paramref name="newState"/>. See <see cref="ChangeState{TState}"/> for what
+    /// <paramref name="applyState"/> may do.
+    /// </summary>
+    public void InsertStateChange<TState>(TState oldState, TState newState, Action<TState> applyState)
+    {
+        AddOperationToUndoStack(new ChangeState<TState>(TransactionId, oldState, newState, applyState));
+        MarkTransactionUsed();
+    }
+
+    private void MarkTransactionUsed()
+    {
+        HighestUsedTransactionId = TransactionId;
+        ClearRedoStack();
     }
 
     private void InsertChangeWordOperation(GrabFrameOperationArgs args) => AddOperationToUndoStack(

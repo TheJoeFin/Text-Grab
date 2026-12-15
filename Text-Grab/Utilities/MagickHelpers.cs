@@ -115,42 +115,30 @@ public class MagickHelpers
 
     public static ImageSource? Invert(ImageSource? source)
     {
-        BitmapImage? bitmapImage = null;
-        if (source is CachedBitmap cachedBitmap)
-        {
-           bitmapImage = ImageMethods.CachedBitmapToBitmapImage(cachedBitmap);
-        }
-        else if (source is BitmapImage)
-        {
-            bitmapImage = source as BitmapImage;
-        }
-
-        if (bitmapImage is null)
+        if (source is not BitmapSource bitmapSource)
             return null;
 
-        // Calculate stride of source
-        int stride = (bitmapImage.PixelWidth * bitmapImage.Format.BitsPerPixel + 7) / 8;
+        // The loop below inverts 4-byte pixels. An image opened from a file keeps its own format (a gray or
+        // palette PNG has one byte per pixel, some images three), so anything else is converted first: as it
+        // was, the loop left stripes uninverted and could run past the end of the pixels. Straight alpha, not
+        // premultiplied, so a partly transparent pixel inverts its color and keeps its transparency.
+        if (bitmapSource.Format != PixelFormats.Bgra32)
+            bitmapSource = new FormatConvertedBitmap(bitmapSource, PixelFormats.Bgra32, null, 0);
 
-        // Create data array to hold bitmapImage pixel data
-        int length = stride * bitmapImage.PixelHeight;
-        byte[] data = new byte[length];
+        int stride = bitmapSource.PixelWidth * 4;
+        byte[] data = new byte[stride * bitmapSource.PixelHeight];
+        bitmapSource.CopyPixels(data, stride, 0);
 
-        // Copy bitmapImage image pixels to the data array
-        bitmapImage.CopyPixels(data, stride, 0);
-
-        // Change this loop for other formats
-        for (int i = 0; i < length; i += 4)
+        for (int i = 0; i < data.Length; i += 4)
         {
-            data[i] = (byte)(255 - data[i]); //R
-            data[i + 1] = (byte)(255 - data[i + 1]); //G
-            data[i + 2] = (byte)(255 - data[i + 2]); //B
-                                                     //data[i + 3] = (byte)(255 - data[i + 3]); //A
+            data[i] = (byte)(255 - data[i]);         // blue
+            data[i + 1] = (byte)(255 - data[i + 1]); // green
+            data[i + 2] = (byte)(255 - data[i + 2]); // red; alpha stays
         }
 
-        // Create a new BitmapSource from the inverted pixel buffer
         return BitmapSource.Create(
-            bitmapImage.PixelWidth, bitmapImage.PixelHeight,
-            bitmapImage.DpiX, bitmapImage.DpiY, bitmapImage.Format,
+            bitmapSource.PixelWidth, bitmapSource.PixelHeight,
+            bitmapSource.DpiX, bitmapSource.DpiY, PixelFormats.Bgra32,
             null, data, stride);
     }
 }

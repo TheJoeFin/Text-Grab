@@ -251,6 +251,89 @@ public class EditTextTableDocumentTests
     }
 
     [Fact]
+    public void ParseTabSeparatedRows_QuotedFieldKeepsLineBreaksAndTabs()
+    {
+        List<string[]> rows = EditTextTableDocument.ParseTabSeparatedRows(
+            "Level\tProcess\r\nLevel 1\t\"1. First step.\r\n3. Third step.\"\tSoon\r\n\"Tab\there\"\t\"Say \"\"hi\"\"\"\r\n");
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(["Level 1", "1. First step.\r\n3. Third step.", "Soon"], rows[1]);
+        Assert.Equal(["Tab\there", "Say \"hi\""], rows[2]);
+    }
+
+    [Theory]
+    [InlineData("5\" screws\tBox", "5\" screws")]
+    [InlineData("\"quoted\" then more\tBox", "\"quoted\" then more")]
+    [InlineData("\"never closed\tBox", "\"never closed")]
+    public void ParseTabSeparatedRows_QuoteThatIsNotAFieldWrapperIsText(string input, string expectedFirstCell)
+    {
+        List<string[]> rows = EditTextTableDocument.ParseTabSeparatedRows(input);
+
+        string[] row = Assert.Single(rows);
+        Assert.Equal([expectedFirstCell, "Box"], row);
+    }
+
+    [Fact]
+    public void CreateFromText_ReadsTableGrabWithMultiLineAndQuotedCells()
+    {
+        List<List<string>> rows =
+        [
+            ["Severity", "Process", "Notes"],
+            ["Level 1", "1. Alex alerts the \"on-call\" lead.\n3. Jordan posts an update.", "5\" screws"],
+            ["Level 2", "\"Quoted\"", "\"Hi\" she said"],
+        ];
+
+        EditTextTableDocument document = EditTextTableDocument.CreateFromText(Text_Grab.Utilities.TableTextBuilder.ToTabSeparatedText(rows));
+
+        Assert.Equal(EtwStructuredTextFormat.Tsv, document.Format);
+        Assert.Equal(3, document.RowCount);
+        for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
+            Assert.Equal(rows[rowIndex], document.Rows[rowIndex].Take(3));
+    }
+
+    [Fact]
+    public void CreateFromText_StrayQuoteInTsvDoesNotSwallowTheRest()
+    {
+        EditTextTableDocument document = EditTextTableDocument.CreateFromText("Item\tSize\r\nBolt\t5\" long\r\nNut\t3 mm");
+
+        Assert.Equal(3, document.RowCount);
+        Assert.Equal(["Bolt", "5\" long"], document.Rows[1].Take(2));
+        Assert.Equal(["Nut", "3 mm"], document.Rows[2].Take(2));
+    }
+
+    [Fact]
+    public void AutoFitColumns_SizesColumnsToTextAndWrapsLongOrMultiLineCells()
+    {
+        EditTextTableDocument document = EditTextTableDocument.CreateFromText(
+            "Level\tProcess\tTime\r\nLevel 1\t\"First step.\nThird step.\"\t" + new string('x', 80) + "\r\nLevel 2\tShort\t1 day");
+
+        // 5 units of width per character, 10 of padding.
+        List<int> fitted = document.AutoFitColumns(text => text.Length * 5, minimumWidth: 60, maximumWidth: 300, cellPadding: 10);
+
+        Assert.Equal([0, 1, 2], fitted);
+        Assert.Equal(60, document.ColumnWidths[0]);            // "Level 1" is narrower than the minimum
+        Assert.Equal(("Third step.".Length * 5) + 10, document.ColumnWidths[1]);
+        Assert.Equal(300, document.ColumnWidths[2]);           // capped
+        Assert.True(document.IsCellWrapped(1, 1));             // holds a line break
+        Assert.True(document.IsCellWrapped(1, 2));             // wider than its capped column
+        Assert.False(document.IsCellWrapped(2, 2));
+        Assert.False(document.IsCellWrapped(0, 0));
+    }
+
+    [Fact]
+    public void AutoFitColumns_LeavesSkippedAndEmptyColumnsAlone()
+    {
+        EditTextTableDocument document = EditTextTableDocument.CreateFromText("A\t\tLonger text here\r\nB\t\tMore");
+        document.SetColumnWidth(2, 222);
+
+        List<int> fitted = document.AutoFitColumns(text => text.Length * 5, 60, 300, 10, columnsToSkip: [2]);
+
+        Assert.Equal([0], fitted);
+        Assert.Null(document.ColumnWidths[1]);
+        Assert.Equal(222, document.ColumnWidths[2]);
+    }
+
+    [Fact]
     public void ParseTabSeparatedRows_EmptyInput_ReturnsNoRows()
     {
         Assert.Empty(EditTextTableDocument.ParseTabSeparatedRows(string.Empty));

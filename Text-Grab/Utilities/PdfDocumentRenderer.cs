@@ -10,6 +10,7 @@ using Text_Grab.Interfaces;
 using Text_Grab.Models;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Graphics;
 using UglyToad.PdfPig.Util;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
@@ -29,16 +30,24 @@ internal sealed class PdfPageContent
         BitmapSource renderedPage,
         IReadOnlyList<PdfPageTextLine> nativeLines,
         IReadOnlyList<PdfPageTextLine> nativeWords,
-        IReadOnlyList<Windows.Foundation.Rect> imageRegions)
+        IReadOnlyList<Windows.Foundation.Rect> imageRegions,
+        IReadOnlyList<TableRulingLine>? rulingLines = null)
     {
         PageIndex = pageIndex;
         RenderedPage = renderedPage;
         NativeLines = nativeLines;
         NativeWords = nativeWords;
         ImageRegions = imageRegions;
+        RulingLines = rulingLines ?? [];
     }
 
     public bool HasNativeText => NativeLines.Count > 0;
+
+    /// <summary>
+    /// Straight horizontal and vertical lines drawn on the page (table borders, rules), in
+    /// rendered-page pixel space. Table detection reads cell borders from them.
+    /// </summary>
+    public IReadOnlyList<TableRulingLine> RulingLines { get; }
 
     public IReadOnlyList<Windows.Foundation.Rect> ImageRegions { get; }
 
@@ -159,8 +168,9 @@ internal sealed class PdfDocumentRenderer : IDisposable
             List<PdfPageTextLine> nativeLines = [.. GroupWordsIntoLines(rawWords)];
             List<PdfPageTextLine> nativeWords = [.. rawWords.Select(word => new PdfPageTextLine(word.SourceRect, word.Text, isNativeText: true))];
             List<Windows.Foundation.Rect> imageRegions = ExtractImageRegions(textPage, renderedPage.PixelWidth, renderedPage.PixelHeight);
+            List<TableRulingLine> rulingLines = ExtractRulingLines(textPage, renderedPage.PixelWidth, renderedPage.PixelHeight);
 
-            PdfPageContent pageContent = new(pageIndex, renderedPage, nativeLines, nativeWords, imageRegions);
+            PdfPageContent pageContent = new(pageIndex, renderedPage, nativeLines, nativeWords, imageRegions, rulingLines);
             long pageSizeBytes = EstimateBitmapBytes(renderedPage);
 
             while (cacheOrder.First is not null
@@ -504,6 +514,103 @@ internal sealed class PdfDocumentRenderer : IDisposable
         return [.. textPage.GetImages()
             .Select(image => ConvertPdfRectToImageRect(image.BoundingBox, (double)textPage.Width, (double)textPage.Height, renderedWidth, renderedHeight))
             .Where(rect => rect.Width > 0 && rect.Height > 0)];
+    }
+
+    /// <summary>
+    /// The page's straight horizontal and vertical lines, in rendered-page pixels: every straight
+    /// segment of a stroked path (including the edges of stroked rectangles), and filled
+    /// rectangles thin enough to be drawn rules. Curves, diagonals, clipping paths and filled
+    /// areas such as cell shading are skipped. Never throws: a page whose paths cannot be read
+    /// simply has no lines.
+    /// </summary>
+    internal static List<TableRulingLine> ExtractRulingLines(Page textPage, double renderedWidth, double renderedHeight)
+    {
+        List<TableRulingLine> lines = [];
+        double pageWidth = (double)textPage.Width;
+        double pageHeight = (double)textPage.Height;
+        if (pageWidth <= 0 || pageHeight <= 0 || renderedWidth <= 0 || renderedHeight <= 0)
+            return lines;
+
+        double scaleX = renderedWidth / pageWidth;
+        double scaleY = renderedHeight / pageHeight;
+        double straightTolerance = Math.Max(1, 0.5 * scaleX);
+        double maximumRuleThickness = 2.5 * Math.Max(scaleX, scaleY);
+
+        (double X, double Y) ToImage(PdfPoint point) => ((double)point.X * scaleX, (pageHeight - (double)point.Y) * scaleY);
+
+        void AddSegment(PdfPoint from, PdfPoint to)
+        {
+            (double x1, double y1) = ToImage(from);
+            (double x2, double y2) = ToImage(to);
+            double dx = Math.Abs(x2 - x1);
+            double dy = Math.Abs(y2 - y1);
+
+            if (dy <= straightTolerance && dx > dy)
+                lines.Add(new TableRulingLine(true, (y1 + y2) / 2, Math.Min(x1, x2), Math.Max(x1, x2)));
+            else if (dx <= straightTolerance && dy > dx)
+                lines.Add(new TableRulingLine(false, (x1 + x2) / 2, Math.Min(y1, y2), Math.Max(y1, y2)));
+        }
+
+        try
+        {
+            foreach (PdfPath path in textPage.Paths)
+            {
+                if (path.IsClipping || (!path.IsStroked && !path.IsFilled))
+                    continue;
+
+                foreach (PdfSubpath subpath in path)
+                {
+                    if (path.IsStroked)
+                    {
+                        PdfPoint? current = null;
+                        PdfPoint? start = null;
+
+                        foreach (PdfSubpath.IPathCommand command in subpath.Commands)
+                        {
+                            switch (command)
+                            {
+                                case PdfSubpath.Move move:
+                                    current = start = move.Location;
+                                    break;
+                                case PdfSubpath.Line line:
+                                    AddSegment(line.From, line.To);
+                                    current = line.To;
+                                    break;
+                                case PdfSubpath.Close when current is PdfPoint closeFrom && start is PdfPoint closeTo:
+                                    AddSegment(closeFrom, closeTo);
+                                    current = closeTo;
+                                    break;
+                                case PdfSubpath.BezierCurve curve:
+                                    current = curve.EndPoint;
+                                    break;
+                            }
+                        }
+                    }
+
+                    if (path.IsFilled && subpath.GetBoundingRectangle() is PdfRectangle box)
+                    {
+                        double left = (double)box.Left * scaleX;
+                        double right = (double)box.Right * scaleX;
+                        double top = (pageHeight - (double)box.Top) * scaleY;
+                        double bottom = (pageHeight - (double)box.Bottom) * scaleY;
+                        double width = right - left;
+                        double height = bottom - top;
+
+                        if (height <= maximumRuleThickness && width > height * 4)
+                            lines.Add(new TableRulingLine(true, (top + bottom) / 2, left, right));
+                        else if (width <= maximumRuleThickness && height > width * 4)
+                            lines.Add(new TableRulingLine(false, (left + right) / 2, top, bottom));
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not read PDF page paths: {ex.Message}");
+            return [];
+        }
+
+        return lines;
     }
 
     private static List<(Windows.Foundation.Rect SourceRect, string Text)> ExtractRawWords(Page textPage, int renderedWidth, int renderedHeight)
