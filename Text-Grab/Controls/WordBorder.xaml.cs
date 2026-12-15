@@ -36,6 +36,9 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
     public static readonly DependencyProperty DisplayLineHeightProperty =
         DependencyProperty.Register(nameof(DisplayLineHeight), typeof(double), typeof(WordBorder), new PropertyMetadata(0d, OnLayoutPropertyChanged));
 
+    public static readonly DependencyProperty DisplayFontSizeProperty =
+        DependencyProperty.Register(nameof(DisplayFontSize), typeof(double), typeof(WordBorder), new PropertyMetadata(0d, OnLayoutPropertyChanged));
+
     public static readonly DependencyProperty TemplateIndexProperty =
         DependencyProperty.Register(nameof(TemplateIndex), typeof(int), typeof(WordBorder),
             new PropertyMetadata(0, OnTemplateIndexChanged));
@@ -81,6 +84,7 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
 
         KeepSingleLineOutput = info.KeepSingleLineOutput;
         DisplayLineHeight = info.DisplayLineHeight;
+        DisplayFontSize = info.DisplayFontSize;
         Word = info.Word;
         DisplayText = string.IsNullOrWhiteSpace(info.DisplayText) ? info.Word : info.DisplayText;
         Left = info.BorderRect.Left;
@@ -212,6 +216,17 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
     {
         get { return (double)GetValue(DisplayLineHeightProperty); }
         set { SetValue(DisplayLineHeightProperty, value); }
+    }
+
+    /// <summary>
+    /// The font size for multi-line text (with <see cref="KeepSingleLineOutput"/> and
+    /// <see cref="DisplayLineHeight"/>), or 0 to derive it from the line height. Set when lines are
+    /// spaced wider than their text is tall, as in a table cell, so the text keeps its own size.
+    /// </summary>
+    public double DisplayFontSize
+    {
+        get { return (double)GetValue(DisplayFontSizeProperty); }
+        set { SetValue(DisplayFontSizeProperty, value); }
     }
 
     public bool KeepSingleLineOutput
@@ -379,7 +394,9 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
             EditWordTextBox.TextWrapping = TextWrapping.Wrap;
             EditWordTextBox.Width = Math.Max(Width - 2, 10);
             EditWordTextBox.Height = Math.Max(Height - 2, 14);
-            EditWordTextBox.FontSize = Math.Max(1, DisplayLineHeight * 0.75);
+            EditWordTextBox.FontSize = DisplayFontSize > 0
+                ? DisplayFontSize
+                : Math.Max(1, DisplayLineHeight * 0.75);
             EditWordTextBox.SetValue(TextBlock.LineHeightProperty, Math.Max(1, DisplayLineHeight));
             EditWordTextBox.SetValue(TextBlock.LineStackingStrategyProperty, LineStackingStrategy.BlockLineHeight);
             return;
@@ -558,6 +575,12 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
 
     private void EditWordTextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        // Only typing is an edit here. Text set in code (a new box's recognized text, a refresh)
+        // is not, and must not mark the frame as having unsaved edits; code that changes a word
+        // on the person's behalf records it through UndoableWordChange.
+        if (!EditWordTextBox.IsKeyboardFocusWithin)
+            return;
+
         debounceTimer.Stop();
         debounceTimer.Start();
     }
