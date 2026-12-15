@@ -107,4 +107,108 @@ public class GrabFrameTableEditStateTests
         Assert.Equal([60d], state.SuppressedRowSeparators);
         Assert.Equal([40d], state.SuppressedColumnSeparators);
     }
+
+    [Fact]
+    public void RestoreSeparators_PutsBackCapturedDividers()
+    {
+        GrabFrameTableEditState state = new();
+        state.SetManualSeparators([40], [70]);
+        state.RemoveSeparator(isRow: true, 20);
+        state.RemoveSeparator(isRow: false, 90);
+        GrabFrameTableSeparators captured = state.CaptureSeparators();
+
+        state.ClearAll();
+        state.SetManualSeparators([10], []);
+        state.RestoreSeparators(captured);
+
+        Assert.Equal([40d], state.ManualRowSeparators);
+        Assert.Equal([70d], state.ManualColumnSeparators);
+        Assert.Equal([20d], state.SuppressedRowSeparators);
+        Assert.Equal([90d], state.SuppressedColumnSeparators);
+        Assert.Equal(captured, state.CaptureSeparators());
+    }
+
+    [Fact]
+    public void CaptureSeparators_IsNotChangedByLaterEdits()
+    {
+        GrabFrameTableEditState state = new();
+        state.SetManualSeparators([40], []);
+        GrabFrameTableSeparators captured = state.CaptureSeparators();
+
+        state.BeginPlacement(GrabFrameTablePlacementMode.AddRow);
+        Assert.True(state.TryUpdatePreview(70, 0, 100, state.ManualRowSeparators));
+        Assert.True(state.TryCommitPreview());
+        Assert.True(state.RemoveSeparator(isRow: false, 55));
+
+        Assert.Equal([40d], captured.ManualRows);
+        Assert.Empty(captured.RemovedColumns);
+        Assert.NotEqual(captured, state.CaptureSeparators());
+    }
+
+    [Fact]
+    public void RestoreSeparators_LeavesPlacementInProgress()
+    {
+        GrabFrameTableEditState state = new();
+        GrabFrameTableSeparators captured = state.CaptureSeparators();
+        state.BeginPlacement(GrabFrameTablePlacementMode.AddColumn);
+
+        state.RestoreSeparators(captured);
+
+        Assert.Equal(GrabFrameTablePlacementMode.AddColumn, state.PlacementMode);
+        Assert.True(state.IsPlacementActive);
+    }
+
+    [Fact]
+    public void RestoreSeparators_DoesNotShareListsWithTheSnapshot()
+    {
+        GrabFrameTableEditState state = new();
+        state.SetManualSeparators([40], []);
+        GrabFrameTableSeparators captured = state.CaptureSeparators();
+
+        state.RestoreSeparators(captured);
+        Assert.True(state.RemoveSeparator(isRow: true, 40));
+
+        Assert.Equal([40d], captured.ManualRows);
+    }
+
+    [Fact]
+    public void TableSeparators_AreEqualWhenTheyHoldTheSamePositions()
+    {
+        GrabFrameTableSeparators first = new([10, 20], [30], [], [5]);
+        GrabFrameTableSeparators same = new([10, 20], [30], [], [5]);
+        GrabFrameTableSeparators other = new([10, 20], [30], [5], []);
+
+        Assert.Equal(first, same);
+        Assert.Equal(first.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(first, other);
+    }
+
+    [Fact]
+    public void TableSeparators_ScaleLikeScaleSeparators()
+    {
+        GrabFrameTableEditState state = new();
+        state.SetManualSeparators([41], [80]);
+        state.RemoveSeparator(isRow: true, 30);
+        state.RemoveSeparator(isRow: false, 50);
+        GrabFrameTableSeparators scaled = state.CaptureSeparators().Scale(rowScale: 1.5, columnScale: 0.5);
+
+        state.ScaleSeparators(rowScale: 1.5, columnScale: 0.5);
+
+        Assert.Equal(state.CaptureSeparators(), scaled);
+        Assert.Equal([62d], scaled.ManualRows);
+        Assert.Equal([40d], scaled.ManualColumns);
+        Assert.Equal([45d], scaled.RemovedRows);
+        Assert.Equal([25d], scaled.RemovedColumns);
+    }
+
+    [Fact]
+    public void SeparatorCounts_CountPlacedAndRemovedDividers()
+    {
+        GrabFrameTableEditState state = new();
+        state.SetManualSeparators([40, 60], [70]);
+        state.RemoveSeparator(isRow: false, 20);
+
+        Assert.Equal(3, state.AddedSeparatorCount);
+        Assert.Equal(1, state.RemovedSeparatorCount);
+    }
 }

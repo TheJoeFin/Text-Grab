@@ -11,6 +11,54 @@ public enum GrabFrameTablePlacementMode
     AddColumn,
 }
 
+/// <summary>
+/// The dividers the user placed and removed at one moment, to put back with
+/// <see cref="GrabFrameTableEditState.RestoreSeparators"/> (undo and redo).
+/// Two of them are equal when they hold the same positions.
+/// </summary>
+public sealed record GrabFrameTableSeparators(
+    IReadOnlyList<double> ManualRows,
+    IReadOnlyList<double> ManualColumns,
+    IReadOnlyList<double> RemovedRows,
+    IReadOnlyList<double> RemovedColumns)
+{
+    /// <summary>
+    /// The same dividers on content scaled by <paramref name="rowScale"/> (heights) and
+    /// <paramref name="columnScale"/> (widths), as <see cref="GrabFrameTableEditState.ScaleSeparators"/> scales them.
+    /// </summary>
+    public GrabFrameTableSeparators Scale(double rowScale, double columnScale)
+    {
+        bool isRowScaleValid = double.IsFinite(rowScale) && rowScale > 0;
+        bool isColumnScaleValid = double.IsFinite(columnScale) && columnScale > 0;
+
+        return new GrabFrameTableSeparators(
+            isRowScaleValid ? GrabFrameTableEditState.NormalizeSeparators(ManualRows.Select(position => position * rowScale)) : ManualRows,
+            isColumnScaleValid ? GrabFrameTableEditState.NormalizeSeparators(ManualColumns.Select(position => position * columnScale)) : ManualColumns,
+            isRowScaleValid ? [.. RemovedRows.Select(position => position * rowScale)] : RemovedRows,
+            isColumnScaleValid ? [.. RemovedColumns.Select(position => position * columnScale)] : RemovedColumns);
+    }
+
+    public bool Equals(GrabFrameTableSeparators? other) =>
+        other is not null
+        && ManualRows.SequenceEqual(other.ManualRows)
+        && ManualColumns.SequenceEqual(other.ManualColumns)
+        && RemovedRows.SequenceEqual(other.RemovedRows)
+        && RemovedColumns.SequenceEqual(other.RemovedColumns);
+
+    public override int GetHashCode()
+    {
+        HashCode hash = new();
+        foreach (IReadOnlyList<double> positions in new[] { ManualRows, ManualColumns, RemovedRows, RemovedColumns })
+        {
+            hash.Add(positions.Count);
+            foreach (double position in positions)
+                hash.Add(position);
+        }
+
+        return hash.ToHashCode();
+    }
+}
+
 public sealed class GrabFrameTableEditState
 {
     public const double MinimumSeparatorGap = 6;
@@ -35,6 +83,31 @@ public sealed class GrabFrameTableEditState
         || ManualColumnSeparators.Count > 0
         || SuppressedRowSeparators.Count > 0
         || SuppressedColumnSeparators.Count > 0;
+
+    /// <summary>How many dividers the user placed.</summary>
+    public int AddedSeparatorCount => ManualRowSeparators.Count + ManualColumnSeparators.Count;
+
+    /// <summary>How many automatic dividers the user removed.</summary>
+    public int RemovedSeparatorCount => SuppressedRowSeparators.Count + SuppressedColumnSeparators.Count;
+
+    /// <summary>A copy of the dividers placed and removed, for <see cref="RestoreSeparators"/>.</summary>
+    public GrabFrameTableSeparators CaptureSeparators() => new(
+        [.. ManualRowSeparators],
+        [.. ManualColumnSeparators],
+        [.. SuppressedRowSeparators],
+        [.. SuppressedColumnSeparators]);
+
+    /// <summary>
+    /// Puts back the dividers placed and removed from <see cref="CaptureSeparators"/>. A divider
+    /// placement in progress is left as it is.
+    /// </summary>
+    public void RestoreSeparators(GrabFrameTableSeparators separators)
+    {
+        ManualRowSeparators = [.. separators.ManualRows];
+        ManualColumnSeparators = [.. separators.ManualColumns];
+        SuppressedRowSeparators = [.. separators.RemovedRows];
+        SuppressedColumnSeparators = [.. separators.RemovedColumns];
+    }
 
     public GrabFrameTablePlacementMode PlacementMode { get; private set; }
 
