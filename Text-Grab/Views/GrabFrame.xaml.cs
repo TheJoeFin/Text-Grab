@@ -1596,6 +1596,8 @@ public partial class GrabFrame : Window
             SourcePageIndex = IsPdfDocumentLoaded
                 ? _currentPdfPageIndex
                 : historyItem?.SourcePageIndex ?? 0,
+            // From the same object as the ID, so the sync hub knows which version this edit started from.
+            SyncRevision = historyItem?.SyncRevision,
         };
 
         return historyInfo;

@@ -505,6 +505,7 @@ public partial class HistoryService : IDisposable
             if (sameTextItem is not null)
             {
                 historyInfo.ID = sameTextItem.ID;
+                historyInfo.SyncRevision = sameTextItem.SyncRevision;
                 HistoryTextOnly.Remove(sameTextItem);
             }
         }

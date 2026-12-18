@@ -32,7 +32,10 @@ public partial class EditTextWindow
             return ReadingPositionStore.KeyForFile(OpenedFilePath);
 
         if (string.IsNullOrEmpty(historyId) && createHistoryId)
+        {
             historyId = Guid.NewGuid().ToString();
+            historySyncRevision = null;
+        }
 
         return string.IsNullOrEmpty(historyId) ? null : ReadingPositionStore.KeyForHistoryItem(historyId);
     }
