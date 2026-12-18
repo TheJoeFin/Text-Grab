@@ -357,6 +357,11 @@ public partial class EditTextWindow
                 SessionImpl.SyncTextFromActiveEditor();
                 SetOpenedFileState(shouldTrackOpenedFile ? pathOfFileToOpen : null);
             }
+
+            // The file is the document now, so saving it to history must not replace the item shown before.
+            if (shouldTrackOpenedFile)
+                UnbindFromHistory();
+
             Singleton<HistoryService>.Instance.RecordRecentFile(pathOfFileToOpen, KindOpened);
             ShowResumeReadingBookmarkIfNeeded();
         }
@@ -598,6 +603,17 @@ public partial class EditTextWindow
             RestoreBottomBarForFileType();
         savedFileText = string.IsNullOrWhiteSpace(openedFilePath) ? string.Empty : Session.Text;
         hasPendingFileEdits = false;
+
+        // The text has a file now, so what happens to its history item no longer needs an answer here.
+        if (!string.IsNullOrWhiteSpace(openedFilePath))
+        {
+            if (historyBinding.IsDetached)
+                UnbindFromHistory();
+
+            CancelHistoryAutosave();
+            HideHistoryNotice();
+        }
+
         UpdateWindowTitle();
     }
 
@@ -654,17 +670,30 @@ public partial class EditTextWindow
         return PendingFileCloseAction.Cancel;
     }
 
-    private void SaveWindowTextToHistoryIfNeeded()
+    internal void SaveWindowTextToHistoryIfNeeded()
     {
-        if (string.IsNullOrEmpty(OpenedFilePath)
-            && !string.IsNullOrWhiteSpace(Session.Text))
-            Singleton<HistoryService>.Instance.SaveToHistory(this);
+        if (!string.IsNullOrEmpty(OpenedFilePath) || historyBinding.IsDetached)
+            return;
+
+        if (UsesHistoryCheckpoints())
+            SaveHistoryCheckpointOnClose();
+        else if (!string.IsNullOrWhiteSpace(Session.Text))
+            CurrentHistoryService.SaveToHistory(this);
     }
 
-    private void SaveWindowTextToHistoryNow()
+    internal void SaveWindowTextToHistoryNow()
     {
-        Singleton<HistoryService>.Instance.SaveToHistory(this);
-        Singleton<HistoryService>.Instance.WriteHistory();
+        if (historyBinding.Base is null || !UsesHistoryCheckpoints()
+            || SaveHistoryCheckpoint() == HistoryCheckpointAction.Detached)
+        {
+            // The person asked for this save, so a deleted item's text goes to a new one.
+            if (historyBinding.IsDetached)
+                UnbindFromHistory();
+
+            CurrentHistoryService.SaveToHistory(this);
+        }
+
+        CurrentHistoryService.WriteHistory();
     }
 
     private async Task HandlePendingFileClosePromptAsync()

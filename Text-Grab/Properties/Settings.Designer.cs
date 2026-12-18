@@ -755,7 +755,19 @@ namespace Text_Grab.Properties {
                 this["EtwRememberFileView"] = value;
             }
         }
-        
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool EtwAutosaveToHistory {
+            get {
+                return ((bool)(this["EtwAutosaveToHistory"]));
+            }
+            set {
+                this["EtwAutosaveToHistory"] = value;
+            }
+        }
+
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("False")]
