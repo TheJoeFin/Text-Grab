@@ -15,7 +15,7 @@ using Text_Grab.Utilities;
 namespace Tests;
 
 [Collection("History service")]
-public class HistoryServiceTests
+public partial class HistoryServiceTests
 {
     private static readonly JsonSerializerOptions HistoryJsonOptions = new()
     {
