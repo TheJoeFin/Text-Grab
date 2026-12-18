@@ -404,6 +404,9 @@ public sealed class HistoryFileRoundTripTests : IDisposable
         Task<bool> save = FileUtilities.SaveImageFile(screen, "cached.bmp", FileStorageKind.WithHistory);
         screen.Dispose();
 
+        // Unpackaged (and under a profile) the file is in place when the call returns, as before.
+        Assert.True(save.IsCompletedSuccessfully);
+        Assert.True(File.Exists(Path.Combine(HistoryFolder, "cached.bmp")));
         Assert.True(await save);
         using Bitmap? loaded = await FileUtilities.GetImageFileAsync("cached.bmp", FileStorageKind.WithHistory);
         Assert.NotNull(loaded);
