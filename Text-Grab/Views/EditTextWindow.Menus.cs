@@ -489,8 +489,7 @@ public partial class EditTextWindow
         editorMode = history.EditorMode;
         SetEditorMode(editorMode);
 
-        historyId = history.ID;
-        historySyncRevision = history.SyncRevision;
+        BindToHistoryItem(history);
         _ = Dispatcher.BeginInvoke(ShowResumeReadingBookmarkIfNeeded, DispatcherPriority.ApplicationIdle);
     }
 

@@ -1042,15 +1042,71 @@
                 </Button>
             </StackPanel>
         </Grid>
-        <controls:MarkdownFormattingBar
-            x:Name="MarkdownToolbar"
-            x:FieldModifier="private"
-            Grid.Row="2"
-            AutomationProperties.AutomationId="EditText.MarkdownToolbar"
-            FormatRequested="ApplyMarkdownFormat"
-            TableRequested="InsertMarkdownTable"
-            TocToggleRequested="MarkdownToolbar_TocToggleRequested"
-            Visibility="Collapsed" />
+        <StackPanel Grid.Row="2">
+            <controls:MarkdownFormattingBar
+                x:Name="MarkdownToolbar"
+                x:FieldModifier="private"
+                AutomationProperties.AutomationId="EditText.MarkdownToolbar"
+                FormatRequested="ApplyMarkdownFormat"
+                TableRequested="InsertMarkdownTable"
+                TocToggleRequested="MarkdownToolbar_TocToggleRequested"
+                Visibility="Collapsed" />
+            <!--  Shown when this window's history item changed or was deleted somewhere else. The editor stays usable.  -->
+            <Border
+                x:Name="HistoryNoticeBar"
+                Padding="12,6"
+                AutomationProperties.AutomationId="EditText.HistoryNotice"
+                Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                Visibility="Collapsed">
+                <DockPanel>
+                    <StackPanel
+                        Margin="12,0,0,0"
+                        VerticalAlignment="Center"
+                        DockPanel.Dock="Right"
+                        Orientation="Horizontal">
+                        <ui:Button
+                            x:Name="HistoryNoticeOpenButton"
+                            Margin="0,0,4,0"
+                            Padding="8,4"
+                            AutomationProperties.AutomationId="EditText.HistoryNotice.Open"
+                            Click="HistoryNoticeOpenButton_Click"
+                            Content="Open in new window"
+                            ToolTip="Show the version in history in another window" />
+                        <ui:Button
+                            x:Name="HistoryNoticeUseButton"
+                            Margin="0,0,4,0"
+                            Padding="8,4"
+                            AutomationProperties.AutomationId="EditText.HistoryNotice.Use"
+                            Click="HistoryNoticeUseButton_Click"
+                            Content="Use that version"
+                            ToolTip="Show the version in history here. Your version is saved as a separate history item first." />
+                        <ui:Button
+                            x:Name="HistoryNoticeSaveAsNewButton"
+                            Margin="0,0,4,0"
+                            Padding="8,4"
+                            AutomationProperties.AutomationId="EditText.HistoryNotice.SaveAsNew"
+                            Click="HistoryNoticeSaveAsNewButton_Click"
+                            Content="Save as new history item" />
+                        <ui:Button
+                            x:Name="HistoryNoticeDismissButton"
+                            Padding="8,4"
+                            AutomationProperties.AutomationId="EditText.HistoryNotice.Dismiss"
+                            AutomationProperties.Name="Dismiss"
+                            Click="HistoryNoticeDismissButton_Click"
+                            ToolTip="Dismiss">
+                            <ui:SymbolIcon Symbol="Dismiss16" />
+                        </ui:Button>
+                    </StackPanel>
+                    <TextBlock
+                        x:Name="HistoryNoticeText"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="EditText.HistoryNotice.Text"
+                        AutomationProperties.LiveSetting="Polite"
+                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                        TextWrapping="Wrap" />
+                </DockPanel>
+            </Border>
+        </StackPanel>
         <!--  The editor area. With the pane layout on (v5 E4a), ReadingEditorHost moves into a DockingManager that takes this grid's place.  -->
         <Grid x:Name="EditorAreaGrid" Grid.Row="3">
             <Grid.ColumnDefinitions>
