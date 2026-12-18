@@ -523,6 +523,62 @@ public sealed class HistoryFileRoundTripTests : IDisposable
         Assert.Equal(new Size(16, 12), loaded.Size);
     }
 
+    /// <summary>
+    /// Each element of a written history file reads back through DeserializeHistoryItem exactly as
+    /// the whole-file load reads it.
+    /// </summary>
+    [Fact]
+    public async Task HistoryFileElement_RoundTripsThroughDeserializeHistoryItem()
+    {
+        HistoryInfo table = Item("table", day: 1, isTable: true, rect: new RectangleF(10, 20, 300, 200), codeLanguage: "csharp");
+        table.ManualTableColumnSeparators = [0.25, 0.5];
+        table.SyncRevision = "1907";
+        table.UsedUiAutomation = true;
+        HistoryInfo grab = Item("grab", day: 2, mode: TextGrabMode.GrabFrame, imagePath: "grab.bmp");
+        grab.WordBorderInfoFileName = "grab.wbi.json";
+        grab.CaptureDateTime = DateTimeOffset.Parse("2026-12-16T21:41:07.5512345+00:00", System.Globalization.CultureInfo.InvariantCulture);
+        HistoryFileUtilities.WriteHistoryFiles([table, grab], TextHistory, HistoryFileUtilities.MaxHistoryTextOnly);
+
+        (List<HistoryInfo> loaded, _) = await HistoryFileUtilities.LoadHistoryAsync(TextHistory);
+        using System.Text.Json.JsonDocument file = System.Text.Json.JsonDocument.Parse(
+            await File.ReadAllTextAsync(Path.Combine(HistoryFolder, $"{TextHistory}.json"), TestContext.Current.CancellationToken));
+        HistoryInfo[] elements = [.. file.RootElement.EnumerateArray().Select(element => HistoryFileUtilities.DeserializeHistoryItem(element)!)];
+
+        Assert.Equal(
+            loaded.Select(item => System.Text.Json.JsonSerializer.Serialize(item)),
+            elements.Select(item => System.Text.Json.JsonSerializer.Serialize(item)));
+        Assert.Equal(grab.CaptureDateTime.Ticks, elements[1].CaptureDateTime.Ticks);
+        Assert.Equal("1907", elements[0].SyncRevision);
+    }
+
+    /// <summary>The request shape the sync hub sends: enums as names or numbers, extra properties ignored.</summary>
+    [Fact]
+    public void DeserializeHistoryItem_ReadsTheHubsShape()
+    {
+        using System.Text.Json.JsonDocument named = System.Text.Json.JsonDocument.Parse("""
+            {"ID":"0b9f4c2e-7d1a-4f3e-9c55-1e2d3f4a5b6c","CaptureDateTime":"2026-12-16T21:30:00.000+00:00",
+             "TextContent":"Hello from the pipe","SourceMode":"EditText","EditorMode":"Text",
+             "LanguageTag":"","LanguageKind":"Global","SyncRevision":"1907","PhoneOnly":{"x":1}}
+            """);
+        using System.Text.Json.JsonDocument numbered = System.Text.Json.JsonDocument.Parse("""
+            {"ID":"a","SourceMode":1,"LanguageKind":"NotAKind","SourceContentKind":0}
+            """);
+        using System.Text.Json.JsonDocument wrongType = System.Text.Json.JsonDocument.Parse("""{"ID":"a","CaptureDateTime":5}""");
+        using System.Text.Json.JsonDocument jsonNull = System.Text.Json.JsonDocument.Parse("null");
+
+        HistoryInfo fromNames = HistoryFileUtilities.DeserializeHistoryItem(named.RootElement)!;
+        HistoryInfo fromNumbers = HistoryFileUtilities.DeserializeHistoryItem(numbered.RootElement)!;
+
+        Assert.Equal("0b9f4c2e-7d1a-4f3e-9c55-1e2d3f4a5b6c", fromNames.ID);
+        Assert.Equal(new DateTimeOffset(2026, 12, 16, 21, 30, 0, TimeSpan.Zero), fromNames.CaptureDateTime);
+        Assert.Equal(TextGrabMode.EditText, fromNames.SourceMode);
+        Assert.Equal("1907", fromNames.SyncRevision);
+        Assert.Equal(TextGrabMode.GrabFrame, fromNumbers.SourceMode);
+        Assert.Equal(LanguageKind.Global, fromNumbers.LanguageKind);
+        Assert.ThrowsAny<System.Text.Json.JsonException>(() => HistoryFileUtilities.DeserializeHistoryItem(wrongType.RootElement));
+        Assert.Null(HistoryFileUtilities.DeserializeHistoryItem(jsonNull.RootElement));
+    }
+
     private static readonly TimeSpan Stale = TimeSpan.FromHours(2);
 
     private string HistoryFile(string name) => Path.Combine(Directory.CreateDirectory(HistoryFolder).FullName, name);
