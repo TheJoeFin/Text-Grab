@@ -193,6 +193,13 @@
         <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="Behavior" />
 
         <controls:SettingsCard
+            Description="Five seconds after you stop typing, text that isn't in a file is saved to history, instead of only when the window closes. History must be on, and only one copy of Text Grab running. If you use Text Grab Sync, your drafts also reach your phone: update it on this PC before turning this on."
+            HeaderText="Save open text to history while you work"
+            Icon="{ui:SymbolIcon History24}">
+            <ui:ToggleSwitch x:Name="EtwAutosaveToHistoryCheckBox" AutomationProperties.AutomationId="Settings.EditText.AutosaveToHistoryToggle" Click="EtwAutosaveToHistoryCheckBox_Click" />
+        </controls:SettingsCard>
+
+        <controls:SettingsCard
             Description="Convert Unix (LF) and classic Mac (CR) line endings to Windows (CRLF) when pasting text."
             HeaderText="Normalize to Windows line endings on paste"
             Icon="{ui:SymbolIcon TextParagraph24}">

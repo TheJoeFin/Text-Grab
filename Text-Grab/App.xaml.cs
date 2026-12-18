@@ -45,6 +45,7 @@ public partial class App : System.Windows.Application
     private static RegistryMonitor? _themeRegistryMonitor;
     private static RegistryKey? _themeRegistryKey;
     private HistorySyncPipeHost? _historySyncPipeHost;
+    private HistoryWriterPresence? _historyWriterPresence;
     private bool _exiting;
 
     #endregion Fields
@@ -674,6 +675,10 @@ public partial class App : System.Windows.Application
         HistoryService historyService = Singleton<HistoryService>.Instance;
         historyService.WriteHistory();
         historyService.Dispose();
+
+        // After the last write: until then, this process still counts as using the history.
+        _historyWriterPresence?.Dispose();
+        _historyWriterPresence = null;
     }
 
     private async void appStartup(object sender, StartupEventArgs e)
@@ -687,6 +692,7 @@ public partial class App : System.Windows.Application
 
         NumberOfRunningInstances = Process.GetProcessesByName("Text-Grab").Length;
         Current.DispatcherUnhandledException += CurrentDispatcherUnhandledException;
+        RegisterHistoryWriter();
 
         // Per-user protocol and file association registration for unpackaged installs
         // (packaged installs register these via the MSIX manifest).
@@ -751,6 +757,28 @@ public partial class App : System.Windows.Application
 
         if (_automationProfile is not null)
             Current.Dispatcher.BeginInvoke(() => Shutdown(-1));
+    }
+
+    /// <summary>
+    /// Lets the other Text Grab processes using this history folder know about this one, and this one
+    /// about them (docs/sync/H3-Open-Editor-Sync.md). Every launch path does it, before any window opens:
+    /// open windows are only kept in step with history while there is one process.
+    /// </summary>
+    private async void RegisterHistoryWriter()
+    {
+        try
+        {
+            string historyPath = await FileUtilities.GetPathToHistory();
+            if (_exiting)
+                return;
+
+            _historyWriterPresence = HistoryWriterPresence.Register(historyPath);
+            Singleton<HistoryService>.Instance.IsOnlyHistoryWriter = _historyWriterPresence.IsAlone;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Could not register as a history writer. {ex.GetType().Name}");
+        }
     }
 
     /// <summary>
