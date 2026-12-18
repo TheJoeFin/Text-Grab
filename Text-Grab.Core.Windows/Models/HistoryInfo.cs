@@ -97,6 +97,14 @@ public class HistoryInfo : IEquatable<HistoryInfo>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SyncRevision { get; set; }
 
+    /// <summary>
+    /// Which checkpoint of which open Edit Text Window this item's content is (sync H3), or null when it
+    /// isn't one. Only true of the exact content it was saved with, so anything that replaces the content
+    /// must drop it. Omitted when null; older builds drop it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HistorySyncDraft? SyncDraft { get; set; }
+
     [JsonIgnore]
     public ILanguage OcrLanguage
     {
