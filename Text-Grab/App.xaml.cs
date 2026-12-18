@@ -44,6 +44,8 @@ public partial class App : System.Windows.Application
     private static readonly Settings _defaultSettings = AppUtilities.TextGrabSettings;
     private static RegistryMonitor? _themeRegistryMonitor;
     private static RegistryKey? _themeRegistryKey;
+    private HistorySyncPipeHost? _historySyncPipeHost;
+    private bool _exiting;
 
     #endregion Fields
 
@@ -663,6 +665,12 @@ public partial class App : System.Windows.Application
 
         StopWatchingTheme();
 
+        // Stop taking changes from the sync hub before the last history write. This doesn't wait
+        // for a connected client.
+        _exiting = true;
+        _historySyncPipeHost?.Dispose();
+        _historySyncPipeHost = null;
+
         HistoryService historyService = Singleton<HistoryService>.Instance;
         historyService.WriteHistory();
         historyService.Dispose();
@@ -710,6 +718,7 @@ public partial class App : System.Windows.Application
             handledArgument = await HandleStartupArgs(e.Args);
 
         WatchTheme();
+        StartHistorySyncPipe();
 
         if (handledArgument || suppressDefaultLaunch)
         {
@@ -742,6 +751,42 @@ public partial class App : System.Windows.Application
 
         if (_automationProfile is not null)
             Current.Dispatcher.BeginInvoke(() => Shutdown(-1));
+    }
+
+    /// <summary>
+    /// Lets Text Grab Sync change history over a named pipe only this user can open
+    /// (docs/sync/H2-History-Sync-Pipe.md). Every launch path starts it. When another Text Grab
+    /// process already hosts it, this one takes over after that process exits. It doesn't hold up
+    /// startup: the history folder is looked up in the background.
+    /// </summary>
+    private async void StartHistorySyncPipe()
+    {
+        if (_automationProfile is { AllowsSystemIntegration: false })
+            return;
+
+        try
+        {
+            string historyPath = await FileUtilities.GetPathToHistory();
+            if (_exiting)
+                return;
+
+            Dispatcher dispatcher = Dispatcher;
+            _historySyncPipeHost = new HistorySyncPipeHost(
+                HistorySyncPipeHost.GetPipeName(historyPath),
+                Singleton<HistoryService>.Instance,
+                call => dispatcher.InvokeAsync(call).Task,
+                () => new HistorySyncHello(
+                    historyPath,
+                    HistorySyncJournalUtilities.GetJournalPath(),
+                    _defaultSettings.UseHistory,
+                    PackageIdentity.IsPackaged(),
+                    AppUtilities.GetAppVersion()));
+            _historySyncPipeHost.Start();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Could not start the history sync pipe. {ex}");
+        }
     }
 
     private bool HandleNotifyIcon()
