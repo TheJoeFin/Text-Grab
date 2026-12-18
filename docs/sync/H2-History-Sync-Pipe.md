@@ -36,7 +36,7 @@ Text Grab applies every change on the UI thread, through new `HistoryService` me
 
 ## Current state (verify)
 
-Line numbers were checked on 2026-12-16 on `feature/pdf-table-cells` @ `fd4ad4e`. Re-check them with a search.
+Line numbers were checked on 2026-12-16 on `feature/pdf-table-cells` @ `fd4ad4e`. Re-check them with a search. H2 was built on `sync/h1-history-files`, which comes off `dev`. There, Grab Frame's `LoadContentFromHistory` is at :390-478.
 
 - **Threading.** All history state is UI-thread-affine (F6, *Corrections*):
   - both timers are `DispatcherTimer`s;
@@ -112,18 +112,21 @@ Every request has `v` (always `1`), `rid` (a string of at most 64 characters, ec
 
 - **`item`** has the same shape as one element of `HistoryTextOnly.json` or `HistoryWithImage.json`: the property names as written today, and enums as strings or numbers. Deserialize it with the history options. To do that, add `internal static HistoryInfo? DeserializeHistoryItem(JsonElement element)` to `HistoryFileUtilities`, using `HistoryJsonOptions`. Unknown properties are ignored.
 - **`ifUnchangedSince`:**
+  - It must be present on every `upsert` and `delete`, even when it is `null`. A missing one is `badRequest`, so a hub bug can't turn into an unchecked change. (Added while building; the table's "a field is missing" rule covers it.)
   - `null` on an `upsert` means "create": the item must not exist.
   - A value means the item must exist, with a `CaptureDateTime` equal to it (compare instants with `DateTimeOffset.Equals`).
   - On a `delete`, `null` means "delete without checking".
   - Any mismatch, including a missing item, gets `changed`, with `current` set to the existing `CaptureDateTime` or `null`. Write `current` in the same format the history file uses.
   - **Parsing.** The hub sends back the exact string it read from the history file, with up to 7 fractional digits. Parse it with `DateTimeOffset.Parse(s, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)`. Never truncate it to milliseconds, on either side.
 - **`image`** may appear only on an `upsert` that creates an item in the `image` list. `ext` must be `jpg`, `jpeg` or `png`. The decoded bytes must be at most 16 MiB and must start with that format's signature (JPEG `FF D8 FF`, PNG `89 50 4E 47 0D 0A 1A 0A`).
+  - The parser already answers `invalid`, before writing any file, when `image` comes with the `text` list or with a non-null `ifUnchangedSince`. It can't know whether the item exists; when it does exist, `ApplyExternalUpsert` refuses and the host deletes the file. `ext` is compared case-insensitively. A missing `ext` or `base64` is `badRequest`. Bad base64, a bad signature or an unknown `ext` is `invalid`.
 - **`hello`** reports:
   - `historyPath`, from `await FileUtilities.GetPathToHistory()`;
   - `journalPath`, the full path H1's journal is written to. Under an automation profile it isn't next to `history`, so the hub must not guess it;
   - `useHistory`, from `DefaultSettings.UseHistory`;
   - `packaged`, from `PackageIdentity.IsPackaged()`;
   - `appVersion`, from `AppUtilities.GetAppVersion()`.
+  - The plan never defined `HistorySyncHello`. It is `record HistorySyncHello(string HistoryPath, string JournalPath, bool UseHistory, bool Packaged, string AppVersion)`, next to the protocol. The host calls the `hello` function through `runOnUi`, so the setting is read on the UI thread. `historyPath` is the one resolved at startup, the same path the pipe name comes from.
 
 | `error` | When |
 |---|---|
@@ -155,7 +158,8 @@ public void FlushPendingWrites();
    - For `Text`: `SourceMode == TextGrabMode.EditText`.
    - For `Image`: `SourceMode` is `GrabFrame` or `Fullscreen`.
    - `TextContent` is at most 4,194,304 characters.
-   - For `Image`, `newImageFileName` is present if and only if the item is new.
+   - For `Image`, `newImageFileName` is present if and only if the item is new. **Correction:** this needs the lookup in step 3, so it runs after step 4. A create of an item that already exists then answers `changed`, which tells the hub more than `invalid` would. `newImageFileName` must also be a bare file name, and a `Text` upsert must not have one.
+   - A null `TextContent` is `invalid`.
 3. **Load and find.** Call `EnsureTextHistoryLoaded()` or `EnsureImageHistoryLoaded()`, then `TouchHistoryCache()`. Find the existing item in that list with `string.Equals(h.ID, id, StringComparison.Ordinal)`.
 4. **Check `ifUnchangedSince`** as specified above.
 5. **Fill in the fields the incoming item may not choose.** Never trust its `ImagePath` or `WordBorderInfoFileName`; they would be a path-traversal hole.
@@ -176,6 +180,9 @@ public void FlushPendingWrites();
 - Allowed even when `UseHistory` is off.
 
 **`FlushPendingWrites`:** `if (_hasPendingWrite) { saveTimer.Stop(); WriteHistory(); }`. Don't dispose the cached bitmap: its lifetime belongs to `SaveTimer_Tick` (F6 traps).
+- It returns `void`, so `flush` answers `ok` even when the write failed. H1 keeps a failed write pending and retries it, but the hub can't tell from the response.
+
+**Added while building:** after the service is disposed (app exit), both `ApplyExternal*` methods return `failed`. Nothing would write the change, so `ok` would be a lie. A delete with an empty ID is `invalid`.
 
 ### `HistorySyncPipeHost`
 
@@ -271,6 +278,14 @@ Commit after each step that passes the gates.
   - Sending the same `upsert` again returns `changed`.
   - A `delete` with the item's current `CaptureDateTime` removes it and adds a journal entry.
 - **A phone photo.** `upsert` an `image` item using a real phone JPEG (`[Convert]::ToBase64String([IO.File]::ReadAllBytes($jpg))`), then open it from Recent Grabs. **Write in your report exactly what Grab Frame shows for an item with no word boxes:** whether it re-reads the image, shows no words, or shows a message. The hub's design depends on the answer.
+  - **Answer (2026-12-17, unpackaged, en-US).** Grab Frame shows the image and re-reads it with OCR about half a second later. The OCR words appear as word boxes, and no message is shown. A message appears only when the item's language is UI Automation.
+  - It also sets `ShouldSaveOnClose`, so closing the frame saves the item even with no edit:
+    - same ID; `SyncRevision` kept;
+    - `CaptureDateTime` set to the close time;
+    - `TextContent` replaced by the OCR text;
+    - a `{id}.wordborders.json` sidecar added;
+    - the `{guid}.jpg` file rewritten from the frame's bitmap: PNG bytes unpackaged, BMP bytes packaged (H1's encoder rule), under the same `.jpg` name.
+  - The hub must expect a phone photo to come back changed after the user only looks at it in Grab Frame, and must read image files by content.
 - **Several processes.** With two Text Grab processes running, only one hosts the pipe. Close it, and within 30 seconds the other takes over.
 - **Exit.** Quitting Text Grab while the PowerShell client is still connected exits promptly, and still writes pending history.
 
