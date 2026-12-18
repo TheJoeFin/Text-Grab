@@ -254,8 +254,8 @@ public sealed class HistoryFileRoundTripTests : IDisposable
     }
 
     /// <summary>
-    /// Unpackaged builds wrote history files with a UTF-8 BOM, packaged builds without one. Both must
-    /// keep loading, whichever form the next save writes (H1).
+    /// Text Grab writes history files without a BOM, but a file saved by another tool may have one.
+    /// Both forms load.
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -311,6 +311,89 @@ public sealed class HistoryFileRoundTripTests : IDisposable
 
         byte[] saved = await File.ReadAllBytesAsync(Path.Combine(HistoryFolder, $"{source}.bmp"), TestContext.Current.CancellationToken);
         Assert.StartsWith(expectedSignature, Convert.ToHexString(saved));
+    }
+
+    [Fact]
+    public async Task HistorySave_WritesUtf8WithoutABom_AndLeavesNoTempFiles()
+    {
+        HistoryFileUtilities.WriteHistoryFiles([Item("no-bom", day: 1)], TextHistory, HistoryFileUtilities.MaxHistoryTextOnly);
+        HistoryFileUtilities.WriteHistoryFiles([Item("no-bom", day: 2)], TextHistory, HistoryFileUtilities.MaxHistoryTextOnly);
+
+        byte[] saved = await File.ReadAllBytesAsync(Path.Combine(HistoryFolder, $"{TextHistory}.json"), TestContext.Current.CancellationToken);
+        Assert.Equal((byte)'[', saved[0]);
+        Assert.Empty(Directory.GetFiles(HistoryFolder, "*.tmp"));
+    }
+
+    /// <summary>
+    /// Only history saves changed. Another storage kind still lands in its own folder, as UTF-8
+    /// with no BOM: <c>new UTF8Encoding(true).GetBytes</c> in the unpackaged save never wrote one.
+    /// </summary>
+    [Fact]
+    public async Task OtherStorageKinds_StillSaveToTheirOwnFolder()
+    {
+        Assert.True(await FileUtilities.SaveTextFile("not history", "Other.json", FileStorageKind.WithExe));
+
+        string dataFolder = Path.Combine(_root, "data");
+        byte[] saved = await File.ReadAllBytesAsync(Path.Combine(dataFolder, "Other.json"), TestContext.Current.CancellationToken);
+        Assert.Equal(Encoding.UTF8.GetBytes("not history"), saved);
+        Assert.False(Directory.Exists(HistoryFolder));
+    }
+
+    /// <summary>
+    /// The history image encoder, now chosen explicitly, gives the same bytes the old calls did:
+    /// <c>image.Save(path, ImageFormat.Bmp)</c> when packaged, <c>image.Save(path)</c> otherwise.
+    /// </summary>
+    [Theory]
+    [InlineData("screen", true)]
+    [InlineData("screen", false)]
+    [InlineData("png", true)]
+    [InlineData("png", false)]
+    [InlineData("jpeg", true)]
+    [InlineData("jpeg", false)]
+    public void ImageEncoder_GivesTheSameBytesAsTheOldSave(string source, bool packaged)
+    {
+        using MemoryStream encoded = new();
+        using Bitmap image = source switch
+        {
+            "screen" => ScreenStyleBitmap(),
+            "png" => Decode(encoded, ImageFormat.Png),
+            _ => Decode(encoded, ImageFormat.Jpeg),
+        };
+        Directory.CreateDirectory(_root);
+        string oldPath = Path.Combine(_root, $"old-{source}.bmp");
+
+        if (packaged)
+            image.Save(oldPath, ImageFormat.Bmp);
+        else
+            image.Save(oldPath);
+
+        Assert.Equal(File.ReadAllBytes(oldPath), FileUtilities.EncodeHistoryImage(image, packaged));
+    }
+
+    [Fact]
+    public async Task ImageSave_EncodesBeforeReturning_SoTheCallerMayDisposeTheBitmap()
+    {
+        Bitmap screen = ScreenStyleBitmap();
+        Color expected = screen.GetPixel(3, 4);
+
+        Task<bool> save = FileUtilities.SaveImageFile(screen, "cached.bmp", FileStorageKind.WithHistory);
+        screen.Dispose();
+
+        Assert.True(await save);
+        using Bitmap? loaded = await FileUtilities.GetImageFileAsync("cached.bmp", FileStorageKind.WithHistory);
+        Assert.NotNull(loaded);
+        Assert.Equal(expected.ToArgb(), loaded.GetPixel(3, 4).ToArgb());
+        Assert.Empty(Directory.GetFiles(HistoryFolder, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task ImageSave_OfADisposedBitmap_ReturnsFalse_AndWritesNothing()
+    {
+        Bitmap screen = ScreenStyleBitmap();
+        screen.Dispose();
+
+        Assert.False(await FileUtilities.SaveImageFile(screen, "disposed.bmp", FileStorageKind.WithHistory));
+        Assert.False(File.Exists(Path.Combine(HistoryFolder, "disposed.bmp")));
     }
 
     private static Bitmap ScreenStyleBitmap()

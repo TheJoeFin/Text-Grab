@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -123,6 +124,9 @@ public class FileUtilities
 
     public static Task<bool> SaveImageFile(Bitmap image, string filename, FileStorageKind storageKind)
     {
+        if (storageKind == FileStorageKind.WithHistory)
+            return SaveHistoryImageFile(image, filename);
+
         if (AutomationProfile.Current is not null)
             return SaveImageFileUnpackaged(image, filename, storageKind);
 
@@ -134,6 +138,11 @@ public class FileUtilities
 
     public static Task<bool> SaveTextFile(string textContent, string filename, FileStorageKind storageKind)
     {
+        // UTF-8 with no BOM, as both the packaged and unpackaged saves already wrote it. Both
+        // readers also accept a BOM.
+        if (storageKind == FileStorageKind.WithHistory)
+            return SaveHistoryFile(Encoding.UTF8.GetBytes(textContent), filename);
+
         if (AutomationProfile.Current is not null)
             return SaveTextFileUnpackaged(textContent, filename, storageKind);
 
@@ -141,6 +150,71 @@ public class FileUtilities
             return SaveTextFilePackaged(textContent, filename, storageKind);
 
         return SaveTextFileUnpackaged(textContent, filename, storageKind);
+    }
+
+    /// <summary>
+    /// The encoder a history image is saved with. Unchanged by sync H1, only written out: a
+    /// packaged build saved with <see cref="ImageFormat.Bmp"/>; an unpackaged build, or an
+    /// automation profile, called <c>image.Save(path)</c>, which uses the image's raw format, or
+    /// PNG when that format has no encoder (a screen capture's <see cref="ImageFormat.MemoryBmp"/>).
+    /// </summary>
+    internal static ImageCodecInfo GetHistoryImageEncoder(Bitmap image, bool packaged)
+    {
+        ImageCodecInfo[] encoders = ImageCodecInfo.GetImageEncoders();
+        ImageCodecInfo? FindEncoder(Guid formatId) => encoders.FirstOrDefault(encoder => encoder.FormatID == formatId);
+
+        if (packaged)
+            return FindEncoder(ImageFormat.Bmp.Guid)!;
+
+        return FindEncoder(image.RawFormat.Guid) ?? FindEncoder(ImageFormat.Png.Guid)!;
+    }
+
+    internal static byte[] EncodeHistoryImage(Bitmap image, bool packaged)
+    {
+        using MemoryStream stream = new();
+        image.Save(stream, GetHistoryImageEncoder(image, packaged), null);
+        return stream.ToArray();
+    }
+
+    /// <summary>
+    /// Saves an image into the history folder through <see cref="SafeFileWriter"/>. The bitmap is
+    /// encoded before this returns, because callers don't await it and may dispose the bitmap right
+    /// after (<c>HistoryService.SaveToHistory(HistoryInfo)</c> disposes the cached capture). Only the
+    /// file write runs later, on the thread pool.
+    /// </summary>
+    private static Task<bool> SaveHistoryImageFile(Bitmap image, string filename)
+    {
+        byte[] encoded;
+        try
+        {
+            encoded = EncodeHistoryImage(image, packaged: AutomationProfile.Current is null && PackageIdentity.IsPackaged());
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Failed to encode history image '{filename}'. {ex}");
+            return Task.FromResult(false);
+        }
+
+        // Resolve the folder now, while the caller's automation profile is current.
+        Task<string> historyFolder = GetPathToHistory();
+        return Task.Run(() => SaveHistoryFile(encoded, filename, historyFolder));
+    }
+
+    private static Task<bool> SaveHistoryFile(byte[] contents, string filename) =>
+        SaveHistoryFile(contents, filename, GetPathToHistory());
+
+    private static async Task<bool> SaveHistoryFile(byte[] contents, string filename, Task<string> historyFolder)
+    {
+        try
+        {
+            return await SafeFileWriter.WriteBytesAsync(await historyFolder.ConfigureAwait(false), filename, contents)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Failed to save history file '{filename}'. {ex}");
+            return false;
+        }
     }
 
     private static string GetImageExtensionsFilterPattern()
