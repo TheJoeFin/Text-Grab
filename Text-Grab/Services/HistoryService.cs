@@ -1,6 +1,7 @@
 ﻿using Humanizer;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -38,6 +39,7 @@ public partial class HistoryService : IDisposable
 
     private static readonly TimeSpan historyCacheCheckInterval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan historyCacheIdleLifetime = TimeSpan.FromMinutes(2);
+    private const int MaxConsecutiveFailedWrites = 10;
     private List<HistoryInfo> HistoryTextOnly = [];
     private List<HistoryInfo> HistoryWithImage = [];
     private readonly DispatcherTimer saveTimer = new();
@@ -46,6 +48,7 @@ public partial class HistoryService : IDisposable
     private bool _textHistoryLoaded;
     private bool _imageHistoryLoaded;
     private bool _hasPendingWrite;
+    private int _consecutiveFailedWrites;
     private bool _disposed;
     private DateTimeOffset _lastHistoryAccessUtc = DateTimeOffset.MinValue;
     #endregion Fields
@@ -513,10 +516,12 @@ public partial class HistoryService : IDisposable
         if (!_hasPendingWrite)
             return;
 
+        bool saved = true;
+
         if (_textHistoryLoaded)
         {
             HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryTextOnly);
-            HistoryFileUtilities.WriteHistoryFiles(
+            saved &= HistoryFileUtilities.WriteHistoryFiles(
                 HistoryTextOnly,
                 nameof(HistoryTextOnly),
                 HistoryFileUtilities.MaxHistoryTextOnly);
@@ -527,14 +532,36 @@ public partial class HistoryService : IDisposable
             ClearOldImages();
             HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryWithImage);
             HistoryFileUtilities.PersistWordBorderData(HistoryWithImage);
-            HistoryFileUtilities.WriteHistoryFiles(
+            saved &= HistoryFileUtilities.WriteHistoryFiles(
                 HistoryWithImage,
                 nameof(HistoryWithImage),
                 HistoryFileUtilities.MaxHistoryWithImages + HistoryFileUtilities.MaxHistoryPdfDocuments);
             HistoryFileUtilities.DeleteUnusedWordBorderFiles(HistoryWithImage);
         }
 
-        _hasPendingWrite = false;
+        if (saved)
+        {
+            _hasPendingWrite = false;
+            _consecutiveFailedWrites = 0;
+            return;
+        }
+
+        // Another process may hold a history file without delete sharing. Keep the change pending
+        // and try again shortly, but not forever: after that, the next change or exit tries again.
+        _consecutiveFailedWrites++;
+
+        if (_consecutiveFailedWrites < MaxConsecutiveFailedWrites)
+        {
+            if (!_disposed)
+            {
+                saveTimer.Stop();
+                saveTimer.Start();
+            }
+        }
+        else if (_consecutiveFailedWrites == MaxConsecutiveFailedWrites)
+        {
+            Debug.WriteLine($"Saving history failed {MaxConsecutiveFailedWrites} times in a row. Waiting for the next change to try again.");
+        }
     }
 
     public void RemoveTextHistoryItem(HistoryInfo historyItem)

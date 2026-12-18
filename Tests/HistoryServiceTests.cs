@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
+using System.Windows.Threading;
 using System.Reflection;
 using Text_Grab;
 using Text_Grab.Models;
@@ -619,6 +621,112 @@ public class HistoryServiceTests
 
         Assert.False(Directory.Exists(profile.HistoryDirectory));
         Assert.Empty(service.GetEditWindows());
+    }
+
+    /// <summary>
+    /// A history file held without delete sharing makes the save fail. The change stays pending,
+    /// and the save timer's retry writes it once the file is released (sync H1).
+    /// </summary>
+    [WpfFact]
+    public void WriteHistory_KeepsAFailedSavePending_AndTheRetryWritesIt()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("retry");
+        string historyFile = Path.Combine(profile.HistoryDirectory, "HistoryTextOnly.json");
+        Directory.CreateDirectory(profile.HistoryDirectory);
+        File.WriteAllText(historyFile, "[]");
+
+        using HistoryService service = new();
+        SetPrivateField(service, "HistoryTextOnly", new List<HistoryInfo> { TextItem("pending", "pending text") });
+        SetPrivateField(service, "_textHistoryLoaded", true);
+        SetPrivateField(service, "_hasPendingWrite", true);
+        DispatcherTimer saveTimer = GetPrivateField<DispatcherTimer>(service, "saveTimer");
+
+        using (new FileStream(historyFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            service.WriteHistory();
+
+            Assert.True(GetPrivateField<bool>(service, "_hasPendingWrite"));
+            Assert.True(saveTimer.IsEnabled);
+        }
+
+        Assert.Equal("[]", File.ReadAllText(historyFile));
+        Assert.True(PumpDispatcherUntil(() => !GetPrivateField<bool>(service, "_hasPendingWrite"), TimeSpan.FromSeconds(10)));
+        Assert.Contains("pending text", File.ReadAllText(historyFile));
+        Assert.Empty(Directory.GetFiles(profile.HistoryDirectory, "*.tmp"));
+    }
+
+    [WpfFact]
+    public void WriteHistory_StopsRetryingAfterTenFailuresInARow_UntilTheNextChange()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("retry-limit");
+        string historyFile = Path.Combine(profile.HistoryDirectory, "HistoryTextOnly.json");
+        Directory.CreateDirectory(profile.HistoryDirectory);
+        File.WriteAllText(historyFile, "[]");
+
+        using HistoryService service = new();
+        SetPrivateField(service, "HistoryTextOnly", new List<HistoryInfo> { TextItem("pending", "pending text") });
+        SetPrivateField(service, "_textHistoryLoaded", true);
+        SetPrivateField(service, "_hasPendingWrite", true);
+        DispatcherTimer saveTimer = GetPrivateField<DispatcherTimer>(service, "saveTimer");
+
+        using (new FileStream(historyFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            // Each retry is a tick of the save timer, which stops the timer before it writes.
+            for (int failure = 1; failure < 10; failure++)
+            {
+                TickSaveTimer(service);
+                Assert.True(saveTimer.IsEnabled, $"The timer stopped after failure {failure}.");
+            }
+
+            TickSaveTimer(service);
+            Assert.False(saveTimer.IsEnabled);
+            Assert.True(GetPrivateField<bool>(service, "_hasPendingWrite"));
+        }
+
+        // The next change starts the timer again, and a save that works clears the count.
+        service.RemoveTextHistoryItem(TextItem("not-in-history", "not in history"));
+        Assert.True(saveTimer.IsEnabled);
+        service.WriteHistory();
+
+        Assert.False(GetPrivateField<bool>(service, "_hasPendingWrite"));
+        Assert.Equal(0, GetPrivateField<int>(service, "_consecutiveFailedWrites"));
+        Assert.Contains("pending text", File.ReadAllText(historyFile));
+    }
+
+    /// <summary>Runs this thread's dispatcher, timers included, until the condition holds.</summary>
+    private static bool PumpDispatcherUntil(Func<bool> condition, TimeSpan timeout)
+    {
+        Stopwatch stopwatch = Stopwatch.StartNew();
+
+        while (!condition())
+        {
+            if (stopwatch.Elapsed > timeout)
+                return false;
+
+            DispatcherFrame frame = new();
+            DispatcherTimer exitFrame = new(
+                TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => frame.Continue = false, Dispatcher.CurrentDispatcher);
+            Dispatcher.PushFrame(frame);
+            exitFrame.Stop();
+        }
+
+        return true;
+    }
+
+    private static void TickSaveTimer(HistoryService service)
+    {
+        MethodInfo tick = typeof(HistoryService).GetMethod("SaveTimer_Tick", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("SaveTimer_Tick was not found.");
+
+        tick.Invoke(service, [null, EventArgs.Empty]);
+    }
+
+    private static T GetPrivateField<T>(object target, string fieldName)
+    {
+        FieldInfo fieldInfo = target.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException($"Field '{fieldName}' was not found.");
+
+        return (T)fieldInfo.GetValue(target)!;
     }
 
     private static HistoryInfo TextItem(string id, string text, int minute = 0) => new()

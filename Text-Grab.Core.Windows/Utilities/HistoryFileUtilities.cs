@@ -140,7 +140,8 @@ public static class HistoryFileUtilities
         }
     }
 
-    internal static void WriteHistoryFiles(List<HistoryInfo> history, string fileName, int maxNumberToSave)
+    /// <returns>Whether the file was saved. A failed save leaves the previous file whole.</returns>
+    internal static bool WriteHistoryFiles(List<HistoryInfo> history, string fileName, int maxNumberToSave)
     {
         string historyAsJson = JsonSerializer
             .Serialize(history
@@ -150,12 +151,17 @@ public static class HistoryFileUtilities
 
         try
         {
-            SaveHistoryTextFileBlocking(historyAsJson, $"{fileName}.json");
+            if (SaveHistoryTextFileBlocking(historyAsJson, $"{fileName}.json"))
+                return true;
+
+            Debug.WriteLine($"Failed to save history json file '{fileName}.json'.");
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"Failed to save history json file. {ex.Message}");
         }
+
+        return false;
     }
 
     #endregion Loading and writing
