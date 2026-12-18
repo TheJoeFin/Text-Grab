@@ -30,6 +30,7 @@ public partial class EditTextWindowSettings : Page
         RestoreEtwPositionsCheckBox.IsChecked = DefaultSettings.RestoreEtwPositions;
         EtwRememberFilePlacementCheckBox.IsChecked = DefaultSettings.EtwRememberFilePlacement;
         EtwRememberFileViewCheckBox.IsChecked = DefaultSettings.EtwRememberFileView;
+        EtwAutosaveToHistoryCheckBox.IsChecked = DefaultSettings.EtwAutosaveToHistory;
         EtwDefaultWidthBox.Value = DefaultSettings.EtwDefaultWidth;
         EtwDefaultHeightBox.Value = DefaultSettings.EtwDefaultHeight;
         EtwDefaultWidthPercentBox.Value = DefaultSettings.EtwDefaultWidthPercent;
@@ -122,6 +123,13 @@ public partial class EditTextWindowSettings : Page
     {
         if (!_loaded) return;
         DefaultSettings.EtwRememberFileView = EtwRememberFileViewCheckBox.IsChecked == true;
+        DefaultSettings.Save();
+    }
+
+    private void EtwAutosaveToHistoryCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+        DefaultSettings.EtwAutosaveToHistory = EtwAutosaveToHistoryCheckBox.IsChecked == true;
         DefaultSettings.Save();
     }
 
