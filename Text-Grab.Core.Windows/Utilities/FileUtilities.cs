@@ -195,9 +195,13 @@ public class FileUtilities
     /// <summary>
     /// Saves an image into the history folder through <see cref="SafeFileWriter"/>. The bitmap is
     /// encoded before this returns, because callers don't await it and may dispose the bitmap right
-    /// after (<c>HistoryService.SaveToHistory(HistoryInfo)</c> disposes the cached capture). Only the
-    /// file write runs later, on the thread pool.
+    /// after (<c>HistoryService.SaveToHistory(HistoryInfo)</c> disposes the cached capture).
     /// </summary>
+    /// <remarks>
+    /// Timing is otherwise as before: unpackaged, the folder is known at once and the file is in
+    /// place when this returns, unless a retry was needed; packaged, the write follows the folder
+    /// lookup's await.
+    /// </remarks>
     private static Task<bool> SaveHistoryImageFile(Bitmap image, string filename)
     {
         byte[] encoded;
@@ -211,20 +215,15 @@ public class FileUtilities
             return Task.FromResult(false);
         }
 
-        // Resolve the folder now, while the caller's automation profile is current.
-        Task<string> historyFolder = GetPathToHistory();
-        return Task.Run(() => SaveHistoryFile(encoded, filename, historyFolder));
+        return SaveHistoryFile(encoded, filename);
     }
 
-    private static Task<bool> SaveHistoryFile(byte[] contents, string filename) =>
-        SaveHistoryFile(contents, filename, GetPathToHistory());
-
-    private static async Task<bool> SaveHistoryFile(byte[] contents, string filename, Task<string> historyFolder)
+    private static async Task<bool> SaveHistoryFile(byte[] contents, string filename)
     {
         try
         {
-            return await SafeFileWriter.WriteBytesAsync(await historyFolder.ConfigureAwait(false), filename, contents)
-                .ConfigureAwait(false);
+            string historyFolder = await GetPathToHistory().ConfigureAwait(false);
+            return await SafeFileWriter.WriteBytesAsync(historyFolder, filename, contents).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
