@@ -38,6 +38,30 @@ public class HistorySyncProtocolTests
         Assert.Equal(new DateTimeOffset(2026, 12, 16, 21, 41, 7, TimeSpan.Zero).AddTicks(5512345), delete.IfUnchangedSince);
     }
 
+    /// <summary>baseCheckpoint (sync H3) is optional, beside the item, and must name a checkpoint when given.</summary>
+    [Theory]
+    [InlineData("", true, null)]
+    [InlineData(""","baseCheckpoint":null""", true, null)]
+    [InlineData(""","baseCheckpoint":{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10","checkpoint":3}""", true, 3L)]
+    [InlineData(""","baseCheckpoint":{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10","checkpoint":9223372036854775807,"later":1}""", true, long.MaxValue)]
+    [InlineData(""","baseCheckpoint":3""", false, null)]
+    [InlineData(""","baseCheckpoint":{"checkpoint":3}""", false, null)]
+    [InlineData(""","baseCheckpoint":{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10"}""", false, null)]
+    [InlineData(""","baseCheckpoint":{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10","checkpoint":0}""", false, null)]
+    [InlineData(""","baseCheckpoint":{"id":"someone","checkpoint":3}""", false, null)]
+    public void Parses_TheBaseCheckpointOfAnUpsert(string property, bool valid, long? checkpoint)
+    {
+        HistorySyncRequest? request = HistorySyncProtocol.Parse(
+            Utf8($$"""{"v":1,"rid":"2","op":"upsert","list":"text","ifUnchangedSince":null,"item":{{ItemJson}}{{property}}}"""),
+            out _, out string? error);
+
+        Assert.Equal(valid, request is not null);
+        Assert.Equal(valid ? null : HistorySyncErrors.BadRequest, error);
+        Assert.Equal(
+            checkpoint is long number ? new HistorySyncCheckpoint("7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10", number) : null,
+            request?.BaseCheckpoint);
+    }
+
     [Theory]
     [InlineData("jpg", "jpg")]
     [InlineData("jpeg", "jpg")]
@@ -145,7 +169,7 @@ public class HistorySyncProtocolTests
         HistorySyncHello hello = new(@"C:\Users\Test\history", @"C:\Users\Test\HistorySyncJournal.json", true, false, "4.17.0");
 
         Assert.Equal(
-            """{"v":1,"rid":"1","ok":true,"result":{"protocol":1,"appVersion":"4.17.0","historyPath":"C:\\Users\\Test\\history","journalPath":"C:\\Users\\Test\\HistorySyncJournal.json","useHistory":true,"packaged":false}}""",
+            """{"v":1,"rid":"1","ok":true,"result":{"protocol":1,"appVersion":"4.17.0","historyPath":"C:\\Users\\Test\\history","journalPath":"C:\\Users\\Test\\HistorySyncJournal.json","useHistory":true,"packaged":false,"etwCheckpoints":true}}""",
             ResponseText(HistorySyncProtocol.HelloResponse("1", hello)));
         Assert.Equal("""{"v":1,"rid":"2","ok":true,"result":{"created":true}}""",
             ResponseText(HistorySyncProtocol.ResultResponse("2", HistorySyncOperation.Upsert, HistorySyncResult.Success(created: true))));

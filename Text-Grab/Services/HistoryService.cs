@@ -98,6 +98,7 @@ public partial class HistoryService : IDisposable
         DisposeCachedBitmap();
 
         FileUtilities.TryDeleteHistoryDirectory();
+        TextItemDeleted?.Invoke(null);
     }
 
     public List<HistoryInfo> GetEditWindows()
@@ -296,6 +297,7 @@ public partial class HistoryService : IDisposable
         _hasPendingWrite = false;
         ReleaseLoadedHistoriesCore();
 
+        _textFileStamp = HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly));
         (HistoryTextOnly, bool textHistoryNeedsRewrite) =
             await HistoryFileUtilities.LoadHistoryAsync(nameof(HistoryTextOnly));
         _textHistoryLoaded = true;
@@ -320,6 +322,7 @@ public partial class HistoryService : IDisposable
             MarkHistoryDirty();
 
         TouchHistoryCache();
+        HistoriesReloaded?.Invoke();
     }
 
     public async Task PopulateMenuItemWithRecentGrabs(MenuItem recentGrabsMenuItem)
@@ -529,6 +532,12 @@ public partial class HistoryService : IDisposable
                 HistoryTextOnly,
                 nameof(HistoryTextOnly),
                 HistoryFileUtilities.MaxHistoryTextOnly);
+
+            if (saved)
+            {
+                _textFileStamp = HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly));
+                TextHistoryWritten?.Invoke(_lastCheckpointSubmission);
+            }
         }
 
         if (_imageHistoryLoaded)
@@ -575,10 +584,14 @@ public partial class HistoryService : IDisposable
     {
         EnsureTextHistoryLoaded();
         TouchHistoryCache();
-        if (HistoryTextOnly.Remove(historyItem) && !string.IsNullOrWhiteSpace(historyItem.ID))
+        bool removed = HistoryTextOnly.Remove(historyItem) && !string.IsNullOrWhiteSpace(historyItem.ID);
+        if (removed)
             HistorySyncJournalUtilities.RecordDeletion(historyItem.ID, HistorySyncJournalUtilities.TextList);
 
         MarkHistoryDirty();
+
+        if (removed)
+            TextItemDeleted?.Invoke(historyItem.ID);
     }
 
     /// <summary>
@@ -711,6 +724,8 @@ public partial class HistoryService : IDisposable
         if (_textHistoryLoaded)
             return;
 
+        // Before reading, so a write that lands in between still shows as a change.
+        _textFileStamp = HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly));
         (HistoryTextOnly, bool textHistoryNeedsRewrite) =
             HistoryFileUtilities.LoadHistoryBlocking(nameof(HistoryTextOnly));
         _textHistoryLoaded = true;
@@ -751,6 +766,7 @@ public partial class HistoryService : IDisposable
         HistoryTextOnly.Clear();
         _imageHistoryLoaded = false;
         _textHistoryLoaded = false;
+        _textFileStamp = null;
         _lastHistoryAccessUtc = DateTimeOffset.MinValue;
         historyCacheReleaseTimer.Stop();
     }

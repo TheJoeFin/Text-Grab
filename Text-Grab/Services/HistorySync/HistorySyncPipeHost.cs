@@ -248,7 +248,7 @@ public sealed class HistorySyncPipeHost : IDisposable
         if (request.ImageBytes is null)
         {
             return await _runOnUi(
-                () => _target.ApplyExternalUpsert(item, request.List, request.IfUnchangedSince, null)).ConfigureAwait(false);
+                () => _target.ApplyExternalUpsert(item, request.List, request.IfUnchangedSince, null, request.BaseCheckpoint)).ConfigureAwait(false);
         }
 
         // Keep the bytes as sent: GetImageFileAsync reads the format from the content. Text Grab
