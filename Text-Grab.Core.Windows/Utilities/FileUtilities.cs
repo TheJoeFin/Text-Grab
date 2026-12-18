@@ -111,6 +111,22 @@ public class FileUtilities
         return GetFolderPathUnpackaged("", FileStorageKind.WithHistory);
     }
 
+    /// <summary>
+    /// The folder <see cref="FileStorageKind.WithExe"/> files are saved in: LocalState when
+    /// packaged, the exe's folder when unpackaged, and the profile's data folder under an
+    /// automation profile. In the first two it is the history folder's parent.
+    /// </summary>
+    internal static string GetPathToLocalDataFolder()
+    {
+        if (AutomationProfile.Current is AutomationProfile profile)
+            return profile.DataDirectory;
+
+        if (PackageIdentity.IsPackaged())
+            return ApplicationData.Current.LocalFolder.Path;
+
+        return GetFolderPathUnpackaged("", FileStorageKind.WithExe);
+    }
+
     public static Task<string> GetTextFileAsync(string fileName, FileStorageKind storageKind)
     {
         if (AutomationProfile.Current is not null)
