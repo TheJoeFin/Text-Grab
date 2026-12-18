@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Text_Grab.Models;
@@ -43,6 +44,17 @@ public static class HistoryFileUtilities
 
     private const string WordBorderInfoFileSuffix = ".wordborders.json";
 
+    /// <summary>How old a <see cref="SafeFileWriter"/> leftover must be before it is cleaned up.</summary>
+    private static readonly TimeSpan StaleTempFileAge = TimeSpan.FromHours(1);
+
+    /// <summary><c>{destination}.{id}.tmp</c> or <c>{destination}.{id}.bak.tmp</c>, as <see cref="SafeFileWriter"/> names them.</summary>
+    private static readonly Regex SafeFileLeftoverName = new(
+        @"^(?<destination>.+)\.[0-9a-f]{8}(?<backup>\.bak)?\.tmp$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Set once <see cref="DeleteStaleTempFiles()"/> has run in this process.</summary>
+    private static int _staleTempFilesChecked;
+
     private static readonly AsyncLocal<bool> HistoryLanguageKindFallbackUsed = new();
 
     private static readonly JsonSerializerOptions HistoryJsonOptions = new()
@@ -62,6 +74,9 @@ public static class HistoryFileUtilities
 
     internal static async Task<(List<HistoryInfo> HistoryItems, bool NeedsRewrite)> LoadHistoryAsync(string fileName)
     {
+        if (Interlocked.Exchange(ref _staleTempFilesChecked, 1) == 0)
+            DeleteStaleTempFiles();
+
         string rawText = await FileUtilities.GetTextFileAsync($"{fileName}.json", FileStorageKind.WithHistory);
 
         if (string.IsNullOrWhiteSpace(rawText))
@@ -434,6 +449,132 @@ public static class HistoryFileUtilities
             Debug.WriteLine($"Access denied when deleting history file '{filePath}': {ex}");
         }
     }
+
+    /// <summary>
+    /// Cleans up after a <see cref="SafeFileWriter"/> save that stopped halfway, for example
+    /// because the app was closed: <c>.tmp</c> leftovers more than an hour old in the history
+    /// folder, and the journal's own leftovers beside it. Runs once per process, from the first
+    /// <see cref="LoadHistoryAsync"/>. I/O errors are logged, never thrown.
+    /// </summary>
+    internal static void DeleteStaleTempFiles()
+    {
+        try
+        {
+            DeleteStaleTempFiles(GetHistoryPathBlocking(), FileUtilities.GetPathToLocalDataFolder());
+        }
+        catch (Exception ex)
+        {
+            // Cleanup must never stop history from loading.
+            Debug.WriteLine($"Failed to clean up stale history temp files. {ex}");
+        }
+    }
+
+    /// <summary>
+    /// For each leftover, the destination is its name without the <c>.{id}.tmp</c> or
+    /// <c>.{id}.bak.tmp</c> ending. When the destination exists, the leftover is deleted. When it is
+    /// missing, a replace stopped halfway, so a whole file is put back before anything is deleted:
+    /// the newest backup, or else, for a <c>.json</c> destination, the newest temp file that parses.
+    /// Anything else is an interrupted first write, which may be partial, and is deleted.
+    /// </summary>
+    /// <remarks>
+    /// In the journal's folder only the journal's leftovers are touched: an unpackaged install's
+    /// exe folder isn't Text Grab's alone.
+    /// </remarks>
+    internal static void DeleteStaleTempFiles(string historyFolder, string journalFolder)
+    {
+        DateTime cutoffUtc = DateTime.UtcNow - StaleTempFileAge;
+        DeleteStaleTempFiles(historyFolder, "*.tmp", cutoffUtc);
+        DeleteStaleTempFiles(journalFolder, $"{HistorySyncJournalUtilities.FileName}.*.tmp", cutoffUtc);
+    }
+
+    private static void DeleteStaleTempFiles(string folder, string searchPattern, DateTime cutoffUtc)
+    {
+        List<IGrouping<string, StaleTempFile>> leftoversByDestination;
+        try
+        {
+            if (!Directory.Exists(folder))
+                return;
+
+            leftoversByDestination = [.. Directory.EnumerateFiles(folder, searchPattern)
+                .Select(path => (Path: path, Match: SafeFileLeftoverName.Match(Path.GetFileName(path))))
+                .Where(file => file.Match.Success)
+                .Select(file => new StaleTempFile(
+                    file.Path,
+                    file.Match.Groups["destination"].Value,
+                    file.Match.Groups["backup"].Success,
+                    File.GetLastWriteTimeUtc(file.Path)))
+                .Where(file => file.LastWriteTimeUtc < cutoffUtc)
+                .GroupBy(file => file.DestinationName, StringComparer.OrdinalIgnoreCase)];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"Failed to look for stale temp files in '{folder}'. {ex}");
+            return;
+        }
+
+        foreach (IGrouping<string, StaleTempFile> leftovers in leftoversByDestination)
+        {
+            try
+            {
+                DeleteStaleTempFilesOf(Path.Combine(folder, leftovers.Key), [.. leftovers]);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"Failed to clean up stale temp files for '{leftovers.Key}'. {ex}");
+            }
+        }
+    }
+
+    private static void DeleteStaleTempFilesOf(string destination, List<StaleTempFile> leftovers)
+    {
+        StaleTempFile? restored = null;
+
+        if (!File.Exists(destination))
+        {
+            restored = leftovers.Where(file => file.IsBackup).MaxBy(file => file.LastWriteTimeUtc);
+
+            if (restored is null && string.Equals(Path.GetExtension(destination), ".json", StringComparison.OrdinalIgnoreCase))
+            {
+                restored = leftovers
+                    .Where(file => !file.IsBackup && ParsesAsJson(file.Path))
+                    .MaxBy(file => file.LastWriteTimeUtc);
+            }
+
+            // Throws if the move fails, so nothing is deleted while the destination is missing.
+            if (restored is not null)
+                File.Move(restored.Path, destination);
+        }
+
+        foreach (StaleTempFile leftover in leftovers)
+        {
+            if (leftover == restored)
+                continue;
+
+            try
+            {
+                File.Delete(leftover.Path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"Failed to delete stale temp file '{leftover.Path}'. {ex}");
+            }
+        }
+    }
+
+    private static bool ParsesAsJson(string path)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { AllowTrailingCommas = true });
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private sealed record StaleTempFile(string Path, string DestinationName, bool IsBackup, DateTime LastWriteTimeUtc);
 
     #endregion Deleting artifacts
 

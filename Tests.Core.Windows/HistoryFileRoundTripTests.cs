@@ -396,6 +396,97 @@ public sealed class HistoryFileRoundTripTests : IDisposable
         Assert.False(File.Exists(Path.Combine(HistoryFolder, "disposed.bmp")));
     }
 
+    [Fact]
+    public void StaleTempFiles_WhoseDestinationExists_AreDeleted_OthersStay()
+    {
+        File.WriteAllText(HistoryFile("HistoryTextOnly.json"), "[]");
+        File.WriteAllText(HistoryFile("grab.bmp"), "image");
+        string oldTemp = Leftover(HistoryFolder, "HistoryTextOnly.json.0123abcd.tmp", "[1]", Stale);
+        string oldBackup = Leftover(HistoryFolder, "HistoryTextOnly.json.0123abcd.bak.tmp", "[0]", Stale);
+        string oldImageTemp = Leftover(HistoryFolder, "grab.bmp.89abcdef.tmp", "partial", Stale);
+        string newTemp = Leftover(HistoryFolder, "HistoryTextOnly.json.fedcba98.tmp", "[2]", TimeSpan.FromMinutes(5));
+        string oldNotATemp = Leftover(HistoryFolder, "notes.txt", "kept", Stale);
+        string oldOtherTemp = Leftover(HistoryFolder, "not-ours.tmp", "kept", Stale);
+
+        HistoryFileUtilities.DeleteStaleTempFiles();
+
+        Assert.False(File.Exists(oldTemp));
+        Assert.False(File.Exists(oldBackup));
+        Assert.False(File.Exists(oldImageTemp));
+        Assert.True(File.Exists(newTemp));
+        Assert.True(File.Exists(oldNotATemp));
+        Assert.True(File.Exists(oldOtherTemp));
+        Assert.Equal("[]", File.ReadAllText(HistoryFile("HistoryTextOnly.json")));
+        Assert.Equal("image", File.ReadAllText(HistoryFile("grab.bmp")));
+    }
+
+    [Fact]
+    public void StaleTempFiles_DestinationMissing_TheNewestBackupIsPutBack()
+    {
+        Leftover(HistoryFolder, "HistoryTextOnly.json.0123abcd.bak.tmp", "[\"older backup\"]", TimeSpan.FromHours(3));
+        Leftover(HistoryFolder, "HistoryTextOnly.json.89abcdef.bak.tmp", "[\"newer backup\"]", Stale);
+        string temp = Leftover(HistoryFolder, "HistoryTextOnly.json.89abcdef.tmp", "[\"new contents\"]", Stale);
+
+        HistoryFileUtilities.DeleteStaleTempFiles();
+
+        Assert.Equal("[\"newer backup\"]", File.ReadAllText(HistoryFile("HistoryTextOnly.json")));
+        Assert.False(File.Exists(temp));
+        Assert.Empty(Directory.GetFiles(HistoryFolder, "*.tmp"));
+    }
+
+    [Fact]
+    public void StaleTempFiles_DestinationMissing_AJsonTempThatParses_IsPutInPlace()
+    {
+        Leftover(HistoryFolder, "RecentFiles.json.0123abcd.tmp", "[ \"whole\" ]", Stale);
+
+        HistoryFileUtilities.DeleteStaleTempFiles();
+
+        Assert.Equal("[ \"whole\" ]", File.ReadAllText(HistoryFile("RecentFiles.json")));
+        Assert.Empty(Directory.GetFiles(HistoryFolder, "*.tmp"));
+    }
+
+    [Theory]
+    [InlineData("HistoryTextOnly.json", "[ { \"ID\": \"cut off")]
+    [InlineData("HistoryTextOnly.json", "")]
+    [InlineData("grab.bmp", "an image is never replaced, so its temp may be partial")]
+    public void StaleTempFiles_DestinationMissing_ATempThatCannotBeTrusted_IsDeleted(string destination, string contents)
+    {
+        Leftover(HistoryFolder, $"{destination}.0123abcd.tmp", contents, Stale);
+
+        HistoryFileUtilities.DeleteStaleTempFiles();
+
+        Assert.False(File.Exists(HistoryFile(destination)));
+        Assert.Empty(Directory.GetFiles(HistoryFolder, "*.tmp"));
+    }
+
+    [Fact]
+    public void StaleTempFiles_BesideTheJournal_OnlyTheJournalsAreCleanedUp()
+    {
+        string dataFolder = Path.Combine(_root, "data");
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(dataFolder).FullName, "HistorySyncJournal.json"), "{}");
+        string journalTemp = Leftover(dataFolder, "HistorySyncJournal.json.0123abcd.tmp", "{}", Stale);
+        string journalBackup = Leftover(dataFolder, "HistorySyncJournal.json.0123abcd.bak.tmp", "{}", Stale);
+        string otherTemp = Leftover(dataFolder, "settings.json.0123abcd.tmp", "{}", Stale);
+
+        HistoryFileUtilities.DeleteStaleTempFiles();
+
+        Assert.False(File.Exists(journalTemp));
+        Assert.False(File.Exists(journalBackup));
+        Assert.True(File.Exists(otherTemp));
+    }
+
+    private static readonly TimeSpan Stale = TimeSpan.FromHours(2);
+
+    private string HistoryFile(string name) => Path.Combine(Directory.CreateDirectory(HistoryFolder).FullName, name);
+
+    private static string Leftover(string folder, string name, string contents, TimeSpan age)
+    {
+        string path = Path.Combine(Directory.CreateDirectory(folder).FullName, name);
+        File.WriteAllText(path, contents);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow - age);
+        return path;
+    }
+
     private static Bitmap ScreenStyleBitmap()
     {
         // The pixel format ImageMethods.BitmapSourceToBitmap and the screen-capture paths use.
