@@ -328,6 +328,31 @@ public sealed class HistoryFileRoundTripTests : IDisposable
     /// Only history saves changed. Another storage kind still lands in its own folder, as UTF-8
     /// with no BOM: <c>new UTF8Encoding(true).GetBytes</c> in the unpackaged save never wrote one.
     /// </summary>
+    /// <summary>
+    /// SyncRevision is written only when set, so a history file is byte-for-byte unchanged for a
+    /// user who never syncs, and it survives a write and reload.
+    /// </summary>
+    [Fact]
+    public async Task SyncRevision_IsWrittenOnlyWhenSet_AndRoundTrips()
+    {
+        HistoryInfo synced = Item("synced", day: 1);
+        synced.SyncRevision = "1907";
+        HistoryInfo local = Item("local", day: 2);
+
+        HistoryFileUtilities.WriteHistoryFiles([synced, local], TextHistory, HistoryFileUtilities.MaxHistoryTextOnly);
+
+        using (System.Text.Json.JsonDocument saved = System.Text.Json.JsonDocument.Parse(
+            await File.ReadAllTextAsync(Path.Combine(HistoryFolder, $"{TextHistory}.json"), TestContext.Current.CancellationToken)))
+        {
+            System.Text.Json.JsonElement[] items = [.. saved.RootElement.EnumerateArray()];
+            Assert.Equal("1907", items[0].GetProperty(nameof(HistoryInfo.SyncRevision)).GetString());
+            Assert.False(items[1].TryGetProperty(nameof(HistoryInfo.SyncRevision), out _));
+        }
+
+        (List<HistoryInfo> loaded, _) = await HistoryFileUtilities.LoadHistoryAsync(TextHistory);
+        Assert.Equal(["1907", null], loaded.Select(item => item.SyncRevision));
+    }
+
     [Fact]
     public async Task OtherStorageKinds_StillSaveToTheirOwnFolder()
     {

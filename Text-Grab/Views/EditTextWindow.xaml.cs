@@ -99,6 +99,8 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
     private CancellationTokenSource? _transcriptionCts;
     private CancellationTokenSource? cancellationTokenForDirOCR;
     private string historyId = string.Empty;
+    // The SyncRevision of the history item historyId came from, carried to the item this window saves.
+    private string? historySyncRevision;
     private int numberOfContextMenuItems;
     private string? OpenedFilePath;
     private bool placedFromFileBounds;
@@ -213,6 +215,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
         RestoreCodeLanguage(historyInfo);
 
         historyId = historyInfo.ID;
+        historySyncRevision = historyInfo.SyncRevision;
         UseHistoryBottomBarPreference(historyInfo);
 
         if (historyInfo.PositionRect != System.Drawing.RectangleF.Empty)
@@ -591,10 +594,14 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
             EditTextTableDocumentJson = tableDocument?.SerializeToJson(),
             BottomBarFileExtension = BottomBarPreferencePath is string path ? System.IO.Path.GetExtension(path) : null,
             LayoutId = LayoutIdToSave(),
+            SyncRevision = historySyncRevision,
         };
 
         if (string.IsNullOrWhiteSpace(historyId))
+        {
             historyId = Guid.NewGuid().ToString();
+            historySyncRevision = null;
+        }
 
         historyInfo.ID = historyId;
 

@@ -675,21 +675,65 @@ public class HistoryServiceTests
         Assert.False(File.Exists(HistorySyncJournalUtilities.GetJournalPath()));
     }
 
+    /// <summary>
+    /// A new window whose text matches an existing item takes over that item: its ID and its
+    /// SyncRevision. That replaces the item; it deletes nothing.
+    /// </summary>
     [WpfFact]
-    public void SameTextTakeover_RecordsNoDeletion()
+    public void SameTextTakeover_KeepsTheIdAndSyncRevision_AndRecordsNoDeletion()
     {
         using TemporaryProfile profile = TemporaryProfile.Create("journal-takeover");
+        HistoryInfo existing = TextItem("existing", "same text");
+        existing.SyncRevision = "1907";
         using HistoryService service = new();
-        SetPrivateField(service, "HistoryTextOnly", new List<HistoryInfo> { TextItem("existing", "same text") });
+        SetPrivateField(service, "HistoryTextOnly", new List<HistoryInfo> { existing });
         SetPrivateField(service, "_textHistoryLoaded", true);
 
         EditTextWindow window = new();
         window.Session.Text = "same text";
+        Assert.Null(window.AsHistoryItem().SyncRevision);
         service.SaveToHistory(window);
 
-        Assert.Equal("existing", Assert.Single(service.GetEditWindows()).ID);
+        HistoryInfo saved = Assert.Single(service.GetEditWindows());
+        Assert.Equal("existing", saved.ID);
+        Assert.Equal("1907", saved.SyncRevision);
         Assert.False(File.Exists(HistorySyncJournalUtilities.GetJournalPath()));
     }
+
+    [WpfFact]
+    public void EditTextWindow_CarriesTheSyncRevisionOfTheItemItOpened()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("revision-etw");
+        HistoryInfo opened = TextItem("opened", "opened text");
+        opened.SyncRevision = "1911";
+        using HistoryService service = new();
+        SetPrivateField(service, "HistoryTextOnly", new List<HistoryInfo> { opened });
+        SetPrivateField(service, "_textHistoryLoaded", true);
+
+        EditTextWindow window = new(opened);
+        window.Session.Text = "edited text";
+        service.SaveToHistory(window);
+
+        HistoryInfo saved = Assert.Single(service.GetEditWindows());
+        Assert.Equal("opened", saved.ID);
+        Assert.Equal("1911", saved.SyncRevision);
+        Assert.Equal("edited text", saved.TextContent);
+    }
+
+    [WpfFact]
+    public void EditTextWindow_ShowingAHistoryItem_TakesItsSyncRevision()
+    {
+        HistoryInfo shown = TextItem("shown", "shown text");
+        shown.SyncRevision = "2001";
+
+        EditTextWindow window = new();
+        window.ShowHistoryItem(shown);
+        HistoryInfo saved = window.AsHistoryItem();
+
+        Assert.Equal("shown", saved.ID);
+        Assert.Equal("2001", saved.SyncRevision);
+    }
+
 
     [WpfFact]
     public async Task DeleteHistory_RecordsTheClear_AndTheJournalOutlivesTheFolder()

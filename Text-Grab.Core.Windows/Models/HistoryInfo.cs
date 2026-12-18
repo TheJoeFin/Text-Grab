@@ -89,6 +89,14 @@ public class HistoryInfo : IEquatable<HistoryInfo>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LayoutId { get; set; }
 
+    /// <summary>
+    /// Opaque version marker set by the sync pipe (H2). Text Grab never reads it. A window copies it
+    /// from the history item it opened to the item it saves, so the sync hub can tell which version an
+    /// edit started from. Omitted when null; older builds drop it, and the hub copes with that.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SyncRevision { get; set; }
+
     [JsonIgnore]
     public ILanguage OcrLanguage
     {

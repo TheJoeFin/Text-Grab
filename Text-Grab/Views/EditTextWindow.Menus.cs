@@ -490,6 +490,7 @@ public partial class EditTextWindow
         SetEditorMode(editorMode);
 
         historyId = history.ID;
+        historySyncRevision = history.SyncRevision;
         _ = Dispatcher.BeginInvoke(ShowResumeReadingBookmarkIfNeeded, DispatcherPriority.ApplicationIdle);
     }
 
