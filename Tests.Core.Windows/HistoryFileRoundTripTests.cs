@@ -266,7 +266,8 @@ public sealed class HistoryFileRoundTripTests : IDisposable
         await File.WriteAllTextAsync(
             Path.Combine(HistoryFolder, $"{TextHistory}.json"),
             """[ { "ID": "bom", "CaptureDateTime": "2024-01-01T00:00:00+00:00", "TextContent": "kept", "SourceMode": "EditText" } ]""",
-            new UTF8Encoding(encoderShouldEmitUTF8Identifier: withBom));
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: withBom),
+            TestContext.Current.CancellationToken);
 
         (List<HistoryInfo> loaded, bool needsRewrite) = await HistoryFileUtilities.LoadHistoryAsync(TextHistory);
 
@@ -308,7 +309,7 @@ public sealed class HistoryFileRoundTripTests : IDisposable
 
         Assert.True(await FileUtilities.SaveImageFile(image, $"{source}.bmp", FileStorageKind.WithHistory));
 
-        byte[] saved = await File.ReadAllBytesAsync(Path.Combine(HistoryFolder, $"{source}.bmp"));
+        byte[] saved = await File.ReadAllBytesAsync(Path.Combine(HistoryFolder, $"{source}.bmp"), TestContext.Current.CancellationToken);
         Assert.StartsWith(expectedSignature, Convert.ToHexString(saved));
     }
 
