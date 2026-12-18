@@ -31,12 +31,12 @@ Three changes, with nothing the user can see:
 
 ## Current state (verify)
 
-Line numbers were checked on 2026-12-16 on `feature/pdf-table-cells` @ `fd4ad4e`. Re-check them with a search.
+Line numbers were checked on 2026-12-16 on `feature/pdf-table-cells` @ `fd4ad4e`. Re-check them with a search. H1 was built on `dev` @ `ad2b9c6`, where only `GrabFrame.xaml.cs` differs among these files (`AsHistoryItem` is at :1535 there).
 
 **Text saves.** `Text-Grab.Core.Windows/Utilities/FileUtilities.cs`:
 - `SaveTextFile` (:135) dispatches to one of two methods.
 - `SaveTextFilePackaged` (:333) uses `CreateFileAsync(ReplaceExisting)`, then a `DataWriter` into the same file. It writes UTF-8 with no BOM.
-- `SaveTextFileUnpackaged` (:356) calls `File.Delete`, then `File.Create`. It writes UTF-8 *with* a BOM (`AddText`, :237).
+- `SaveTextFileUnpackaged` (:356) calls `File.Delete`, then `File.Create`. It also writes UTF-8 with no BOM: `AddText` (:237) uses `new UTF8Encoding(true).GetBytes`, and `GetBytes` never writes the preamble. (Corrected 2026-12-17; this said "*with* a BOM".)
 - An automation profile always takes the unpackaged path.
 
 **Image saves.** Same file:
@@ -45,7 +45,7 @@ Line numbers were checked on 2026-12-16 on `feature/pdf-table-cells` @ `fd4ad4e`
 - `SaveImageFileUnpackaged` (:300) deletes the file, then calls `image.Save(path)` with no format. GDI+ then uses the image's raw format, or PNG when there's no encoder for it. A screen capture is probably PNG data in a `.bmp` name.
 - `HistoryService` does not await `SaveImageFile` (`HistoryService.cs:443`, `:464`). Keep it that way.
 
-**History JSON writes.** `HistoryFileUtilities.WriteHistoryFiles` (:143) calls `SaveHistoryTextFileBlocking` (:446), which calls `SaveTextFile(..., FileStorageKind.WithHistory)`. The word-border sidecars (`PersistWordBorderData`, :246) and `RecentFiles.json` (`HistoryService.RecordRecentFile`) go through the same call.
+**History JSON writes.** `HistoryFileUtilities.WriteHistoryFiles` (:143) calls `SaveHistoryTextFileBlocking` (:446), which calls `SaveTextFile(..., FileStorageKind.WithHistory)`. The word-border sidecars (`PersistWordBorderData`, :246) and `RecentFiles.json` (`HistoryService.RecordRecentFile`) go through the same call. So do three stores this list used to miss: `FileViewStateStore`, `FileWindowPlacementStore` and `ReadingPositionStore` (`Text-Grab/Services/`). They read back with `File.ReadAllText`, which accepts either form.
 
 **Folders.**
 - `GetPathToHistory` (:99) returns:
@@ -121,7 +121,7 @@ internal static Task<bool> WriteAsync(
 - resolves the folder with `GetPathToHistory()`;
 - writes `Encoding.UTF8.GetBytes(textContent)` through `SafeFileWriter`, in every mode. That's UTF-8 with no BOM.
 
-Unpackaged files used to have a BOM. Both readers accept either form: `GetTextFilePackaged` uses a `StreamReader`, and `GetTextFileUnpackaged` uses `File.ReadAllTextAsync`. Add a test that a file with a BOM still loads.
+That's what both saves already wrote (see *Current state*; an earlier version of this plan said unpackaged files had a BOM). A file written by another tool may still have one, and both readers accept either form: `GetTextFilePackaged` uses a `StreamReader`, and `GetTextFileUnpackaged` uses `File.ReadAllTextAsync`. Add a test that a file with a BOM still loads.
 
 **Images.** `SaveImageFile` with `WithHistory`:
 
@@ -272,7 +272,7 @@ Commit after each step that passes the gates.
    - it serializes only when set and round-trips through `WriteHistoryFiles` and `LoadHistoryAsync`;
    - `SaveToHistory(EditTextWindow)` carries it through the same-text takeover.
 
-   For `EditTextWindow` and `GrabFrame`, follow the existing window tests (`EditTextWindowCodeModeOpenFileTests` shows how a window is driven in tests). If a window test isn't practical, say so in the report and cover it by the manual check.
+   For `EditTextWindow` and `GrabFrame`, follow the existing window tests (`EditTextWindowCodeModeOpenFileTests` shows how a window is driven in tests). If a window test isn't practical, say so in the report and cover it by the manual check. (Found while building: `GrabFrame` can't be constructed in `Tests`, because its XAML needs App.xaml's `TitleBarButtonStyle`. A failed construction also left the next WPF test on another thread failing, so don't try.)
 8. **Manual checks** (below), then the report.
 
 ## Out of scope
