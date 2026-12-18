@@ -503,6 +503,26 @@ public sealed class HistoryFileRoundTripTests : IDisposable
         Assert.True(File.Exists(otherTemp));
     }
 
+    /// <summary>
+    /// H2 keeps a phone's photo as the JPEG or PNG bytes it was sent, named .jpg or .png. The loader
+    /// reads the format from the bytes, so those load like the .bmp files Text Grab writes.
+    /// </summary>
+    [Theory]
+    [InlineData("phone.jpg", "jpeg")]
+    [InlineData("phone.png", "png")]
+    public async Task HistoryImage_LoadsByContent_WhateverItsExtension(string fileName, string format)
+    {
+        ImageFormat imageFormat = format == "jpeg" ? ImageFormat.Jpeg : ImageFormat.Png;
+        using (Bitmap source = ScreenStyleBitmap())
+            source.Save(HistoryFile(fileName), imageFormat);
+
+        using Bitmap? loaded = await FileUtilities.GetImageFileAsync(fileName, FileStorageKind.WithHistory);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(imageFormat.Guid, loaded.RawFormat.Guid);
+        Assert.Equal(new Size(16, 12), loaded.Size);
+    }
+
     private static readonly TimeSpan Stale = TimeSpan.FromHours(2);
 
     private string HistoryFile(string name) => Path.Combine(Directory.CreateDirectory(HistoryFolder).FullName, name);
