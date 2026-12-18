@@ -199,6 +199,16 @@ public static class HistoryFileUtilities
         return false;
     }
 
+    /// <summary>
+    /// Which version of a history file is on disk, to notice one that another process wrote. A missing
+    /// file has a stamp of its own.
+    /// </summary>
+    internal static HistoryFileStamp GetHistoryFileStamp(string fileName)
+    {
+        FileInfo file = new(Path.Combine(GetHistoryPathBlocking(), $"{fileName}.json"));
+        return file.Exists ? new HistoryFileStamp(file.LastWriteTimeUtc, file.Length) : default;
+    }
+
     #endregion Loading and writing
 
     #region Normalization

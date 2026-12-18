@@ -29,7 +29,14 @@ internal sealed record HistorySyncRequest(
     HistoryInfo? Item = null,
     string? Id = null,
     byte[]? ImageBytes = null,
-    string? ImageExtension = null);
+    string? ImageExtension = null,
+    HistorySyncCheckpoint? BaseCheckpoint = null);
+
+/// <summary>
+/// The checkpoint of an open Edit Text Window that an upsert was made from (sync H3): the hub merged it
+/// into the item, so replacing it loses nothing.
+/// </summary>
+public sealed record HistorySyncCheckpoint(string Id, long Checkpoint);
 
 /// <summary>What <c>hello</c> reports. The app reads it on the UI thread.</summary>
 public sealed record HistorySyncHello(
@@ -147,11 +154,14 @@ internal static class HistorySyncProtocol
             return null;
         }
 
-        if (item is null)
+        if (item is null || !TryGetBaseCheckpoint(root, out HistorySyncCheckpoint? baseCheckpoint))
             return null;
 
         if (!root.TryGetProperty("image", out JsonElement image) || image.ValueKind == JsonValueKind.Null)
-            return new HistorySyncRequest(rid, HistorySyncOperation.Upsert, list, ifUnchangedSince, item);
+        {
+            return new HistorySyncRequest(rid, HistorySyncOperation.Upsert, list, ifUnchangedSince, item,
+                BaseCheckpoint: baseCheckpoint);
+        }
 
         if (image.ValueKind != JsonValueKind.Object
             || !TryGetString(image, "ext", out string? extension)
@@ -186,7 +196,21 @@ internal static class HistorySyncProtocol
             return null;
 
         return new HistorySyncRequest(rid, HistorySyncOperation.Upsert, list, ifUnchangedSince, item,
-            ImageBytes: bytes, ImageExtension: normalizedExtension);
+            ImageBytes: bytes, ImageExtension: normalizedExtension, BaseCheckpoint: baseCheckpoint);
+    }
+
+    /// <summary><c>baseCheckpoint</c> may be missing or null. Anything else must name a checkpoint.</summary>
+    private static bool TryGetBaseCheckpoint(JsonElement root, out HistorySyncCheckpoint? checkpoint)
+    {
+        checkpoint = null;
+        if (!root.TryGetProperty("baseCheckpoint", out JsonElement property) || property.ValueKind == JsonValueKind.Null)
+            return true;
+
+        if (!HistorySyncDraft.TryReadCheckpoint(property, out string? id, out long number))
+            return false;
+
+        checkpoint = new HistorySyncCheckpoint(id, number);
+        return true;
     }
 
     private static bool TryGetString(JsonElement element, string name, [NotNullWhen(true)] out string? value)
@@ -236,6 +260,8 @@ internal static class HistorySyncProtocol
         writer.WriteString("journalPath", hello.JournalPath);
         writer.WriteBoolean("useHistory", hello.UseHistory);
         writer.WriteBoolean("packaged", hello.Packaged);
+        // An upsert may carry baseCheckpoint (sync H3).
+        writer.WriteBoolean("etwCheckpoints", true);
         writer.WriteEndObject();
     });
 

@@ -17,7 +17,11 @@ public partial class HistoryService : IHistorySyncTarget
     internal const int MaxExternalTextLength = 4_194_304;
 
     public HistorySyncResult ApplyExternalUpsert(HistoryInfo item, HistorySyncList list,
-        DateTimeOffset? ifUnchangedSince, string? newImageFileName)
+        DateTimeOffset? ifUnchangedSince, string? newImageFileName) =>
+        ApplyExternalUpsert(item, list, ifUnchangedSince, newImageFileName, baseCheckpoint: null);
+
+    public HistorySyncResult ApplyExternalUpsert(HistoryInfo item, HistorySyncList list,
+        DateTimeOffset? ifUnchangedSince, string? newImageFileName, HistorySyncCheckpoint? baseCheckpoint)
     {
         // After Dispose nothing would write the change, so it must not be reported as applied.
         if (_disposed)
@@ -72,6 +76,7 @@ public partial class HistoryService : IHistorySyncTarget
         }
 
         item.ImageContent = null;
+        item.SyncDraft = list == HistorySyncList.Text ? HistoryCheckpointPlanner.DraftToKeep(item, existing) : null;
         HistoryFileUtilities.NormalizeHistoryCompatibilityData(item);
 
         // Replace, never mutate: an open window may hold the existing object and save from it.
@@ -80,6 +85,17 @@ public partial class HistoryService : IHistorySyncTarget
 
         history.Add(item);
         MarkHistoryDirty();
+
+        if (list == HistorySyncList.Text)
+        {
+            // Proof only when the version just replaced is that very checkpoint.
+            bool isProven = baseCheckpoint is not null
+                && existing?.SyncDraft is HistorySyncDraft draft
+                && draft.Id == baseCheckpoint.Id
+                && draft.Checkpoint == baseCheckpoint.Checkpoint;
+            ExternalTextItemChanged?.Invoke(existing, item, isProven ? baseCheckpoint : null);
+        }
+
         return HistorySyncResult.Success(created: isNew);
     }
 

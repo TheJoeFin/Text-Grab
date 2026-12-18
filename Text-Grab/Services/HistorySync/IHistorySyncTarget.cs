@@ -17,6 +17,14 @@ public interface IHistorySyncTarget
     HistorySyncResult ApplyExternalUpsert(HistoryInfo item, HistorySyncList list,
         DateTimeOffset? ifUnchangedSince, string? newImageFileName);
 
+    /// <summary>
+    /// The same, when the hub also says <paramref name="baseCheckpoint"/> is part of what
+    /// <paramref name="item"/> was made from (sync H3). It never changes whether the upsert is accepted.
+    /// </summary>
+    HistorySyncResult ApplyExternalUpsert(HistoryInfo item, HistorySyncList list,
+        DateTimeOffset? ifUnchangedSince, string? newImageFileName, HistorySyncCheckpoint? baseCheckpoint) =>
+        ApplyExternalUpsert(item, list, ifUnchangedSince, newImageFileName);
+
     /// <summary>Deletes the item with <paramref name="id"/>, as if the user had deleted it.</summary>
     HistorySyncResult ApplyExternalDelete(string id, HistorySyncList list, DateTimeOffset? ifUnchangedSince);
 
