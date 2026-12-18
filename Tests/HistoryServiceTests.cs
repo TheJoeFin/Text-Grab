@@ -700,6 +700,27 @@ public class HistoryServiceTests
         Assert.False(File.Exists(HistorySyncJournalUtilities.GetJournalPath()));
     }
 
+    /// <summary>
+    /// The sync pipe deletes by ID, so the item may already be gone. Removing one that isn't in the
+    /// list does nothing and journals nothing.
+    /// </summary>
+    [WpfFact]
+    public void RemovingAMissingItem_DoesNotThrow_AndRecordsNothing()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("remove-missing");
+        using HistoryService service = new();
+        SetPrivateField(service, "HistoryTextOnly", new List<HistoryInfo> { TextItem("kept", "kept text") });
+        SetPrivateField(service, "_textHistoryLoaded", true);
+        SetPrivateField(service, "HistoryWithImage", new List<HistoryInfo>());
+        SetPrivateField(service, "_imageHistoryLoaded", true);
+
+        service.RemoveTextHistoryItem(TextItem("missing", "missing text"));
+        service.RemoveImageHistoryItem(ImageItem("missing-grab", "missing.bmp"));
+
+        Assert.Equal("kept", Assert.Single(service.GetEditWindows()).ID);
+        Assert.False(File.Exists(HistorySyncJournalUtilities.GetJournalPath()));
+    }
+
     [WpfFact]
     public void EditTextWindow_CarriesTheSyncRevisionOfTheItemItOpened()
     {
