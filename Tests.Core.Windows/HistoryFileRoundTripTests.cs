@@ -1,4 +1,6 @@
 using System.Drawing;
+using System.Drawing.Imaging;
+using System.Text;
 using Text_Grab.Core.Editing;
 using Text_Grab.Models;
 using Text_Grab.Utilities;
@@ -249,6 +251,91 @@ public sealed class HistoryFileRoundTripTests : IDisposable
 
         Assert.False(File.Exists(Path.Combine(HistoryFolder, "doomed.bmp")));
         Assert.False(File.Exists(Path.Combine(HistoryFolder, "doomed.wordborders.json")));
+    }
+
+    /// <summary>
+    /// Unpackaged builds wrote history files with a UTF-8 BOM, packaged builds without one. Both must
+    /// keep loading, whichever form the next save writes (H1).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HistoryFile_LoadsWithOrWithoutABom(bool withBom)
+    {
+        Directory.CreateDirectory(HistoryFolder);
+        await File.WriteAllTextAsync(
+            Path.Combine(HistoryFolder, $"{TextHistory}.json"),
+            """[ { "ID": "bom", "CaptureDateTime": "2024-01-01T00:00:00+00:00", "TextContent": "kept", "SourceMode": "EditText" } ]""",
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: withBom));
+
+        (List<HistoryInfo> loaded, bool needsRewrite) = await HistoryFileUtilities.LoadHistoryAsync(TextHistory);
+
+        Assert.Equal("kept", Assert.Single(loaded).TextContent);
+        Assert.False(needsRewrite);
+    }
+
+    [Fact]
+    public async Task ImageSave_LoadsBackThroughGetImageFileAsync()
+    {
+        using Bitmap screen = ScreenStyleBitmap();
+
+        Assert.True(await FileUtilities.SaveImageFile(screen, "grab.bmp", FileStorageKind.WithHistory));
+        using Bitmap? loaded = await FileUtilities.GetImageFileAsync("grab.bmp", FileStorageKind.WithHistory);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(screen.Size, loaded.Size);
+        Assert.Equal(screen.GetPixel(3, 4).ToArgb(), loaded.GetPixel(3, 4).ToArgb());
+    }
+
+    /// <summary>
+    /// Pins the bytes an unpackaged (or automation-profile) history image save writes. A screen
+    /// capture is a <see cref="ImageFormat.MemoryBmp"/> with no encoder, so it is saved as PNG data in
+    /// a <c>.bmp</c> name; a decoded file keeps its own format.
+    /// </summary>
+    [Theory]
+    [InlineData("screen", "89504E470D0A1A0A")]
+    [InlineData("png", "89504E470D0A1A0A")]
+    [InlineData("jpeg", "FFD8FF")]
+    public async Task ImageSave_WritesTheSameFormatAsBefore(string source, string expectedSignature)
+    {
+        using MemoryStream encoded = new();
+        using Bitmap image = source switch
+        {
+            "screen" => ScreenStyleBitmap(),
+            "png" => Decode(encoded, ImageFormat.Png),
+            _ => Decode(encoded, ImageFormat.Jpeg),
+        };
+
+        Assert.True(await FileUtilities.SaveImageFile(image, $"{source}.bmp", FileStorageKind.WithHistory));
+
+        byte[] saved = await File.ReadAllBytesAsync(Path.Combine(HistoryFolder, $"{source}.bmp"));
+        Assert.StartsWith(expectedSignature, Convert.ToHexString(saved));
+    }
+
+    private static Bitmap ScreenStyleBitmap()
+    {
+        // The pixel format ImageMethods.BitmapSourceToBitmap and the screen-capture paths use.
+        Bitmap bitmap = new(16, 12, PixelFormat.Format32bppPArgb);
+        using (Graphics graphics = Graphics.FromImage(bitmap))
+        {
+            graphics.Clear(Color.White);
+            graphics.FillRectangle(Brushes.DarkBlue, 2, 3, 6, 5);
+        }
+
+        Assert.Equal(ImageFormat.MemoryBmp.Guid, bitmap.RawFormat.Guid);
+        return bitmap;
+    }
+
+    /// <summary>A bitmap decoded from <paramref name="format"/> bytes; the stream must outlive it.</summary>
+    private static Bitmap Decode(MemoryStream stream, ImageFormat format)
+    {
+        using (Bitmap screen = ScreenStyleBitmap())
+            screen.Save(stream, format);
+
+        stream.Position = 0;
+        Bitmap decoded = new(stream);
+        Assert.Equal(format.Guid, decoded.RawFormat.Guid);
+        return decoded;
     }
 
     private Task WriteRawAsync(string historyName, string rawText)

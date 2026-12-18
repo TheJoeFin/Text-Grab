@@ -577,6 +577,112 @@ public class HistoryServiceTests
         }
     }
 
+    [WpfFact]
+    public void RemoveTextAndImageItems_DropOnlyThoseItems_AndTheImageFile()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("remove");
+        HistoryInfo keptText = TextItem("kept-text", "kept");
+        HistoryInfo removedText = TextItem("removed-text", "removed");
+        HistoryInfo keptImage = ImageItem("kept-image", "kept.bmp");
+        HistoryInfo removedImage = ImageItem("removed-image", "removed.bmp");
+        Directory.CreateDirectory(profile.HistoryDirectory);
+        File.WriteAllBytes(Path.Combine(profile.HistoryDirectory, "kept.bmp"), [1, 2, 3]);
+        File.WriteAllBytes(Path.Combine(profile.HistoryDirectory, "removed.bmp"), [1, 2, 3]);
+
+        using HistoryService service = new();
+        SetPrivateField(service, "HistoryTextOnly", new List<HistoryInfo> { keptText, removedText });
+        SetPrivateField(service, "_textHistoryLoaded", true);
+        SetPrivateField(service, "HistoryWithImage", new List<HistoryInfo> { keptImage, removedImage });
+        SetPrivateField(service, "_imageHistoryLoaded", true);
+
+        service.RemoveTextHistoryItem(removedText);
+        service.RemoveImageHistoryItem(removedImage);
+        service.WriteHistory();
+        service.ReleaseLoadedHistories();
+
+        Assert.Equal("kept-text", Assert.Single(service.GetEditWindows()).ID);
+        Assert.Equal("kept-image", Assert.Single(service.GetRecentGrabs()).ID);
+        Assert.True(File.Exists(Path.Combine(profile.HistoryDirectory, "kept.bmp")));
+        Assert.False(File.Exists(Path.Combine(profile.HistoryDirectory, "removed.bmp")));
+    }
+
+    [WpfFact]
+    public async Task DeleteHistory_RemovesTheHistoryFolder()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("delete");
+        Assert.True(await SaveHistoryFileAsync("HistoryTextOnly.json", [TextItem("doomed", "doomed")]));
+        Assert.True(Directory.Exists(profile.HistoryDirectory));
+
+        using HistoryService service = new();
+        Assert.Single(service.GetEditWindows());
+        service.DeleteHistory();
+
+        Assert.False(Directory.Exists(profile.HistoryDirectory));
+        Assert.Empty(service.GetEditWindows());
+    }
+
+    private static HistoryInfo TextItem(string id, string text, int minute = 0) => new()
+    {
+        ID = id,
+        CaptureDateTime = new DateTimeOffset(2024, 2, 1, 12, minute, 0, TimeSpan.Zero),
+        TextContent = text,
+        SourceMode = TextGrabMode.EditText,
+    };
+
+    private static HistoryInfo ImageItem(string id, string imagePath, int minute = 0) => new()
+    {
+        ID = id,
+        CaptureDateTime = new DateTimeOffset(2024, 2, 1, 12, minute, 0, TimeSpan.Zero),
+        TextContent = id,
+        ImagePath = imagePath,
+        SourceMode = TextGrabMode.GrabFrame,
+    };
+
+    /// <summary>
+    /// Points the history and data folders at a fresh temporary automation-profile root, with history
+    /// turned on, and puts everything back when disposed.
+    /// </summary>
+    private sealed class TemporaryProfile : IDisposable
+    {
+        private readonly IDisposable _scope;
+        private readonly bool _originalUseHistory;
+
+        private TemporaryProfile(string root, AutomationProfile profile)
+        {
+            Root = root;
+            Profile = profile;
+            _scope = AutomationProfile.OverrideCurrentForTests(profile);
+            _originalUseHistory = AppUtilities.TextGrabSettings.UseHistory;
+            AppUtilities.TextGrabSettings.UseHistory = true;
+        }
+
+        public string Root { get; }
+
+        public AutomationProfile Profile { get; }
+
+        public string HistoryDirectory => Profile.HistoryDirectory;
+
+        public string DataDirectory => Profile.DataDirectory;
+
+        public static TemporaryProfile Create(string name)
+        {
+            string root = Path.Combine(Path.GetTempPath(), $"text-grab-history-{name}-{Guid.NewGuid():N}");
+            AutomationProfile profile = AutomationProfile.TryCreate(
+                new[] { "Text-Grab.exe" },
+                variable => variable == AutomationProfile.ProfileEnvironmentVariable ? root : null)
+                ?? throw new InvalidOperationException("Failed to create automation profile.");
+            return new TemporaryProfile(root, profile);
+        }
+
+        public void Dispose()
+        {
+            AppUtilities.TextGrabSettings.UseHistory = _originalUseHistory;
+            _scope.Dispose();
+            if (Directory.Exists(Root))
+                Directory.Delete(Root, recursive: true);
+        }
+    }
+
     private static void SetPrivateField<T>(object target, string fieldName, T value)
     {
         FieldInfo fieldInfo = target.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)
