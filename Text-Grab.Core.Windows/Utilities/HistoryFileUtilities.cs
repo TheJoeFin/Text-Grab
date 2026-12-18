@@ -110,6 +110,24 @@ public static class HistoryFileUtilities
         return Task.Run(() => LoadHistoryAsync(fileName)).GetAwaiter().GetResult();
     }
 
+    /// <summary>
+    /// Reads one history item shaped like an element of a history file, with the options the files
+    /// are read with: enums as names or numbers, the tolerant <see cref="LanguageKind"/> converter,
+    /// and unknown properties ignored. Returns null for a JSON <c>null</c>.
+    /// </summary>
+    /// <exception cref="JsonException">A property has the wrong type.</exception>
+    internal static HistoryInfo? DeserializeHistoryItem(JsonElement element)
+    {
+        try
+        {
+            return element.Deserialize<HistoryInfo>(HistoryJsonOptions);
+        }
+        finally
+        {
+            HistoryLanguageKindFallbackUsed.Value = false;
+        }
+    }
+
     private static (List<HistoryInfo> HistoryItems, bool NeedsRewrite) LoadHistoryWithRecovery(string rawText, string fileName)
     {
         try
