@@ -623,6 +623,93 @@ public class HistoryServiceTests
         Assert.Empty(service.GetEditWindows());
     }
 
+    [WpfFact]
+    public void EachRemove_RecordsExactlyOneDeletion_WithItsList()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("journal-remove");
+        HistoryInfo text = TextItem("text-to-delete", "text");
+        HistoryInfo image = ImageItem("image-to-delete", "image.bmp");
+
+        using HistoryService service = new();
+        SetPrivateField(service, "HistoryTextOnly", new List<HistoryInfo> { text });
+        SetPrivateField(service, "_textHistoryLoaded", true);
+        SetPrivateField(service, "HistoryWithImage", new List<HistoryInfo> { image });
+        SetPrivateField(service, "_imageHistoryLoaded", true);
+
+        service.RemoveTextHistoryItem(text);
+        service.RemoveImageHistoryItem(image);
+        // Removing an item that is no longer there deletes nothing, so records nothing.
+        service.RemoveTextHistoryItem(text);
+        service.RemoveImageHistoryItem(image);
+
+        HistorySyncJournal journal = HistorySyncJournalUtilities.Load();
+        Assert.Equal(
+            new[] { ("text-to-delete", "text"), ("image-to-delete", "image") },
+            journal.Deleted.Select(entry => (entry.Id, entry.List)));
+        Assert.Null(journal.ClearedBefore);
+    }
+
+    [WpfFact]
+    public void RetentionTrims_RecordNoDeletions()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("journal-trim");
+        List<HistoryInfo> texts = [.. Enumerable.Range(0, HistoryFileUtilities.MaxHistoryTextOnly + 1).Select(i => TextItem($"text-{i}", $"text {i}", minute: i % 60))];
+        List<HistoryInfo> grabs = [.. Enumerable.Range(0, HistoryFileUtilities.MaxHistoryWithImages + 1).Select(i => ImageItem($"grab-{i}", $"grab-{i}.bmp", minute: i))];
+        Directory.CreateDirectory(profile.HistoryDirectory);
+        foreach (HistoryInfo grab in grabs)
+            File.WriteAllBytes(Path.Combine(profile.HistoryDirectory, grab.ImagePath), [1, 2, 3]);
+
+        using HistoryService service = new();
+        SetPrivateField(service, "HistoryTextOnly", texts);
+        SetPrivateField(service, "_textHistoryLoaded", true);
+        SetPrivateField(service, "HistoryWithImage", grabs);
+        SetPrivateField(service, "_imageHistoryLoaded", true);
+        SetPrivateField(service, "_hasPendingWrite", true);
+
+        service.WriteHistory();
+        service.ReleaseLoadedHistories();
+
+        Assert.Equal(HistoryFileUtilities.MaxHistoryTextOnly, service.GetEditWindows().Count);
+        Assert.Equal(HistoryFileUtilities.MaxHistoryWithImages, service.GetRecentGrabs().Count);
+        Assert.False(File.Exists(Path.Combine(profile.HistoryDirectory, "grab-0.bmp")));
+        Assert.False(File.Exists(HistorySyncJournalUtilities.GetJournalPath()));
+    }
+
+    [WpfFact]
+    public void SameTextTakeover_RecordsNoDeletion()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("journal-takeover");
+        using HistoryService service = new();
+        SetPrivateField(service, "HistoryTextOnly", new List<HistoryInfo> { TextItem("existing", "same text") });
+        SetPrivateField(service, "_textHistoryLoaded", true);
+
+        EditTextWindow window = new();
+        window.Session.Text = "same text";
+        service.SaveToHistory(window);
+
+        Assert.Equal("existing", Assert.Single(service.GetEditWindows()).ID);
+        Assert.False(File.Exists(HistorySyncJournalUtilities.GetJournalPath()));
+    }
+
+    [WpfFact]
+    public async Task DeleteHistory_RecordsTheClear_AndTheJournalOutlivesTheFolder()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("journal-clear");
+        Assert.True(await SaveHistoryFileAsync("HistoryTextOnly.json", [TextItem("doomed", "doomed")]));
+        HistorySyncJournalUtilities.RecordDeletion("deleted-earlier", "text");
+        DateTimeOffset before = DateTimeOffset.UtcNow;
+
+        using HistoryService service = new();
+        service.DeleteHistory();
+
+        Assert.False(Directory.Exists(profile.HistoryDirectory));
+        Assert.Equal(Path.Combine(profile.DataDirectory, "HistorySyncJournal.json"), HistorySyncJournalUtilities.GetJournalPath());
+        HistorySyncJournal journal = HistorySyncJournalUtilities.Load();
+        Assert.NotNull(journal.ClearedBefore);
+        Assert.InRange(journal.ClearedBefore.Value, before, DateTimeOffset.UtcNow);
+        Assert.Empty(journal.Deleted);
+    }
+
     /// <summary>
     /// A history file held without delete sharing makes the save fail. The change stays pending,
     /// and the save timer's retry writes it once the file is released (sync H1).

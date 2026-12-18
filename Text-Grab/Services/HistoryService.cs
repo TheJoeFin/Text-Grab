@@ -88,6 +88,9 @@ public partial class HistoryService : IDisposable
 
     public void DeleteHistory()
     {
+        // First, and outside the history folder: TryDeleteHistoryDirectory is not awaited.
+        HistorySyncJournalUtilities.RecordCleared();
+
         saveTimer.Stop();
         historyCacheReleaseTimer.Stop();
         _hasPendingWrite = false;
@@ -564,20 +567,30 @@ public partial class HistoryService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Deletes a text item at the user's request, and records the deletion in the sync journal.
+    /// </summary>
     public void RemoveTextHistoryItem(HistoryInfo historyItem)
     {
         EnsureTextHistoryLoaded();
         TouchHistoryCache();
-        HistoryTextOnly.Remove(historyItem);
+        if (HistoryTextOnly.Remove(historyItem) && !string.IsNullOrWhiteSpace(historyItem.ID))
+            HistorySyncJournalUtilities.RecordDeletion(historyItem.ID, HistorySyncJournalUtilities.TextList);
 
         MarkHistoryDirty();
     }
 
+    /// <summary>
+    /// Deletes an image item and its files at the user's request, and records the deletion in the
+    /// sync journal.
+    /// </summary>
     public void RemoveImageHistoryItem(HistoryInfo historyItem)
     {
         EnsureImageHistoryLoaded();
         TouchHistoryCache();
-        HistoryWithImage.Remove(historyItem);
+        if (HistoryWithImage.Remove(historyItem) && !string.IsNullOrWhiteSpace(historyItem.ID))
+            HistorySyncJournalUtilities.RecordDeletion(historyItem.ID, HistorySyncJournalUtilities.ImageList);
+
         historyItem.ClearTransientImage();
         historyItem.ClearTransientWordBorderData();
         HistoryFileUtilities.DeleteHistoryArtifacts(historyItem);
