@@ -353,6 +353,65 @@ public sealed class HistoryFileRoundTripTests : IDisposable
         Assert.Equal(["1907", null], loaded.Select(item => item.SyncRevision));
     }
 
+    /// <summary>
+    /// The exact JSON of SyncDraft (sync H3). The sync hub is written against this shape, so a change
+    /// here breaks it.
+    /// </summary>
+    [Fact]
+    public async Task SyncDraft_HasTheShapeTheHubReads_AndRoundTrips()
+    {
+        HistoryInfo edited = Item("edited", day: 1);
+        edited.SyncDraft = new HistorySyncDraft("7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10", 3);
+        HistoryInfo copy = Item("7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10", day: 2);
+        copy.SyncDraft = new HistorySyncDraft("7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10", 4, "0b9f4c2e-7d1a-4f3e-9c55-1e2d3f4a5b6c");
+        HistoryInfo plain = Item("plain", day: 3);
+
+        HistoryFileUtilities.WriteHistoryFiles([edited, copy, plain], TextHistory, HistoryFileUtilities.MaxHistoryTextOnly);
+
+        using (System.Text.Json.JsonDocument saved = System.Text.Json.JsonDocument.Parse(
+            await File.ReadAllTextAsync(Path.Combine(HistoryFolder, $"{TextHistory}.json"), TestContext.Current.CancellationToken)))
+        {
+            System.Text.Json.JsonElement[] items = [.. saved.RootElement.EnumerateArray()];
+            Assert.Equal(
+                """{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10","checkpoint":3}""",
+                System.Text.Json.JsonSerializer.Serialize(items[0].GetProperty("SyncDraft")));
+            Assert.Equal(
+                """{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10","checkpoint":4,"conflictOf":"0b9f4c2e-7d1a-4f3e-9c55-1e2d3f4a5b6c"}""",
+                System.Text.Json.JsonSerializer.Serialize(items[1].GetProperty("SyncDraft")));
+            Assert.False(items[2].TryGetProperty("SyncDraft", out _));
+        }
+
+        (List<HistoryInfo> loaded, _) = await HistoryFileUtilities.LoadHistoryAsync(TextHistory);
+        Assert.Equal([edited.SyncDraft, copy.SyncDraft, null], loaded.Select(item => item.SyncDraft));
+    }
+
+    /// <summary>A marker that can't be read costs the marker, never the user's text.</summary>
+    [Theory]
+    [InlineData("5")]
+    [InlineData("\"text\"")]
+    [InlineData("[1,{\"id\":2}]")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10"}""")]
+    [InlineData("""{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10","checkpoint":0}""")]
+    [InlineData("""{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10","checkpoint":1.5}""")]
+    [InlineData("""{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10","checkpoint":"1"}""")]
+    [InlineData("""{"id":"7A1D3C52-90BE-4A2F-8F55-6F1C0F3B2A10","checkpoint":1}""")]
+    [InlineData("""{"id":"not a guid","checkpoint":1}""")]
+    [InlineData("""{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10","checkpoint":1,"conflictOf":7}""")]
+    [InlineData("""{"id":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10","checkpoint":1,"conflictOf":"7a1d3c52-90be-4a2f-8f55-6f1c0f3b2a10"}""")]
+    public async Task MalformedSyncDraft_IsDropped_AndTheItemKept(string marker)
+    {
+        await WriteRawAsync(TextHistory, $$"""[{"ID":"a","TextContent":"kept","SyncDraft":{{marker}},"SyncRevision":"1907"}]""");
+
+        (List<HistoryInfo> loaded, _) = await HistoryFileUtilities.LoadHistoryAsync(TextHistory);
+
+        HistoryInfo item = Assert.Single(loaded);
+        Assert.Null(item.SyncDraft);
+        Assert.Equal("kept", item.TextContent);
+        Assert.Equal("1907", item.SyncRevision);
+    }
+
     [Fact]
     public async Task OtherStorageKinds_StillSaveToTheirOwnFolder()
     {
