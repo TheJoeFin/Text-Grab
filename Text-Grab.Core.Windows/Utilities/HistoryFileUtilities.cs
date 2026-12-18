@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -579,6 +581,14 @@ public static class HistoryFileUtilities
     #endregion Deleting artifacts
 
     #region Path and file helpers
+
+    /// <summary>
+    /// The hash that names locks and pipes for one history folder: the SHA-256 of the folder's full
+    /// path, upper-cased, as UTF-8, in upper-case hex. <c>HistoryService.WithRecentFilesLock</c>
+    /// computes the same value, and so does the sync hub, which needs it to find the pipe (H2).
+    /// </summary>
+    internal static string GetHistoryPathHash(string historyPath) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(historyPath).ToUpperInvariant())));
 
     private static string GetHistoryPathBlocking()
     {
