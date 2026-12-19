@@ -233,14 +233,11 @@ public partial class EditTextWindow
 
     private void HistoryAutosaveDue(int version)
     {
-        // Another Text Grab process may have started since the last save. Closing still saves.
-        if (version != historyAutosaveVersion || _isClosed || observedHistoryService is null
-            || !CanAutosaveToHistory || !IsOnlyHistoryWriter)
-        {
+        if (version != historyAutosaveVersion || _isClosed || observedHistoryService is null || !CanAutosaveToHistory)
             return;
-        }
 
-        if (IsHistoryDocumentBusy)
+        // Another Text Grab process may be running. Many end soon, so the text waits for that.
+        if (IsHistoryDocumentBusy || !IsOnlyHistoryWriter)
         {
             RestartHistoryAutosave();
             return;
@@ -345,18 +342,20 @@ public partial class EditTextWindow
             || historyBinding.Base is null || historyBinding.IsDetached
             || !string.IsNullOrEmpty(OpenedFilePath)
             || editorMode == EtwEditorMode.Spreadsheet
-            || !DefaultSettings.UseHistory
-            || !IsOnlyHistoryWriter)
+            || !DefaultSettings.UseHistory)
         {
             return;
         }
 
-        // Capturing the mouse means a selection is being dragged.
-        if (IsHistoryDocumentBusy || IsMouseCaptureWithin)
+        // Capturing the mouse means a selection is being dragged. Another process can stay for long, so
+        // that is looked at less often.
+        bool isOnlyWriter = IsOnlyHistoryWriter;
+        if (!isOnlyWriter || IsHistoryDocumentBusy || IsMouseCaptureWithin)
         {
             historyRefreshRetryTimer?.Dispose();
             historyRefreshRetryTimer = historyTimeProvider.CreateTimer(
-                _ => Dispatcher.BeginInvoke(QueueHistoryRefresh), null, HistoryRefreshRetryDelay, Timeout.InfiniteTimeSpan);
+                _ => Dispatcher.BeginInvoke(QueueHistoryRefresh), null,
+                isOnlyWriter ? HistoryRefreshRetryDelay : HistoryAutosaveDelay, Timeout.InfiniteTimeSpan);
             return;
         }
 
