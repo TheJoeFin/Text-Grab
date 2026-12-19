@@ -167,10 +167,16 @@ public void FlushPendingWrites();
    - For a new `Image` item, set `ImagePath = newImageFileName`, and `WordBorderInfoFileName` and `WordBorderInfoJson` to `null`.
    - For a new `Text` item, set `ImagePath = ""` and both word-border fields to `null`.
    - Always set `ImageContent = null`.
-6. Call `HistoryFileUtilities.NormalizeHistoryCompatibilityData(item)`.
-7. **Replace, don't mutate.** Remove the existing object from the list and add the new one. Never change the existing object in place: an open Grab Frame or Edit Text Window may hold it.
-8. Call `MarkHistoryDirty()`. Record **nothing** in the journal: this isn't a deletion. Retention caps apply at the next `WriteHistory`, as for local saves.
-9. Return `Ok`, with `Created` set to whether the item was new.
+6. **Match a spreadsheet's table to its text.** (Added after H3.) For an item in `Spreadsheet` mode, the text wins. If `EditTextTableDocumentJson` is missing, can't be read, or serializes to anything but `TextContent`, rebuild it with `EditTextTableDocument.CreateFromText`, then copy the column widths, row heights, wrapping and minimum grid size from the existing item's table. `RefreshSpreadsheetFromText` does the same in an open window. A table that matches its text is stored exactly as sent. H3's check of the `SyncDraft` marker comes after this step, because it compares the table too.
+7. Call `HistoryFileUtilities.NormalizeHistoryCompatibilityData(item)`.
+8. **Replace, don't mutate.** Remove the existing object from the list and add the new one. Never change the existing object in place: an open Grab Frame or Edit Text Window may hold it.
+9. Call `MarkHistoryDirty()`. Record **nothing** in the journal: this isn't a deletion. Retention caps apply at the next `WriteHistory`, as for local saves.
+10. Return `Ok`, with `Created` set to whether the item was new.
+
+**Spreadsheets edited on a phone.** The hub leaves `EditTextTableDocumentJson` out of an upsert whose text came from a phone. Without step 6 the item still opens with the phone's cells, but its formatting is lost. Accepted limits:
+- **Formatting is kept by position.** If the phone adds or deletes a row or column in the middle, the formatting after it is off by one. No cell values are affected.
+- **A window that is already open keeps showing the old table** (H3 doesn't refresh spreadsheets). Closing it saves that table over the item, even with no edits. The hub's stale window case then restores the phone's version, and makes a conflicted copy if the user had typed in the window.
+- **The phone must quote a cell that contains a quote mark.** Until `feature/pdf-table-cells` is merged, an unquoted cell such as `5" pipe` makes the parser swallow the rest of the table.
 
 **`ApplyExternalDelete`:**
 - Lowercase the ID, ensure the list is loaded, and find the item.
@@ -230,6 +236,10 @@ Commit after each step that passes the gates.
    - `historyOff` for an upsert, while a delete still works;
    - a delete journaling exactly one entry;
    - the old object not being mutated;
+   - a spreadsheet sent without its table opening with the phone's cells;
+   - a spreadsheet whose table is missing, unreadable or doesn't match its text: the table is rebuilt from the text, and its formatting is kept;
+   - a table that matches its text being stored exactly as sent;
+   - an item in another mode getting no table;
    - `FlushPendingWrites` writing the file at once;
    - a retention cap still applying after an external create.
 4. **The protocol parser and bounded line reader, with tests:** every error in the table, a 64 MiB + 1 line, a missing `rid`, an unknown `op`, and bad base64 and bad image signatures.

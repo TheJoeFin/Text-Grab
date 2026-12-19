@@ -1,9 +1,11 @@
+using System.Data;
 using System.IO;
 using System.Text.Json;
 using Text_Grab;
 using Text_Grab.Models;
 using Text_Grab.Services;
 using Text_Grab.Utilities;
+using static Tests.EditTextWindowTestHost;
 
 namespace Tests;
 
@@ -87,6 +89,102 @@ public partial class HistoryServiceTests
         Assert.Equal("kept.bmp", saved.ImagePath);
         Assert.Equal("kept.wbi.json", saved.WordBorderInfoFileName);
         Assert.Equal(before, JsonSerializer.Serialize(existing));
+    }
+
+    /// <summary>The hub leaves the table out when a phone wrote the text. The window then reads it from the text.</summary>
+    [WpfFact]
+    public void ExternalUpsert_OfASpreadsheetWithoutItsTable_OpensWithThePhonesCells()
+    {
+        using OpenEditor editor = new("sync-table-opens");
+        HistoryInfo onPc = editor.Add("Part\tQty\r\nBolt\t2", EtwEditorMode.Spreadsheet);
+        HistoryInfo phone = SyncTableItem(onPc.ID, "Part\tQty\r\nBolt\t3\r\nNut, hex\t5", tableJson: null);
+
+        Assert.True(editor.Service.ApplyExternalUpsert(phone, HistorySyncList.Text, SyncTime, null).Ok);
+        EditTextWindow window = editor.Open(editor.Row(onPc.ID)!);
+
+        DataView cells = Assert.IsType<DataView>(Grid(window).ItemsSource);
+        Assert.Equal("Part", cells[0][0]);
+        Assert.Equal("3", cells[1][1]);
+        Assert.Equal("Nut, hex", cells[2][0]);
+        Assert.Equal("5", cells[2][1]);
+        Assert.Equal(phone.TextContent, window.AsHistoryItem().TextContent);
+    }
+
+    /// <summary>
+    /// The text wins over the table, whether the hub left the table out or sent one that says something
+    /// else. The formatting, which only Text Grab has, stays where it was.
+    /// </summary>
+    [WpfTheory]
+    [InlineData("no table")]
+    [InlineData("the table from before the edit")]
+    [InlineData("another table")]
+    [InlineData("not a table")]
+    public void ExternalUpsert_OfANewSpreadsheetText_RebuildsTheTable_KeepingItsFormatting(string sent)
+    {
+        using OpenEditor editor = new($"sync-table-{sent.Replace(' ', '-')}");
+        string before = FormattedTable("Part\tQty\r\nBolt\t2");
+        HistoryInfo onPc = SyncTableItem(SyncId, "Part\tQty\r\nBolt\t2", before);
+        Assert.True(editor.Service.ApplyExternalUpsert(onPc, HistorySyncList.Text, null, null).Ok);
+        EditTextTableDocument otherTable = EditTextTableDocument.CreateFromText("other\ttable");
+        otherTable.SetColumnWidth(0, 999);
+        HistoryInfo phone = SyncTableItem(SyncId, "Part\tQty\r\nBolt\t3\r\nNut\t5", sent switch
+        {
+            "no table" => null,
+            "the table from before the edit" => before,
+            "another table" => otherTable.SerializeToJson(),
+            _ => "{ not json",
+        });
+
+        Assert.True(editor.Service.ApplyExternalUpsert(phone, HistorySyncList.Text, SyncTime, null).Ok);
+
+        HistoryInfo saved = editor.Row(SyncId)!;
+        EditTextTableDocument table = EditTextTableDocument.TryDeserialize(saved.EditTextTableDocumentJson)!;
+        Assert.Equal(phone.TextContent, saved.TextContent);
+        Assert.Equal(phone.TextContent, table.SerializeToText());
+        Assert.Equal(new double?[] { 160, 240 }, table.ColumnWidths.Take(2));
+        Assert.Equal(new double?[] { 28, 44, null }, table.RowHeights.Take(3));
+        Assert.Equal([new EditTextTableWrappedCell(1, 1)], table.WrappedCells);
+        Assert.Equal((40, 12), (table.MinimumRowCount, table.MinimumColumnCount));
+        Assert.Equal(before, onPc.EditTextTableDocumentJson);
+
+        EditTextWindow window = editor.Open(saved);
+        Assert.Equal("3", Assert.IsType<DataView>(Grid(window).ItemsSource)[1][1]);
+        Assert.Equal(new double[] { 160, 240 }, Grid(window).Columns.Take(2).Select(column => column.Width.Value));
+    }
+
+    /// <summary>A table that says what its text says is stored as it was sent, with the formatting it came with.</summary>
+    [WpfTheory]
+    [InlineData("Part\tQty\r\nBolt\t2")]
+    [InlineData("a\tb\r\n\t\r\n\t")]
+    [InlineData("city, state\r\nAustin, TX")]
+    [InlineData("first\r\n\r\nlast")]
+    [InlineData("<items><item id=\"1\"><name>A</name></item><item id=\"2\"><name>B</name></item></items>")]
+    public void ExternalUpsert_OfATableThatMatchesItsText_LeavesItAlone(string text)
+    {
+        using OpenEditor editor = new("sync-table-matches");
+        HistoryInfo fromWindow = editor.Open(editor.Add(text, EtwEditorMode.Spreadsheet)).AsHistoryItem();
+        EditTextTableDocument widened = EditTextTableDocument.TryDeserialize(fromWindow.EditTextTableDocumentJson)!;
+        widened.SetColumnWidth(0, 321);
+        string sent = widened.SerializeToJson();
+        HistoryInfo onPc = editor.Row(fromWindow.ID)!;
+
+        Assert.True(editor.Service.ApplyExternalUpsert(
+            SyncTableItem(onPc.ID, fromWindow.TextContent, sent), HistorySyncList.Text, onPc.CaptureDateTime, null).Ok);
+
+        Assert.Equal(sent, editor.Row(onPc.ID)!.EditTextTableDocumentJson);
+    }
+
+    [WpfFact]
+    public void ExternalUpsert_OfAnItemThatIsNotASpreadsheet_GetsNoTable()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("sync-table-text-mode");
+        HistoryInfo existing = SyncTextItem(SyncId, "a\tb");
+        existing.EditTextTableDocumentJson = FormattedTable("a\tb");
+        using HistoryService service = ServiceWith(profile, text: [existing], images: null);
+
+        Assert.True(service.ApplyExternalUpsert(SyncTextItem(SyncId, "a\tc"), HistorySyncList.Text, SyncTime, null).Ok);
+
+        Assert.Null(Assert.Single(service.GetEditWindows()).EditTextTableDocumentJson);
     }
 
     [WpfFact]
@@ -265,6 +363,26 @@ public partial class HistoryServiceTests
         SourceMode = TextGrabMode.EditText,
         SyncRevision = "1907",
     };
+
+    private static HistoryInfo SyncTableItem(string id, string text, string? tableJson)
+    {
+        HistoryInfo item = SyncTextItem(id, text);
+        item.EditorMode = EtwEditorMode.Spreadsheet;
+        item.EditTextTableDocumentJson = tableJson;
+        return item;
+    }
+
+    /// <summary>The table of <paramref name="text"/> with every kind of formatting, on a grid larger than a new one.</summary>
+    private static string FormattedTable(string text)
+    {
+        EditTextTableDocument table = EditTextTableDocument.CreateFromText(text, minimumRowCount: 40, minimumColumnCount: 12);
+        table.SetColumnWidth(0, 160);
+        table.SetColumnWidth(1, 240);
+        table.SetRowHeight(0, 28);
+        table.SetRowHeight(1, 44);
+        table.SetCellWrap(1, 1, true);
+        return table.SerializeToJson();
+    }
 
     private static HistoryInfo SyncImageItem(string id, string text = "from the phone") => new()
     {

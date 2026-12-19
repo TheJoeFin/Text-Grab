@@ -76,6 +76,9 @@ public partial class HistoryService : IHistorySyncTarget
         }
 
         item.ImageContent = null;
+
+        // Before the checkpoint marker is judged below: a spreadsheet's table is part of its content.
+        MatchTableToText(item, existing);
         item.SyncDraft = list == HistorySyncList.Text ? HistoryCheckpointPlanner.DraftToKeep(item, existing) : null;
         HistoryFileUtilities.NormalizeHistoryCompatibilityData(item);
 
@@ -138,6 +141,31 @@ public partial class HistoryService : IHistorySyncTarget
             saveTimer.Stop();
             WriteHistory();
         }
+    }
+
+    /// <summary>
+    /// The text wins: rebuilds a spreadsheet's table when it is missing or says something else, as after
+    /// a phone's edit. Column widths, row heights and wrapping stay where <paramref name="existing"/> has
+    /// them, by position, as when the text of an open spreadsheet changes.
+    /// </summary>
+    private static void MatchTableToText(HistoryInfo item, HistoryInfo? existing)
+    {
+        if (item.EditorMode != EtwEditorMode.Spreadsheet
+            || EditTextTableDocument.TryDeserialize(item.EditTextTableDocumentJson)?.SerializeToText() == item.TextContent)
+        {
+            return;
+        }
+
+        EditTextTableDocument? previous = EditTextTableDocument.TryDeserialize(existing?.EditTextTableDocumentJson);
+        EditTextTableDocument rebuilt = EditTextTableDocument.CreateFromText(
+            item.TextContent,
+            previous?.MinimumRowCount ?? EditTextTableDocument.DefaultMinimumRowCount,
+            previous?.MinimumColumnCount ?? EditTextTableDocument.DefaultMinimumColumnCount);
+
+        if (previous is not null)
+            rebuilt.ApplyViewMetricsFrom(previous);
+
+        item.EditTextTableDocumentJson = rebuilt.SerializeToJson();
     }
 
     private List<HistoryInfo> LoadedList(HistorySyncList list)
