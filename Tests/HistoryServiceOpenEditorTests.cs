@@ -580,6 +580,29 @@ public partial class HistoryServiceTests
         Assert.Equal("C2", editor.Row(checkpoint.SyncDraft!.Id)!.TextContent);
     }
 
+    /// <summary>The other process was there when the save and the refresh were due. Neither needs another edit.</summary>
+    [WpfFact]
+    public void WhenAnotherProcessEnds_TheWaitingSaveAndRefreshHappen()
+    {
+        using OpenEditor editor = new("second-process-ends");
+        HistoryInfo item = editor.Add("A");
+        HistoryInfo other = editor.Add("B");
+        EditTextWindow edited = editor.Open(item);
+        EditTextWindow clean = editor.Open(other);
+
+        editor.IsAlone = false;
+        RawTextBox(edited).Text = "C";
+        editor.PhoneEdits(other, "B2");
+        editor.Advance(30);
+        Assert.Equal("A", editor.Row(item.ID)!.TextContent);
+        Assert.Equal("B", RawText(clean));
+
+        editor.IsAlone = true;
+        editor.Advance(6);
+        Assert.Equal("C", editor.Row(item.ID)!.TextContent);
+        Assert.Equal("B2", RawText(clean));
+    }
+
     /// <summary>The close path of a window that was never in history, with autosave off: it takes over an equal item.</summary>
     [WpfFact]
     public void WithAutosaveOff_ANewWindowStillTakesOverAnItemWithItsText()
