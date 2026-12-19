@@ -192,11 +192,20 @@
 
         <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="Behavior" />
 
+        <!--
+            Disabled until Text Grab Sync ships its half of H3 (docs/sync/H3-Open-Editor-Sync.md, "Text Grab Sync work").
+            Until the hub sends baseCheckpoint, each phone edit of an open, autosaved item leaves a duplicate in history.
+            To enable it, remove IsEnabled="False" and the first sentence of the description.
+        -->
         <controls:SettingsCard
-            Description="Five seconds after you stop typing, text that isn't in a file is saved to history, instead of only when the window closes. History must be on, and only one copy of Text Grab running. If you use Text Grab Sync, your drafts also reach your phone: update it on this PC before turning this on."
+            Description="Not available yet: this needs a coming update to Text Grab Sync. Five seconds after you stop typing, text that isn't in a file is saved to history, instead of only when the window closes. History must be on, and only one copy of Text Grab running. If you use Text Grab Sync, your drafts also reach your phone: update it on this PC before turning this on."
             HeaderText="Save open text to history while you work"
             Icon="{ui:SymbolIcon History24}">
-            <ui:ToggleSwitch x:Name="EtwAutosaveToHistoryCheckBox" AutomationProperties.AutomationId="Settings.EditText.AutosaveToHistoryToggle" Click="EtwAutosaveToHistoryCheckBox_Click" />
+            <ui:ToggleSwitch
+                x:Name="EtwAutosaveToHistoryCheckBox"
+                AutomationProperties.AutomationId="Settings.EditText.AutosaveToHistoryToggle"
+                Click="EtwAutosaveToHistoryCheckBox_Click"
+                IsEnabled="False" />
         </controls:SettingsCard>
 
         <controls:SettingsCard
