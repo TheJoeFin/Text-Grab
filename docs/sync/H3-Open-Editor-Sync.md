@@ -1,10 +1,14 @@
 # H3 · Sync an open Edit Text Window
 
-**Status:** Proposed, not implemented. Depends on Text Grab's
-[H1](H1-History-Files-For-Sync.md) and [H2](H2-History-Sync-Pipe.md). Copy this file to
-`docs/sync/` in the Text Grab repo, next to those specs. Follow that repo's build and test
-gates. Verify both prerequisites on the target branch: the upstream `main` inspected for
-this spec did not contain the H2 host.
+**Status:** The Text Grab half is implemented on `sync/h3-open-editor-sync`, behind a setting
+that is off by default. The hub half ([Text Grab Sync work](#text-grab-sync-work)) is not: keep
+the setting off for a synced history until it ships. The packaged run and the paired-phone check
+wait for it too. Depends on Text Grab's [H1](H1-History-Files-For-Sync.md) and
+[H2](H2-History-Sync-Pipe.md).
+
+This file was written in the hub's repo and corrected here after building the Text Grab half:
+see [What building it settled](#what-building-it-settled). Where the two copies differ, this one
+is right. The `SyncDraft` and `baseCheckpoint` details there are part of the contract the hub needs.
 
 ## What users should see
 
@@ -123,6 +127,74 @@ It is not a phone field.
   but Text Grab can run multiple processes. For v1, enable H3 only in a single-writer history
   profile. Fall back to the existing behavior in a shared multi-writer profile unless the
   writes can be routed through the owning process. Use isolated history for the tests.
+
+### What building it settled
+
+The code is `Views/EditTextWindow.HistorySync.cs` (the window), `EditorHistoryBinding` (what a
+window knows), `HistoryCheckpointPlanner` (the decisions) and `HistoryService.Checkpoints.cs` (the
+checked save).
+
+**Contract with the hub**
+
+- `SyncDraft` is written as `"SyncDraft":{"id":"<guid>","checkpoint":3,"conflictOf":"<guid>"}`, with
+  `conflictOf` left out on the original. The property name is PascalCase like the rest of the item,
+  its members are camelCase. A malformed marker is read as none; it never rejects the item.
+- A marker is kept on an item from the hub only where it can be true: on the original, with the same
+  checkpoint and the same content; on the branch's copy (`id` equals the item's ID, and `conflictOf`
+  is set), when the copy is new, unchanged, or at a later checkpoint. Elsewhere Text Grab drops it
+  and still accepts the item. This matters because H2's hub starts from the item it last read, so it
+  returns the marker with a phone's text.
+- A missing or null `baseCheckpoint` means no proof. One that is present but malformed is `badRequest`,
+  like H2's other fields. A proof carries on through later hub versions of the same item, so a
+  window that looks late still refreshes.
+- **Without proof, the window saves its text as a conflict copy** at the next autosave or on close,
+  even if the phone's edit was made from that very checkpoint. With a hub that doesn't send
+  `baseCheckpoint`, each phone edit of an autosaved, still open item therefore makes a copy. This is
+  the main reason the hub goes first.
+
+**Saving**
+
+- Content is the text, the editor mode, the code language (Code mode only) and the table (Spreadsheet
+  mode only). Changing the mode or picking a language is an edit. A detected language is not.
+- The base is compared by that content, not by revision. If only `SyncRevision` or
+  `CaptureDateTime` moved on, unsaved edits go on from the newer row instead of forking.
+- The Markdown editor can write an untouched document another way than it was saved. That rewrite is
+  not an edit, so opening and closing such an item no longer changes it.
+- Closing an unedited window makes no new version, so it no longer moves the item to the top of
+  Recent. How the window looked (layout, calculation pane, bottom bar) is still saved on the item,
+  with the same `CaptureDateTime`.
+- With autosave off, a window opened from history still closes through the checked save, so it can't
+  replace a phone's edit. A new window still closes the old way, same-text takeover included, and
+  closing a cleared window still leaves its item alone. Clearing is saved only with autosave on.
+- Opening a file in a window that shows a history item ends their connection: the file is another
+  document. Before, **Save to History** in the close prompt replaced that item.
+- A spreadsheet item keeps the old save. A window that already saved a checkpoint and is then
+  switched to Spreadsheet mode stops autosaving, and closes through the checked save.
+
+**Refreshing**
+
+- Text and Code apply only the part that changed, as one undoable edit. The Markdown editor is
+  rebuilt to show new text, so it refreshes by itself only with no selection and nothing to undo or
+  redo; otherwise it offers the version. So does a version in another editor mode.
+- While an input method is composing, a document is loading or a selection is being dragged, the
+  refresh tries again after a second and the autosave after another five.
+
+**Deleted or trimmed**
+
+- H1's journal tells them apart. An item named there, or last seen before the latest Clear History,
+  was deleted: the window detaches. Any other missing item was trimmed: unsaved edits go into a copy.
+- **Added:** closing a detached window with unsaved edits asks first (Save as new item, Don't Save,
+  Cancel). The spec's rule alone would have dropped them silently.
+
+**One process**
+
+- The pipe can't show that there is only one writer: a process that isn't the host still writes
+  history. Every Text Grab process instead holds one of 32 numbered named mutexes for its history
+  folder, and H3 works only while no other number exists. It checks at every autosave and refresh.
+- So with Text Grab in the tray and a second process started from the Start menu, autosave and
+  refresh are off in both until one exits. A window that already saved a checkpoint still closes
+  through the checked save.
+- A long-open window reads the history file again before saving if another process changed it.
 
 ## Text Grab Sync work
 
