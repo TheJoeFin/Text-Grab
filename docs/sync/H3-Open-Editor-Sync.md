@@ -1,9 +1,9 @@
 # H3 · Sync an open Edit Text Window
 
 **Status:** The Text Grab half is implemented on `sync/h3-open-editor-sync`, behind a setting
-that is off by default. The hub half ([Text Grab Sync work](#text-grab-sync-work)) is not: keep
-the setting off for a synced history until it ships. The packaged run and the paired-phone check
-wait for it too. Depends on Text Grab's [H1](H1-History-Files-For-Sync.md) and
+that is off by default. The hub half ([Text Grab Sync work](#text-grab-sync-work)) is not, so the
+setting's switch is disabled until it ships: a comment in `Pages/EditTextWindowSettings.xaml` says
+how to enable it. The packaged run and the paired-phone check wait for the hub too. Depends on Text Grab's [H1](H1-History-Files-For-Sync.md) and
 [H2](H2-History-Sync-Pipe.md).
 
 This file was written in the hub's repo and corrected here after building the Text Grab half:
