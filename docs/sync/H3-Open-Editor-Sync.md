@@ -176,6 +176,8 @@ checked save).
 - Text and Code apply only the part that changed, as one undoable edit. The Markdown editor is
   rebuilt to show new text, so it refreshes by itself only with no selection and nothing to undo or
   redo; otherwise it offers the version. So does a version in another editor mode.
+- Known limit: when the phone deletes or rewrites the selected words, the selection can end up on a
+  letter or two of what is left, because the change is worked out from the two texts.
 - While an input method is composing, a document is loading or a selection is being dragged, the
   refresh tries again after a second and the autosave after another five.
 
@@ -190,10 +192,12 @@ checked save).
 
 - The pipe can't show that there is only one writer: a process that isn't the host still writes
   history. Every Text Grab process instead holds one of 32 numbered named mutexes for its history
-  folder, and H3 works only while no other number exists. It checks at every autosave and refresh.
+  folder, and H3 works only while no other number exists. It checks at every autosave and refresh,
+  and tries again every five seconds, so a process that starts and ends only delays them.
 - So with Text Grab in the tray and a second process started from the Start menu, autosave and
-  refresh are off in both until one exits. A window that already saved a checkpoint still closes
+  refresh wait in both until one exits. A window that already saved a checkpoint still closes
   through the checked save.
+- A build from before H3 doesn't register, so a process of one running beside this one isn't seen.
 - A long-open window reads the history file again before saving if another process changed it.
 
 ## Text Grab Sync work
