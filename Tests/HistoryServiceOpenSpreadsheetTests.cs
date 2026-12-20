@@ -14,6 +14,91 @@ public partial class HistoryServiceTests
 {
     private const string Sheet = "Part\tQty\r\nBolt\t1\r\nNut\t2";
 
+    [WpfFact]
+    public void SpreadsheetAutosave_WritesSuccessiveCommittedEditsWithoutClosing()
+    {
+        using OpenEditor editor = new("sheet-autosave");
+        HistoryInfo item = editor.AddSheet(Sheet);
+        EditTextWindow window = editor.Open(item);
+        TextBox cell = BeginTyping(window, 1, 1, "7");
+        editor.Advance(10);
+        Assert.Same(item, Assert.Single(editor.Rows));
+        Assert.Same(cell, Grid(window).Columns[1].GetCellContent(Grid(window).Items[1]));
+
+        Assert.True(Grid(window).CommitEdit(DataGridEditingUnit.Row, true));
+        DoEvents();
+        editor.Advance(4);
+        Assert.Same(item, Assert.Single(editor.Rows));
+        editor.Advance(1);
+
+        HistoryInfo first = Assert.Single(editor.Rows);
+        Assert.NotNull(first.SyncDraft);
+        Assert.Equal((item.ID, 1L, Sheet.Replace("Bolt\t1", "Bolt\t7")),
+            (first.ID, first.SyncDraft.Checkpoint, first.TextContent));
+
+        BeginTyping(window, 2, 1, "22");
+        Assert.True(Grid(window).CommitEdit(DataGridEditingUnit.Row, true));
+        DoEvents();
+        editor.Advance(5);
+
+        HistoryInfo second = Assert.Single(editor.Rows);
+        Assert.NotNull(second.SyncDraft);
+        Assert.Equal((item.ID, first.SyncDraft.Id, 2L), (second.ID, second.SyncDraft.Id, second.SyncDraft.Checkpoint));
+        Assert.Equal(first.TextContent.Replace("Nut\t2", "Nut\t22"), second.TextContent);
+        Assert.Equal(second.TextContent, EditTextTableDocument.TryDeserialize(second.EditTextTableDocumentJson)!.SerializeToText());
+        Assert.True(PumpDispatcherUntil(() => window.HistoryBinding.IsLastCheckpointWritten, TimeSpan.FromSeconds(10)));
+        Assert.Equal([second.TextContent], editor.TextsOnDisk());
+
+        window.SaveWindowTextToHistoryIfNeeded();
+        AssertSameVersion(second, Assert.Single(editor.Rows));
+    }
+
+    [WpfFact]
+    public void SpreadsheetAutosave_NeverPublishesACellInARowThatCanStillBeCanceled()
+    {
+        using OpenEditor editor = new("sheet-autosave-cancel");
+        HistoryInfo item = editor.AddSheet(Sheet);
+        EditTextWindow window = editor.Open(item);
+        DataGrid grid = Grid(window);
+
+        BeginTyping(window, 1, 1, "7");
+        Assert.True(grid.CommitEdit(DataGridEditingUnit.Row, true));
+        DoEvents();
+        BeginTyping(window, 2, 1, "22");
+        Assert.True(grid.CommitEdit(DataGridEditingUnit.Cell, true));
+        DataRowView pendingRow = Assert.IsType<DataRowView>(grid.Items[2]);
+        pendingRow[1] = "22";
+        Assert.Equal("22", pendingRow.Row[1, DataRowVersion.Proposed]);
+
+        editor.Advance(10);
+        HistoryInfo saved = Assert.Single(editor.Rows);
+        Assert.Equal(Sheet.Replace("Bolt\t1", "Bolt\t7"), saved.TextContent);
+        Assert.True(grid.CancelEdit(DataGridEditingUnit.Row));
+
+        editor.Advance(6);
+        Assert.Same(saved, Assert.Single(editor.Rows));
+        Assert.Equal("2", Cell(window, 2, 1));
+    }
+
+    [WpfFact]
+    public void SpreadsheetAutosave_SavesStructuredInsertsAndUndo()
+    {
+        using OpenEditor editor = new("sheet-autosave-insert");
+        HistoryInfo item = editor.AddSheet(Sheet);
+        EditTextWindow window = editor.Open(item);
+        AddLoadedCommandBindings(window);
+
+        Assert.True(window.TryInsertGrabbedTextIntoSpreadsheet("Screw\t3"));
+        editor.Advance(5);
+        HistoryInfo inserted = Assert.Single(editor.Rows);
+        Assert.Equal((item.ID, Sheet + "\r\nScrew\t3"), (inserted.ID, inserted.TextContent));
+
+        ApplicationCommands.Undo.Execute(null, Grid(window));
+        editor.Advance(5);
+        HistoryInfo undone = Assert.Single(editor.Rows);
+        Assert.Equal((item.ID, 2L, Sheet), (undone.ID, undone.SyncDraft!.Checkpoint, undone.TextContent));
+    }
+
     /// <summary>A phone's edit that fits the grid, one with more rows than it has, and one with more columns.</summary>
     [WpfTheory]
     [InlineData(2, 2)]
@@ -128,10 +213,12 @@ public partial class HistoryServiceTests
     /// Changing a cell doesn't change the window's text until the window needs it, so the window has to look
     /// at the grid before it decides that nothing would be lost.
     /// </summary>
-    [WpfFact]
-    public void AChangedCell_IsKept_AndSavedAsACopyOnClose()
+    [WpfTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AChangedCell_IsKeptAndSavedAsACopy(bool autosave)
     {
-        using OpenEditor editor = new("sheet-conflict");
+        using OpenEditor editor = new("sheet-conflict", autosave);
         HistoryInfo item = editor.AddSheet(Sheet);
         EditTextWindow window = editor.Open(item);
         BeginTyping(window, 2, 1, "22");
@@ -145,11 +232,12 @@ public partial class HistoryServiceTests
         Assert.Equal(("1", "22"), (Cell(window, 1, 1), Cell(window, 2, 1)));
         Assert.Contains("newer version", NoticeText(window));
 
-        // Spreadsheets aren't autosaved.
         editor.Advance(30);
-        Assert.Same(phone, Assert.Single(editor.Rows));
-
-        window.SaveWindowTextToHistoryIfNeeded();
+        if (!autosave)
+        {
+            Assert.Same(phone, Assert.Single(editor.Rows));
+            window.SaveWindowTextToHistoryIfNeeded();
+        }
         Assert.Same(phone, editor.Row(item.ID));
         HistoryInfo copy = Assert.Single(editor.Rows, row => row.ID != item.ID);
         Assert.Equal(Sheet.Replace("Nut\t2", "Nut\t22"), copy.TextContent);
@@ -307,19 +395,37 @@ public partial class HistoryServiceTests
         Assert.Equal(Sheet, Assert.Single(editor.Rows).TextContent);
     }
 
-    /// <summary>Only a window that autosaves clears its item, and a spreadsheet doesn't.</summary>
-    [WpfFact]
-    public void ClosingAClearedSpreadsheet_LeavesItsItem()
+    [WpfTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClearingASpreadsheet_OnlyUpdatesHistoryWithAutosaveOn(bool autosave)
     {
-        using OpenEditor editor = new("sheet-cleared");
+        using OpenEditor editor = new("sheet-cleared", autosave);
         HistoryInfo item = editor.AddSheet(Sheet);
         EditTextWindow window = editor.Open(item);
-        foreach (DataRowView row in (DataView)Grid(window).ItemsSource)
-            (row[0], row[1]) = (string.Empty, string.Empty);
+        for (int row = 0; row < 3; row++)
+        {
+            for (int column = 0; column < 2; column++)
+            {
+                BeginTyping(window, row, column, string.Empty);
+                Assert.True(Grid(window).CommitEdit(DataGridEditingUnit.Row, true));
+                DoEvents();
+            }
+        }
 
-        window.SaveWindowTextToHistoryIfNeeded();
-
-        Assert.Same(item, Assert.Single(editor.Rows));
+        editor.Advance(6);
+        if (autosave)
+        {
+            HistoryInfo cleared = Assert.Single(editor.Rows);
+            Assert.Equal(item.ID, cleared.ID);
+            Assert.True(string.IsNullOrWhiteSpace(cleared.TextContent));
+            Assert.NotNull(cleared.SyncDraft);
+        }
+        else
+        {
+            window.SaveWindowTextToHistoryIfNeeded();
+            Assert.Same(item, Assert.Single(editor.Rows));
+        }
     }
 
     private static string Cell(EditTextWindow window, int row, int column) =>

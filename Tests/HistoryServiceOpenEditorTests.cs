@@ -692,7 +692,7 @@ public partial class HistoryServiceTests
 
     /// <summary>A window on a branch that becomes a spreadsheet still can't write over the phone's edit.</summary>
     [WpfFact]
-    public void ACheckpointedWindow_TurnedIntoASpreadsheet_ClosesIntoACopy()
+    public void ACheckpointedWindow_TurnedIntoASpreadsheet_AutosavesIntoACopy()
     {
         using OpenEditor editor = new("to-spreadsheet");
         HistoryInfo item = editor.Add("A");
@@ -702,12 +702,14 @@ public partial class HistoryServiceTests
         SwitchMode(window, EtwEditorMode.Spreadsheet);
         HistoryInfo phone = editor.PhoneEdits(editor.Row(item.ID)!, "B");
         editor.Advance(30);
-        Assert.Same(phone, Assert.Single(editor.Rows));
+        Assert.Same(phone, editor.Row(item.ID));
+        HistoryInfo copy = Assert.Single(editor.Rows, row => row.ID != item.ID);
+        Assert.Equal(EtwEditorMode.Spreadsheet, copy.EditorMode);
 
         window.SaveWindowTextToHistoryIfNeeded();
 
         Assert.Same(phone, editor.Row(item.ID));
-        Assert.Equal(EtwEditorMode.Spreadsheet, Assert.Single(editor.Rows, row => row.ID != item.ID).EditorMode);
+        AssertSameVersion(copy, Assert.Single(editor.Rows, row => row.ID != item.ID));
     }
 
     [WpfFact]
