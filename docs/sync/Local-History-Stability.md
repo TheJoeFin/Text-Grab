@@ -9,12 +9,12 @@ The autosave switch defaults to off and is disabled in Settings at this revision
 | ID | Priority | User-visible failure | Status | Fix commit / regression test |
 |---|---|---|---|---|
 | LH-01 | High | Restarting soon after an interrupted replace can lose a text or image history index | Verified | `3b13b0e`; `FreshInterruptedReplace_OldAndNewItemsSurviveTheNextSave` (both indexes), `SaveToHistory_RetriesTheLoadRatherThanSavingOverABlockedBackup` |
-| LH-02 | High | Retrying one history file can overwrite another instance's successful save to the other file | Open | Not landed |
+| LH-02 | High | Retrying one history file can overwrite another instance's successful save to the other file | Verified | `414a957`; `WriteHistory_RetryDoesNotOverwriteTheOtherIndex` (both directions), `ReleaseLoadedHistories_KeepsThePendingListWhenTheFlushFails` |
 | LH-03 | Medium | Quick Lookup can open a grab and then show a different item's text | Open | Not landed |
 | LH-04 | Medium | Encoding a 4K capture for packaged history allocates about 63 MiB of managed memory | Open | Not landed |
 | LH-05 | Medium | Retrying a locked history file repeatedly blocks the WPF dispatcher | Open | Not landed |
 
-Use the IDs in fix commits or PRs. Change a row to **In progress** when picked up and **Verified** only when its regression test passes against the fix; record the commit and test name in the last column. LH-02 is next. Build LH-05 on the per-file state from LH-02 so a responsiveness fix cannot reintroduce a stale write. LH-03 and LH-04 can be fixed independently.
+Use the IDs in fix commits or PRs. Change a row to **In progress** when picked up and **Verified** only when its regression test passes against the fix; record the commit and test name in the last column. LH-03 is next. Build LH-05 on the per-file state from LH-02 so a responsiveness fix cannot reintroduce a stale write. LH-03 and LH-04 can be fixed independently.
 
 ## LH-01: Recover a missing index before loading empty history
 
@@ -39,6 +39,8 @@ Use the IDs in fix commits or PRs. Change a row to **In progress** when picked u
 **Fix.** Track dirty state per destination. Mark the appropriate list on local saves, removals, migrations/normalization, external mutations, and checkpoint/view-state saves. Write only dirty lists; clear the successful list immediately and leave only failed or newly edited lists pending. Update the text file stamp and acknowledge text checkpoints only for the text snapshot that actually reached disk. Do not release a failed list from cache while it is the only copy of a pending change. Check `LoadHistories`, cache release, Clear History, and exit explicitly when changing the shared flag.
 
 **Regression coverage.** Add the sequence above to `Tests\HistoryServiceTests.cs`, asserting on a disk reload after the retry. Repeat with the text file locked and another instance saving image history. A read-only load or unrelated retry must not rewrite the clean file. Keep `Checkpoint_IsWrittenOnlyWhenTheFileIs_AndLeavesNoDuplicate` passing. This fixes **cross-file retries**; it is not a claim that two simultaneous real edits to the *same* index are merged.
+
+**Fix in `414a957`.** Each index is marked dirty and cleared independently. A successful text write updates its stamp and acknowledges its checkpoints even if the image index fails. Failed writes stay cached; settings import invalidates pending changes only for the indexes it replaces. Clear History cancels both pending writes, and exit makes a final attempt for the indexes still dirty.
 
 ## LH-03: Bind an editor to the selected kind of history item
 
@@ -80,3 +82,5 @@ dotnet test --project Tests.Core.Windows\Tests.Core.Windows.csproj -r win-arm64 
 For release sign-off, repeat the local scenarios **with no companion installed and autosave off**. Check packaged and unpackaged capture/save/reopen, Quick Lookup opening the intended text, and ordinary typing while another reader temporarily holds a history file. Run the existing sync tests as well: making local history safe must not change the on-disk formats, checkpoint acknowledgements, or named-pipe protocol inadvertently. Record the tested revision, environment, and any unverified scenario here.
 
 **LH-01 verification (2026-12-19):** Fix at `3b13b0e`, Windows ARM64, .NET SDK 11.0.101. The fresh-interruption regression failed for both indexes before the fix and passed afterward. All 94 focused Core.Windows tests and 235 WPF/service and OCR tests passed, and the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
+
+**LH-02 verification (2026-12-19):** Fix at `414a957`, Windows ARM64, .NET SDK 11.0.101. All four cross-index retry cases (either index locked, with one or both dirty) and the failed cache-release test reproduced the loss before the fix and passed afterward. All 243 focused WPF/service and OCR tests and 90 focused Core.Windows tests passed, and the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
