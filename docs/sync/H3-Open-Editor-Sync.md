@@ -6,6 +6,8 @@ setting's switch is disabled until it ships: a comment in `Pages/EditTextWindowS
 how to enable it. The packaged run and the paired-phone check wait for the hub too. Depends on Text Grab's [H1](H1-History-Files-For-Sync.md) and
 [H2](H2-History-Sync-Pipe.md).
 
+**Before merging:** See the [local history stability review and fix tracker](Local-History-Stability.md). The findings also affect installations without Text Grab Sync; LH-03 covers opening a grab whose ID matches a text-history copy.
+
 This file was written in the hub's repo and corrected here after building the Text Grab half:
 see [What building it settled](#what-building-it-settled). Where the two copies differ, this one
 is right. The `SyncDraft` and `baseCheckpoint` details there are part of the contract the hub needs.

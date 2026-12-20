@@ -1,0 +1,82 @@
+# Local history stability: release blockers and fixes
+
+**Review baseline:** `sync/h3-open-editor-sync` at `6953830`, compared with `dev` at `ad2b9c6`, on 2026-12-19. **Disposition: do not merge that revision as-is.** Two reproduced failures can permanently remove local history. None of the five findings requires Text Grab Sync, a phone, or open-editor autosave.
+
+The autosave switch defaults to off and is disabled in Settings at this revision. That prevents periodic editor checkpoints; it does **not** disable the new file writer, retry logic, or refresh of a window opened from history. Fix those paths rather than asking users to change a setting. This is a Text Grab worklist, not a dependency on a future companion release.
+
+## Status and handoff
+
+| ID | Priority | User-visible failure | Status | Fix commit / regression test |
+|---|---|---|---|---|
+| LH-01 | High | Restarting soon after an interrupted replace can lose a text or image history index | Verified | `3b13b0e`; `FreshInterruptedReplace_OldAndNewItemsSurviveTheNextSave` (both indexes), `SaveToHistory_RetriesTheLoadRatherThanSavingOverABlockedBackup` |
+| LH-02 | High | Retrying one history file can overwrite another instance's successful save to the other file | Open | Not landed |
+| LH-03 | Medium | Quick Lookup can open a grab and then show a different item's text | Open | Not landed |
+| LH-04 | Medium | Encoding a 4K capture for packaged history allocates about 63 MiB of managed memory | Open | Not landed |
+| LH-05 | Medium | Retrying a locked history file repeatedly blocks the WPF dispatcher | Open | Not landed |
+
+Use the IDs in fix commits or PRs. Change a row to **In progress** when picked up and **Verified** only when its regression test passes against the fix; record the commit and test name in the last column. LH-02 is next. Build LH-05 on the per-file state from LH-02 so a responsiveness fix cannot reintroduce a stale write. LH-03 and LH-04 can be fixed independently.
+
+## LH-01: Recover a missing index before loading empty history
+
+**What failed.** `SafeFileWriter` can be interrupted with the destination missing, the previous complete file at `*.bak.tmp`, and the replacement at `*.tmp`. At the review baseline, `HistoryFileUtilities.DeleteStaleTempFiles` filtered by age **before** checking whether the destination existed. Its once-per-process sweep skipped fresh copies, so the loader saw no index. The next local save created a valid but incomplete index; a later startup could delete the now-old backup because the destination existed.
+
+**Reproduce without crashing a process.** In an isolated profile, leave `HistoryTextOnly.json` absent. Write `HistoryTextOnly.json.1a2b3c4d.bak.tmp` containing a valid array with a recognizable history ID; write the matching `.tmp` and give both current timestamps. Run startup cleanup, load history, save a new capture, and flush. Age the leftovers past one hour and run cleanup again. At the reviewed revision only the new capture remains. The important assertion is **both IDs survive a fresh load**, not merely that the index exists or parses.
+
+**Fix in `3b13b0e`.** The loader now checks matching copies of a missing text or image index regardless of age. It takes the writer's per-destination lease, rechecks whether the index has appeared, then prefers the newest complete backup over any temporary replacement. Without a complete backup, it only promotes a readable array of history items. A blocked recovery leaves the copies intact and fails the load so a later attempt can retry rather than save an incomplete list. Clear History's journal timestamp prevents restoring older leftovers it could not delete. The one-hour rule still applies to garbage collection, and cleanup outside the history directory is still limited to the journal's leftovers.
+
+**Regression coverage.** `Tests.Core.Windows\HistoryFileRoundTripTests.cs` exercises the load path with fresh leftovers and confirms that both IDs survive the next save in either index. It also covers a new profile, a valid published index with a fresh temp, invalid candidates, a locked backup, and a live writer. `Tests\HistoryServiceTests.cs` confirms that saving can retry once the backup is unlocked and that Clear History does not restore an undeletable backup.
+
+## LH-02: Track pending writes per history file
+
+**What failed.** `HistoryService.WriteHistory` writes every **loaded** list and combines the results into one `saved` flag (`Text-Grab\Services\HistoryService.cs:528-571`). Loaded does not mean dirty. If the text write succeeds and the image write fails, the retry republishes the in-memory text list even though this instance has no more text changes. Atomic replacement keeps the file well-formed; it does not keep its contents current.
+
+**Reproduce with two service instances sharing one temporary profile.**
+
+1. In A, load both lists. Hold `HistoryWithImage.json` open with `FileShare.Read` (no delete sharing), make a local image-history change, and flush. The image write cannot replace the file.
+2. In B, save a new text item and flush. Read `HistoryTextOnly.json` from disk and confirm B's item is present.
+3. Release the image lock and retry A. At the reviewed revision B's text item disappears from disk. B need not still be running.
+
+**Fix.** Track dirty state per destination. Mark the appropriate list on local saves, removals, migrations/normalization, external mutations, and checkpoint/view-state saves. Write only dirty lists; clear the successful list immediately and leave only failed or newly edited lists pending. Update the text file stamp and acknowledge text checkpoints only for the text snapshot that actually reached disk. Do not release a failed list from cache while it is the only copy of a pending change. Check `LoadHistories`, cache release, Clear History, and exit explicitly when changing the shared flag.
+
+**Regression coverage.** Add the sequence above to `Tests\HistoryServiceTests.cs`, asserting on a disk reload after the retry. Repeat with the text file locked and another instance saving image history. A read-only load or unrelated retry must not rewrite the clean file. Keep `Checkpoint_IsWrittenOnlyWhenTheFileIs_AndLeavesNoDuplicate` passing. This fixes **cross-file retries**; it is not a claim that two simultaneous real edits to the *same* index are merged.
+
+## LH-03: Bind an editor to the selected kind of history item
+
+**What failed.** Quick Lookup's **Open in Edit Text** passes a grab's `HistoryInfo` to the editor (`Text-Grab\Views\QuickSimpleLookup.xaml.cs:1245-1250`). On `dev`, a text copy made from a grab could retain its ID, so a valid profile can contain an image row and a differently edited text row with the same ID. The new constructor binds every `HistoryInfo` as a text item (`EditTextWindow.xaml.cs:214`). The queued refresh looks up only the ID in the **text** list and silently replaces the grab text (`EditTextWindow.HistorySync.cs:372-389`).
+
+**Reproduce.** Seed an image row with text `original grab` and a text row with the same ID and text `edited copy`. With autosave off, open the **grab** in Edit Text and let the dispatcher process its queued refresh. Expected: `original grab` stays visible. Observed: `edited copy`. A test that checks only the constructor's immediate result misses the swap.
+
+**Fix.** Preserve the origin when initializing an editor. Bind to a text-history version only for an Edit Text history row. A grab opened for its text should start as a document seeded with that text, not as the owner of the equal-ID text row. Preserve applicable display preferences independently of the sync binding. When the user edits and saves that document, the shared source ID must not redirect the save over the pre-existing text copy. Apply the distinction both to new windows and to any path that shows an item in an existing window.
+
+**Regression coverage.** In `Tests\HistoryServiceOpenEditorTests.cs`, drain the dispatcher, edit the grab's text, close, and verify that the pre-existing text row and source grab are unchanged and the new edit is saved. Open the **text** row separately and verify it still binds and refreshes normally. Do not globally disable incoming refresh to fix wrong-row selection.
+
+## LH-04: Encode captures directly into the atomic writer's temp file
+
+**What failed.** `FileUtilities.EncodeHistoryImage` saves the bitmap to a `MemoryStream`, then calls `ToArray()` (`Text-Grab.Core.Windows\Utilities\FileUtilities.cs:188-192`). For one 3840 x 2160, 32-bit capture, the packaged BMP encoder produced **33,177,654 bytes**. The buffered path allocated **66,362,280 managed bytes** on the calling thread, versus **2,872** for encoding the same bitmap directly to a file. These are encoder allocations, not total process memory or a claim that a crash was observed.
+
+**Fix.** Use `SafeFileWriter.WriteAsync`'s temp-path callback (or a narrow equivalent) to encode straight to a new file, flush it, and publish it atomically. Preserve the encoder choice: BMP when packaged; the raw-format encoder, or PNG fallback, when unpackaged or under an automation profile. **Preserve bitmap ownership:** current callers may dispose the bitmap immediately after `SaveImageFile` returns, and packaged folder lookup can suspend before encoding starts. Resolve the destination before handing off a borrowed bitmap, or explicitly transfer ownership through completion. Moving the existing encode behind an `await` without changing that contract is not a fix. Preserve ordinary unpackaged save timing and keep the old destination intact on encode failure.
+
+**Regression coverage.** Extend the existing format, round-trip, immediate-disposal, and disposed-bitmap tests in `Tests.Core.Windows\HistoryFileRoundTripTests.cs`. Exercise the production save path, including a delayed folder lookup or equivalent ownership test. Repeat the 4K allocation comparison: the fixed path should not allocate an encoded-image-sized managed buffer on any thread. Keep the measured numbers as before/after evidence, not a machine-specific byte threshold in a unit test.
+
+## LH-05: Do not wait out file locks on the dispatcher
+
+**What failed.** The 500 ms WPF save timer calls `WriteHistory` synchronously. `HistoryFileUtilities.SaveHistoryTextFileBlocking` waits with `GetResult()` while `SafeFileWriter` retries after 50, 100, and 200 ms. Although the delays themselves are asynchronous, the dispatcher waits for all of them. With one index held open using `FileShare.Read`, **one dispatcher tick blocked for 428 ms** in the review. The timer can repeat the stall for up to ten consecutive failed writes.
+
+**Fix.** Keep history lists and editor callbacks on the dispatcher, but do not block it during retry delays. One approach is to snapshot a dirty file and its generation on the dispatcher, serialize/write an immutable snapshot off-thread, then post the result back. Another is to return after a failed attempt and schedule its retry rather than waiting inside the timer tick. In either design, serialize writes per destination, bound retries, and never let completion of an older save clear a newer edit. Coordinate pending work with explicit flush, Clear History, and shutdown: an old write must not recreate cleared history, and exit must not dispose state that the final write still needs.
+
+**Regression coverage.** In `Tests\HistoryServiceTests.cs`, hold the index open, trigger the production timer path, and use a controllable retry or write barrier. Assert a posted dispatcher callback runs **while the writer is still waiting**, not just after the file unlocks. Make another edit during that interval, release the lock, and reload to verify the newest edit survived. Keep the bounded-retry and explicit-flush tests. Prefer the ordering assertion over a CI timing cutoff of 428 ms.
+
+## Verification before merge
+
+At the review baseline, **230 WPF/service tests and 83 Core.Windows tests passed** on Windows ARM64. Five additional isolated checks reproduced the findings above; those checks were temporary and are **not** in the existing suite. Each fix needs permanent coverage. Use a unique temporary automation profile in a nonparallel history collection; never lock, age, or delete files in a user's real history folder.
+
+The focused baseline commands were:
+
+```powershell
+dotnet test --project Tests\Tests.csproj -r win-arm64 --no-restore --no-progress -v:q -- --filter-method 'Tests.HistoryServiceTests.*' --filter-method 'Tests.HistorySyncProtocolTests.*' --filter-method 'Tests.HistorySyncPipeHostTests.*' --filter-method 'Tests.HistoryCheckpointPlannerTests.*'
+dotnet test --project Tests.Core.Windows\Tests.Core.Windows.csproj -r win-arm64 --no-restore --no-progress -v:q -- --filter-method '*.SafeFileWriterTests.*' --filter-method '*.HistoryFileRoundTripTests.*' --filter-method '*.HistorySyncJournalTests.*'
+```
+
+For release sign-off, repeat the local scenarios **with no companion installed and autosave off**. Check packaged and unpackaged capture/save/reopen, Quick Lookup opening the intended text, and ordinary typing while another reader temporarily holds a history file. Run the existing sync tests as well: making local history safe must not change the on-disk formats, checkpoint acknowledgements, or named-pipe protocol inadvertently. Record the tested revision, environment, and any unverified scenario here.
+
+**LH-01 verification (2026-12-19):** Fix at `3b13b0e`, Windows ARM64, .NET SDK 11.0.101. The fresh-interruption regression failed for both indexes before the fix and passed afterward. All 94 focused Core.Windows tests and 235 WPF/service and OCR tests passed, and the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
