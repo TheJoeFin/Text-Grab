@@ -497,7 +497,7 @@ public partial class EditTextWindow
             RebuildSpreadsheetTable();
         }
 
-        BindToHistoryItem(history);
+        SetHistoryOrigin(history);
         _ = Dispatcher.BeginInvoke(ShowResumeReadingBookmarkIfNeeded, DispatcherPriority.ApplicationIdle);
     }
 
