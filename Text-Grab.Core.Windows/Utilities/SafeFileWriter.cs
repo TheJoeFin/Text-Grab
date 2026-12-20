@@ -40,6 +40,8 @@ internal static class SafeFileWriter
     /// Writes <paramref name="fileName"/> in <paramref name="folderPath"/>, creating the folder if
     /// it is missing. <paramref name="writeToPath"/> writes the whole new contents to the path it is
     /// given; open that path with <see cref="FileMode.CreateNew"/> and flush to disk before closing.
+    /// If the lease is busy, <paramref name="beforeLeaseWait"/> runs synchronously once before the
+    /// first retry delay, allowing the caller to retain any input the write will need after returning.
     /// </summary>
     /// <returns>
     /// True when the new contents are in place. False when they could not be written or put in
@@ -47,10 +49,11 @@ internal static class SafeFileWriter
     /// existed.
     /// </returns>
     internal static async Task<bool> WriteAsync(
-        string folderPath, string fileName, Func<string, Task> writeToPath, CancellationToken ct = default)
+        string folderPath, string fileName, Func<string, Task> writeToPath, CancellationToken ct = default,
+        Action? beforeLeaseWait = null)
     {
         string destination = Path.Combine(folderPath, fileName);
-        using Mutex? lease = await AcquireDestinationLeaseAsync(destination, ct).ConfigureAwait(false);
+        using Mutex? lease = await AcquireDestinationLeaseAsync(destination, ct, beforeLeaseWait).ConfigureAwait(false);
         if (lease is null)
         {
             Debug.WriteLine($"Timed out waiting to write '{destination}'.");
@@ -123,13 +126,17 @@ internal static class SafeFileWriter
         return null;
     }
 
-    internal static async Task<Mutex?> AcquireDestinationLeaseAsync(string destination, CancellationToken ct = default)
+    internal static async Task<Mutex?> AcquireDestinationLeaseAsync(
+        string destination, CancellationToken ct = default, Action? beforeLeaseWait = null)
     {
         for (int attempt = 0; ; attempt++)
         {
             Mutex? lease = TryAcquireDestinationLease(destination);
             if (lease is not null || attempt == RetryDelaysMs.Length)
                 return lease;
+
+            if (attempt == 0)
+                beforeLeaseWait?.Invoke();
 
             await Task.Delay(RetryDelaysMs[attempt], ct).ConfigureAwait(false);
         }
