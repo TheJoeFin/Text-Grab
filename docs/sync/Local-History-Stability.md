@@ -16,6 +16,102 @@ The autosave switch defaults to off and is disabled in Settings at this revision
 
 Use the IDs in fix commits or PRs. Change a row to **In progress** when picked up and **Verified** only when its regression test passes against the fix; record the commit and test name in the last column. All five items have automated verification; the manual release checks below remain.
 
+## Post-H3 review findings
+
+| ID | Priority | User-visible failure | Status | Fix commit / regression test |
+|---|---|---|---|---|
+| RH-01 | High | An external upsert or delete can use stale in-memory history and overwrite a newer disk version | Verified | Fix commit below; `ExternalMutation_RejectsAStaleVersion_AndKeepsBothProcessesChanges`, `ExternalMutation_UsesTheRefreshedListForAValidVersion`, `ExternalMutation_AConcurrentPublicationDoesNotOverwriteDisk` |
+| RH-02 | Medium | Enabling open-editor autosave does not schedule an editor that was already dirty | Verified | Fix commit below; `TurningOnAutosave_SchedulesEditorsThatAreAlreadyDirty`, `TurningOffAutosave_CancelsThePendingTimer` |
+| RH-03 | Medium | Adopting a newer history version can discard an empty or whitespace local draft | Verified | Fix commit below; `UsingTheNewerVersion_SavesTheDraftFirst`, `UsingTheNewerVersion_ReplacesNothing_WhenTheDraftCannotBeSaved` |
+| RH-04 | Medium | The conflict notice opens the original item instead of the saved copy containing the user's edits | Verified | Fix commit below; `AnEditedWindow_KeepsItsText_AndSavesItAsACopy`, `ACopyTheHubMade_IsContinued_WithoutShowingItsOlderText` |
+
+These findings came from the `sync/h3-open-editor-sync` PR review completed on 2026-12-19. All four now have permanent regression coverage. The manual release checks below remain pending.
+
+**Fix commit:** `Fix local history stability regressions (RH-01 to RH-04)`.
+
+### RH-01: Reload history before external pipe mutations
+
+**What failed.** `HistoryService.ApplyExternalUpsert` and `ApplyExternalDelete` find existing items through `LoadedList` without checking whether the history file changed after that list was loaded. `LoadedList` loads a list only when `_textHistoryLoaded` or `_imageHistoryLoaded` is false; it does not recheck `_textFileStamp` or `_imageFileStamp` for external mutations. A stale in-memory list can therefore accept a conditional request against an old version, replace or delete state that another process just changed, and a later snapshot can publish stale data over the newer disk version.
+
+**Reproduce.**
+
+1. Use a shared temporary automation profile with two `HistoryService` instances.
+2. In process A, load the text list and leave it cached.
+3. In process B, add or replace a text item and flush it to `HistoryTextOnly.json`.
+4. Send process A a pipe upsert or delete using a stale `ifUnchangedSince` value from its cached list.
+5. Verify whether A replaces the file state from stale memory instead of returning `changed` or using the disk's current version.
+
+The result must be a conditional mismatch or a safe disk refresh, never an unconditional in-memory mutation based on stale state. Preserve pending dirty snapshots and do not overwrite unrelated newer file state.
+
+**Required fix.**
+
+- Reload text and image history from disk before an external conditional upsert or delete.
+- Preserve each destination's dirty-generation state and merge or retry pending local snapshots safely.
+- Return `changed` using the current on-disk `CaptureDateTime` after a stale conditional request.
+- Add the reload behavior to `ApplyExternalUpsert`, `ApplyExternalDelete`, or a shared `LoadedList` path used by both.
+
+**Regression coverage.** Add tests in `Tests\HistoryServiceSyncTests.cs` or `Tests\HistorySyncPipeHostTests.cs` that cover stale text and image lists, stale conditional upserts/deletes, external changes followed by a pending local snapshot, and a history file that changed while the list remains loaded.
+
+**Fix.** Both pipe mutations refresh the affected index when its disk stamp changes. Non-overlapping pending edits are merged into the refreshed list without resetting its dirty generation. When both writers changed the same row, a stale request still gets `changed` with the disk version; the pending snapshot stays in memory for retry rather than overwriting the disk or acknowledging a checkpoint that wasn't saved. The writer rechecks the stamp under the publication lease, and a pipe delete does not remove image files until its index write succeeds.
+
+### RH-02: Notify open editors when autosave is enabled
+
+**What failed.** `EditTextWindowSettings.EtwAutosaveToHistoryCheckBox_Click` changes and saves `EtwAutosaveToHistory`, but it does not notify open Edit Text windows. `RestartHistoryAutosave` is invoked by edits and window lifecycle paths, not by settings changes. If autosave is turned on while a window already has an unsaved edit, the existing edit can remain unsaved until another edit or window close.
+
+**Reproduce.**
+
+1. Open an untitled Edit Text window.
+2. Start with `Save open text to history while you work` off.
+3. Edit the document.
+4. Open settings and enable the option.
+5. Leave the document unchanged for five seconds.
+
+Expected: the existing dirty document starts a five-second autosave timer. Observed: no timer is restarted and the edit can remain unsaved.
+
+**Required fix.** Add a settings-change notification or another existing app-level mechanism that reaches open Edit Text windows. When autosave is enabled, restart autosave for windows that are eligible and dirty; when it is disabled, cancel timers rather than waiting for their callbacks.
+
+**Regression coverage.** Extend `Tests\HistoryServiceOpenEditorTests.cs` to enable autosave after the window is already dirty, advance the fake clock five seconds, and assert that a history checkpoint is created. Also cover disabling autosave while an existing timer is pending.
+
+**Fix.** Open editors listen to changes in the existing settings object. Enabling autosave starts a five-second timer for eligible dirty editors; disabling it cancels pending timers, including callbacks already queued to the dispatcher.
+
+### RH-03: Preserve blank drafts before adopting a newer version
+
+**What failed.** `UseNewerHistoryVersion` preserves a local draft only when `Session.Text` is not blank or whitespace. A cleared document or whitespace-only edit bypasses `SaveHistoryCheckpoint` and immediately calls `ShowHistoryItem(newer)`, so the local draft is lost.
+
+**Reproduce.**
+
+1. Open a bound text-history item containing `A`.
+2. Clear the window or replace it with whitespace.
+3. Apply a newer external history version.
+4. Choose **Use** for the newer version.
+
+Expected: the local blank or whitespace edit is preserved in its own copy before the newer version replaces the buffer. Observed: the blank or whitespace draft disappears.
+
+**Required fix.** Preserve a bound document when `HistoryBinding.HasLocalEdits(GetHistoryContentHash)` is true before adopting another version, regardless of text whitespace. Keep a cleared document in the existing autosave and close behavior consistent with this adoption path.
+
+**Regression coverage.** Add coverage to `Tests\HistoryServiceOpenEditorTests.cs` for empty text and whitespace-only text, including a save failure/cancellation case so the newer version is not shown before the local draft is safely retained.
+
+**Fix.** **Use** treats blank or whitespace text as a valid draft of a bound item. The editor waits for the draft to reach disk and leaves the buffer alone if the save fails. Closing a cleared editor with autosave off still leaves the history item unchanged.
+
+### RH-04: Open the conflict copy from the conflict notice
+
+**What failed.** After `SaveCheckpoint` saves a conflict as a copy, `SaveHistoryCheckpoint` captures `itemId` before the save, then passes that original ID to `ShowHistoryNotice(HistoryNotice.SavedAsCopy, itemId)`. `HistoryBinding.Id` has moved to the conflict-copy ID, but the notice's Open button looks up `historyNoticeItemId`, opening the original item rather than the copy containing the user's work.
+
+**Reproduce.**
+
+1. Open a text-history item.
+2. Change the item externally or in another Text Grab process.
+3. Edit text in the open window and save it as a conflict copy.
+4. Choose **Open** in the `SavedAsCopy` notice.
+
+Expected: open the newly saved conflict copy. Observed: open the original or external item.
+
+**Required fix.** Store `historyBinding.Id` or the actual copy ID returned by the checkpoint plan in `historyNoticeItemId` for `SavedAsCopy`. Keep the original ID only for notices that are intended to open the newer original version.
+
+**Regression coverage.** Add coverage to `Tests\HistoryServiceOpenEditorTests.cs` or the existing conflict-copy tests that asserts the saved-copy notice ID and the row opened by the notice action.
+
+**Fix.** **Open in new window** uses the saved copy's ID, whether the desktop or the sync hub made the copy. **Use the newer version** still targets the original item.
+
 ## LH-01: Recover a missing index before loading empty history
 
 **What failed.** `SafeFileWriter` can be interrupted with the destination missing, the previous complete file at `*.bak.tmp`, and the replacement at `*.tmp`. At the review baseline, `HistoryFileUtilities.DeleteStaleTempFiles` filtered by age **before** checking whether the destination existed. Its once-per-process sweep skipped fresh copies, so the loader saw no index. The next local save created a valid but incomplete index; a later startup could delete the now-old backup because the destination existed.
@@ -120,3 +216,5 @@ Record the tested revision, Windows environment, and any unverified check in thi
 **LH-05 verification (2026-12-19):** Fix at `8d1a279`, Windows ARM64, .NET SDK 11.0.101. The dispatcher-ordering regression failed when the timer waited synchronously and, separately, when an older successful save was allowed to clear a newer edit. It passed with both protections in place. The flush, shutdown, Clear History, retry-limit, and checkpoint tests passed, along with the rest of the 256 focused WPF/service and OCR tests and 99 focused Core.Windows tests. The ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
 
 **Release candidate verification (2026-12-19):** At `7eec75b` on Windows ARM64 (build 26300), .NET SDK 11.0.101, 278 history/service, OCR, and file I/O tests, 132 Windows core history, atomic-write, and OCR tests, and 29 core table-document tests passed. Four existing Tesseract tests skipped. The ARM64 Release unpackaged publish and unsigned MSIX build both succeeded. Neither build was installed or launched. **Release sign-off remains pending** on both columns above.
+
+**RH-01 through RH-04 verification (2026-12-19):** All four bugs reproduced before the fixes. On Windows ARM64 (build 26300), .NET SDK 11.0.101, the fixed worktree passed 268 history, pipe, editor, and OCR tests and 98 Windows core atomic-write, history, journal, and tier-boundary tests. The ARM64 Release build succeeded with no warnings or errors. Neither packaged nor unpackaged manual release checks were run.

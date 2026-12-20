@@ -11,6 +11,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using Text_Grab.Core.Editing;
 using Text_Grab.Models;
+using Text_Grab.Properties;
 using Text_Grab.Services;
 using Text_Grab.Utilities;
 
@@ -63,8 +64,8 @@ public partial class EditTextWindow
     private bool isComposingText;
     private HistoryNotice historyNotice;
 
-    // The item the notice's buttons open.
-    private string historyNoticeItemId = string.Empty;
+    private string historyNoticeOpenItemId = string.Empty;
+    private string historyNoticeUseItemId = string.Empty;
 
     /// <summary>What this window knows about its history item.</summary>
     internal EditorHistoryBinding HistoryBinding => historyBinding;
@@ -85,6 +86,7 @@ public partial class EditTextWindow
         service.TextItemDeleted += History_TextItemDeleted;
         service.HistoriesReloaded += QueueHistoryRefresh;
         service.TextHistoryWritten += historyBinding.HistoryWritten;
+        DefaultSettings.PropertyChanged += HistoryAutosaveSettingsChanged;
 
         AddHandler(TextCompositionManager.PreviewTextInputStartEvent, new TextCompositionEventHandler(History_TextInputStart), handledEventsToo: true);
         AddHandler(TextCompositionManager.PreviewTextInputEvent, new TextCompositionEventHandler(History_TextInputEnd), handledEventsToo: true);
@@ -114,6 +116,7 @@ public partial class EditTextWindow
         service.TextItemDeleted -= History_TextItemDeleted;
         service.HistoriesReloaded -= QueueHistoryRefresh;
         service.TextHistoryWritten -= historyBinding.HistoryWritten;
+        DefaultSettings.PropertyChanged -= HistoryAutosaveSettingsChanged;
 
         RemoveHandler(TextCompositionManager.PreviewTextInputStartEvent, new TextCompositionEventHandler(History_TextInputStart));
         RemoveHandler(TextCompositionManager.PreviewTextInputEvent, new TextCompositionEventHandler(History_TextInputEnd));
@@ -227,6 +230,29 @@ public partial class EditTextWindow
 
         historyBinding.NoteLocalEdit();
         RestartHistoryAutosave();
+    }
+
+    private void HistoryAutosaveSettingsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(Settings.EtwAutosaveToHistory) or nameof(Settings.UseHistory) or null or ""))
+            return;
+
+        if (Dispatcher.CheckAccess())
+            UpdateHistoryAutosaveForSettings();
+        else
+            Dispatcher.BeginInvoke(UpdateHistoryAutosaveForSettings);
+    }
+
+    private void UpdateHistoryAutosaveForSettings()
+    {
+        if (observedHistoryService is null || _isClosed)
+            return;
+
+        if (!CanAutosaveToHistory)
+            CancelHistoryAutosave();
+        else if (historyBinding.HasLocalEdits(GetHistoryContentHash)
+            && (historyBinding.Base is not null || !string.IsNullOrWhiteSpace(Session.Text)))
+            RestartHistoryAutosave();
     }
 
     private void RestartHistoryAutosave()
@@ -542,7 +568,8 @@ public partial class EditTextWindow
     private void ShowHistoryNotice(HistoryNotice notice, string itemId = "")
     {
         historyNotice = notice;
-        historyNoticeItemId = itemId;
+        historyNoticeOpenItemId = notice == HistoryNotice.SavedAsCopy ? historyBinding.Id : itemId;
+        historyNoticeUseItemId = itemId;
         HistoryNoticeText.Text = notice switch
         {
             HistoryNotice.NewerVersion => "There is a newer version of this text in history. Your text here hasn't changed.",
@@ -553,7 +580,11 @@ public partial class EditTextWindow
 
         bool isDeleted = notice == HistoryNotice.Deleted;
         HistoryNoticeOpenButton.Visibility = isDeleted ? Visibility.Collapsed : Visibility.Visible;
+        HistoryNoticeOpenButton.ToolTip = notice == HistoryNotice.SavedAsCopy
+            ? "Open your saved copy in another window"
+            : "Show the version in history in another window";
         HistoryNoticeUseButton.Visibility = isDeleted ? Visibility.Collapsed : Visibility.Visible;
+        HistoryNoticeUseButton.Content = notice == HistoryNotice.SavedAsCopy ? "Use the newer version" : "Use that version";
         HistoryNoticeDismissButton.Visibility = isDeleted ? Visibility.Collapsed : Visibility.Visible;
         HistoryNoticeSaveAsNewButton.Visibility = isDeleted ? Visibility.Visible : Visibility.Collapsed;
         HistoryNoticeBar.Visibility = Visibility.Visible;
@@ -563,7 +594,8 @@ public partial class EditTextWindow
     private void HideHistoryNotice()
     {
         historyNotice = HistoryNotice.None;
-        historyNoticeItemId = string.Empty;
+        historyNoticeOpenItemId = string.Empty;
+        historyNoticeUseItemId = string.Empty;
         HistoryNoticeBar.Visibility = Visibility.Collapsed;
     }
 
@@ -572,15 +604,14 @@ public partial class EditTextWindow
     /// <summary>Opens the version in history in a window of its own, to compare. This window stays as it is.</summary>
     private void HistoryNoticeOpenButton_Click(object sender, RoutedEventArgs e)
     {
-        if (CurrentHistoryService.GetTextHistoryById(historyNoticeItemId) is not HistoryInfo newer)
-        {
+        if (CreateHistoryNoticeWindow() is EditTextWindow window)
+            window.Show();
+        else
             HideHistoryNotice();
-            return;
-        }
-
-        EditTextWindow window = new(newer);
-        window.Show();
     }
+
+    internal EditTextWindow? CreateHistoryNoticeWindow() =>
+        CurrentHistoryService.GetTextHistoryById(historyNoticeOpenItemId) is HistoryInfo row ? new(row) : null;
 
     private void HistoryNoticeUseButton_Click(object sender, RoutedEventArgs e) => UseNewerHistoryVersion();
 
@@ -591,10 +622,11 @@ public partial class EditTextWindow
     internal void UseNewerHistoryVersion()
     {
         HistoryService service = CurrentHistoryService;
-        string itemId = historyNoticeItemId;
+        string itemId = historyNoticeUseItemId;
         CopySpreadsheetEditsIntoText();
 
-        if (!string.IsNullOrWhiteSpace(Session.Text))
+        // Blank text is still a version of a bound item, including an unwritten checkpoint.
+        if (historyBinding.Base is not null || !string.IsNullOrWhiteSpace(Session.Text))
         {
             HistoryCheckpointAction? saved = SaveHistoryCheckpoint();
             service.FlushPendingWrites();
