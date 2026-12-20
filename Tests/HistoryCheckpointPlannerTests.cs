@@ -491,6 +491,13 @@ public class HistoryCheckpointPlannerTests
         row.CodeLanguage = "";
         Assert.NotEqual(hash, detected);
         Assert.NotEqual(detected, HistoryContentHash.Of(row));
+
+        // A spreadsheet's cells are its text. Its table adds column widths, row heights and wrapping.
+        row.EditorMode = EtwEditorMode.Spreadsheet;
+        string unformatted = HistoryContentHash.Of(row);
+        row.EditTextTableDocumentJson = "{\"ColumnWidths\":[240]}";
+        Assert.NotEqual(hash, unformatted);
+        Assert.Equal(unformatted, HistoryContentHash.Of(row));
     }
 
     private void Open(string text)
@@ -550,5 +557,5 @@ public class HistoryCheckpointPlannerTests
         SyncRevision = revision,
     };
 
-    private static string Hash(string text) => HistoryContentHash.Of(text, EtwEditorMode.Text, null, null);
+    private static string Hash(string text) => HistoryContentHash.Of(text, EtwEditorMode.Text, null);
 }

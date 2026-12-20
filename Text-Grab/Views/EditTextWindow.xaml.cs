@@ -54,7 +54,7 @@ namespace Text_Grab;
 public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
 {
     private const string EditTextWindowTitle = "Edit Text";
-    private const double SpreadsheetDefaultColumnWidth = 120;
+    private const double SpreadsheetDefaultColumnWidth = EditTextTableDocument.DefaultColumnWidth;
     private const double HorizontalWheelScrollStep = 48;
     private const int WmMouseHWheel = 0x020E;
     private const string SaveDocumentFilter = "Spreadsheet documents (*.csv;*.tsv;*.tab)|*.csv;*.tsv;*.tab|Markdown documents (*.md;*.markdown)|*.md;*.markdown|Text documents (*.txt)|*.txt|All files (*.*)|*.*";
@@ -504,7 +504,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
         UpdateEnableSpellCheckMenuItemVisibility();
         UpdateLineAndColumnText();
 
-        // The mode is saved with the text. A version that waited for a spreadsheet can be looked at now.
+        // The mode is saved with the text. A version in the new mode can be shown now.
         if (previousMode != editorMode)
         {
             NoteHistoryEdit();

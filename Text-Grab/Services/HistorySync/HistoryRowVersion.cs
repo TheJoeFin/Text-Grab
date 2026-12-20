@@ -19,24 +19,22 @@ internal readonly record struct HistoryRowVersion(
 
 /// <summary>
 /// The hash of what counts as a text item's content: its text, its editor mode, and the code language
-/// or table that mode uses. The layout, calc pane, bottom bar and language tag are how the window
-/// looked, not content.
+/// that mode uses. The layout, calc pane, bottom bar and language tag are how the window looked, not
+/// content. So is a spreadsheet's table: the text holds its cells, and the rest is column widths, row
+/// heights and wrapping, which an open window fills in without anyone touching them.
 /// </summary>
 /// <remarks>A hash, so an open window doesn't keep another copy of a long document alive.</remarks>
 internal static class HistoryContentHash
 {
-    public static string Of(HistoryInfo row) =>
-        Of(row.TextContent, row.EditorMode, row.CodeLanguage, row.EditTextTableDocumentJson);
+    public static string Of(HistoryInfo row) => Of(row.TextContent, row.EditorMode, row.CodeLanguage);
 
     /// <param name="codeLanguage">Counts in code mode only. Null means "detect one", and "" means plain text.</param>
-    /// <param name="tableJson">Counts in spreadsheet mode only; elsewhere it is a leftover the next edit drops.</param>
-    public static string Of(string? text, EtwEditorMode mode, string? codeLanguage, string? tableJson)
+    public static string Of(string? text, EtwEditorMode mode, string? codeLanguage)
     {
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         Append(hash, text);
         Append(hash, mode.ToString());
         Append(hash, mode == EtwEditorMode.Code ? codeLanguage : null);
-        Append(hash, mode == EtwEditorMode.Spreadsheet ? tableJson : null);
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 
