@@ -18,8 +18,7 @@ namespace Text_Grab.Utilities;
 /// Every leftover ends in <c>.tmp</c>, which the sync hub ignores: the temp file is
 /// <c>{fileName}.{id}.tmp</c> and the backup <c>{fileName}.{id}.bak.tmp</c>, where <c>{id}</c> is
 /// eight random hex digits. Both sit in the destination's folder, so every step is a rename on one
-/// volume. <c>HistoryFileUtilities.DeleteStaleTempFiles</c> cleans up after a process that stopped
-/// halfway.
+/// volume. <see cref="HistoryFileUtilities"/> recovers missing indexes and cleans up leftovers.
 /// </para>
 /// <para>
 /// <see cref="File.Replace(string, string, string?)"/>, never <c>File.Move(..., overwrite: true)</c>:
@@ -50,9 +49,15 @@ internal static class SafeFileWriter
     internal static async Task<bool> WriteAsync(
         string folderPath, string fileName, Func<string, Task> writeToPath, CancellationToken ct = default)
     {
-        Directory.CreateDirectory(folderPath);
-
         string destination = Path.Combine(folderPath, fileName);
+        using Mutex? lease = await AcquireDestinationLeaseAsync(destination, ct).ConfigureAwait(false);
+        if (lease is null)
+        {
+            Debug.WriteLine($"Timed out waiting to write '{destination}'.");
+            return false;
+        }
+
+        Directory.CreateDirectory(folderPath);
         string id = RandomNumberGenerator.GetHexString(8, lowercase: true);
         string tempPath = $"{destination}.{id}{TempExtension}";
         string backupPath = $"{destination}.{id}{BackupExtension}";
@@ -102,6 +107,31 @@ internal static class SafeFileWriter
                 DeleteTempIfDestinationExists(destination, tempPath);
                 throw;
             }
+        }
+    }
+
+    // Lease the existence of the name, not mutex ownership (which is thread-affine).
+    // The handle can span awaits, and Windows closes it if the process stops mid-write.
+    internal static Mutex? TryAcquireDestinationLease(string destination)
+    {
+        string name = $"Global\\TextGrab.FilePublication.{HistoryFileUtilities.GetHistoryPathHash(destination)}";
+        Mutex lease = new(initiallyOwned: false, name, out bool createdNew);
+        if (createdNew)
+            return lease;
+
+        lease.Dispose();
+        return null;
+    }
+
+    internal static async Task<Mutex?> AcquireDestinationLeaseAsync(string destination, CancellationToken ct = default)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            Mutex? lease = TryAcquireDestinationLease(destination);
+            if (lease is not null || attempt == RetryDelaysMs.Length)
+                return lease;
+
+            await Task.Delay(RetryDelaysMs[attempt], ct).ConfigureAwait(false);
         }
     }
 

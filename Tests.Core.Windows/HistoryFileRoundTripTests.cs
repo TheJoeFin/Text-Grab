@@ -508,17 +508,135 @@ public sealed class HistoryFileRoundTripTests : IDisposable
     }
 
     [Fact]
-    public void StaleTempFiles_DestinationMissing_TheNewestBackupIsPutBack()
+    public async Task MissingIndex_LoadRestoresTheNewestCompleteBackup()
     {
-        Leftover(HistoryFolder, "HistoryTextOnly.json.0123abcd.bak.tmp", "[\"older backup\"]", TimeSpan.FromHours(3));
-        Leftover(HistoryFolder, "HistoryTextOnly.json.89abcdef.bak.tmp", "[\"newer backup\"]", Stale);
-        string temp = Leftover(HistoryFolder, "HistoryTextOnly.json.89abcdef.tmp", "[\"new contents\"]", Stale);
+        Leftover(HistoryFolder, "HistoryTextOnly.json.0123abcd.bak.tmp", """[{"ID":"older backup"}]""", TimeSpan.FromHours(3));
+        Leftover(HistoryFolder, "HistoryTextOnly.json.89abcdef.bak.tmp", """[{"ID":"newer backup"}]""", Stale);
+        Leftover(HistoryFolder, "HistoryTextOnly.json.89abcdef.tmp", """[{"ID":"new contents"}]""", Stale);
 
         HistoryFileUtilities.DeleteStaleTempFiles();
+        Assert.False(File.Exists(HistoryFile("HistoryTextOnly.json")));
 
-        Assert.Equal("[\"newer backup\"]", File.ReadAllText(HistoryFile("HistoryTextOnly.json")));
-        Assert.False(File.Exists(temp));
+        (List<HistoryInfo> loaded, _) = await HistoryFileUtilities.LoadHistoryAsync(TextHistory);
+        Assert.Equal("newer backup", Assert.Single(loaded).ID);
         Assert.Empty(Directory.GetFiles(HistoryFolder, "*.tmp"));
+    }
+
+    [Theory]
+    [InlineData(TextHistory)]
+    [InlineData(ImageHistory)]
+    public async Task FreshInterruptedReplace_OldAndNewItemsSurviveTheNextSave(string historyName)
+    {
+        Leftover(HistoryFolder, $"{historyName}.json.0123abcd.bak.tmp", """[{"ID":"previous","CaptureDateTime":"2024-01-01T00:00:00+00:00"}]""", TimeSpan.Zero);
+        string temp = Leftover(HistoryFolder, $"{historyName}.json.0123abcd.tmp", """[{"ID":"uncommitted"}]""", TimeSpan.Zero);
+        HistoryFileUtilities.DeleteStaleTempFiles();
+
+        (List<HistoryInfo> history, _) = await HistoryFileUtilities.LoadHistoryAsync(historyName);
+        history.Add(Item("next capture", day: 2));
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles(history, historyName, maxNumberToSave: 10));
+
+        File.SetLastWriteTimeUtc(temp, DateTime.UtcNow - Stale);
+        HistoryFileUtilities.DeleteStaleTempFiles();
+
+        (List<HistoryInfo> reloaded, _) = await HistoryFileUtilities.LoadHistoryAsync(historyName);
+        Assert.Equal(["previous", "next capture"], reloaded.Select(item => item.ID));
+        Assert.Empty(Directory.GetFiles(HistoryFolder, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task ExistingIndex_WinsOverAFreshTemp()
+    {
+        await WriteRawAsync(TextHistory, """[{"ID":"published"}]""");
+        string temp = Leftover(HistoryFolder, "HistoryTextOnly.json.0123abcd.tmp", """[{"ID":"uncommitted"}]""", TimeSpan.Zero);
+        HistoryFileUtilities.DeleteStaleTempFiles();
+
+        (List<HistoryInfo> loaded, _) = await HistoryFileUtilities.LoadHistoryAsync(TextHistory);
+
+        Assert.Equal("published", Assert.Single(loaded).ID);
+        Assert.True(File.Exists(temp));
+    }
+
+    [Fact]
+    public async Task MissingIndex_OnlyPromotesATempWithACompleteHistoryList()
+    {
+        Leftover(HistoryFolder, "HistoryTextOnly.json.0123abcd.tmp", """[{"ID":"complete"}]""", TimeSpan.FromMinutes(6));
+        Leftover(HistoryFolder, "HistoryTextOnly.json.1123abcd.tmp", """{"ID":"not an array"}""", TimeSpan.FromMinutes(3));
+        Leftover(HistoryFolder, "HistoryTextOnly.json.2123abcd.tmp", """[{"CaptureDateTime":1}]""", TimeSpan.FromMinutes(2));
+        Leftover(HistoryFolder, "HistoryTextOnly.json.3123abcd.tmp", "[null]", TimeSpan.FromMinutes(1));
+        Leftover(HistoryFolder, "HistoryTextOnly.json.4123abcd.tmp", "[{", TimeSpan.Zero);
+
+        (List<HistoryInfo> loaded, _) = await HistoryFileUtilities.LoadHistoryAsync(TextHistory);
+
+        Assert.Equal("complete", Assert.Single(loaded).ID);
+        Assert.True(File.Exists(HistoryFile("HistoryTextOnly.json")));
+    }
+
+    [Fact]
+    public async Task MissingIndex_DiscardsOnlyStaleTempsWhenNoneAreUsable()
+    {
+        string stale = Leftover(HistoryFolder, "HistoryTextOnly.json.0123abcd.tmp", "[{", Stale);
+        string fresh = Leftover(HistoryFolder, "HistoryTextOnly.json.1123abcd.tmp", "[{", TimeSpan.Zero);
+
+        (List<HistoryInfo> loaded, bool needsRewrite) = await HistoryFileUtilities.LoadHistoryAsync(TextHistory);
+
+        Assert.Empty(loaded);
+        Assert.False(needsRewrite);
+        Assert.False(File.Exists(HistoryFile("HistoryTextOnly.json")));
+        Assert.False(File.Exists(stale));
+        Assert.True(File.Exists(fresh));
+    }
+
+    [Fact]
+    public async Task BlockedBackup_LoadFailsWithoutDiscardingEitherCopy_AndCanRetry()
+    {
+        string backup = Leftover(HistoryFolder, "HistoryWithImage.json.0123abcd.bak.tmp", """[{"ID":"previous"}]""", Stale);
+        string temp = Leftover(HistoryFolder, "HistoryWithImage.json.0123abcd.tmp", """[{"ID":"uncommitted"}]""", Stale);
+
+        using (new FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            HistoryFileUtilities.DeleteStaleTempFiles();
+
+            await Assert.ThrowsAnyAsync<IOException>(() => HistoryFileUtilities.LoadHistoryAsync(ImageHistory));
+            Assert.True(File.Exists(backup));
+            Assert.True(File.Exists(temp));
+            Assert.False(File.Exists(HistoryFile("HistoryWithImage.json")));
+        }
+
+        (List<HistoryInfo> loaded, _) = await HistoryFileUtilities.LoadHistoryAsync(ImageHistory);
+        Assert.Equal("previous", Assert.Single(loaded).ID);
+    }
+
+    [Fact]
+    public async Task MissingIndex_DoesNotTakeATempThatALiveWriterStillOwns()
+    {
+        TaskCompletionSource<string> staged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<bool> write = SafeFileWriter.WriteAsync(HistoryFolder, "HistoryTextOnly.json", path =>
+        {
+            File.WriteAllText(path, """[{"ID":"writer"}]""");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow - Stale);
+            staged.SetResult(path);
+            return release.Task;
+        }, TestContext.Current.CancellationToken);
+
+        try
+        {
+            string temp = await staged.Task.WaitAsync(TestContext.Current.CancellationToken);
+            HistoryFileUtilities.DeleteStaleTempFiles();
+
+            await Assert.ThrowsAnyAsync<IOException>(() => HistoryFileUtilities.LoadHistoryAsync(TextHistory));
+            Assert.True(File.Exists(temp));
+            Assert.False(File.Exists(HistoryFile("HistoryTextOnly.json")));
+        }
+        finally
+        {
+            release.SetResult();
+            await write;
+        }
+
+        Assert.True(await write);
+        (List<HistoryInfo> loaded, _) = await HistoryFileUtilities.LoadHistoryAsync(TextHistory);
+        Assert.Equal("writer", Assert.Single(loaded).ID);
     }
 
     [Fact]
@@ -533,8 +651,8 @@ public sealed class HistoryFileRoundTripTests : IDisposable
     }
 
     [Theory]
-    [InlineData("HistoryTextOnly.json", "[ { \"ID\": \"cut off")]
-    [InlineData("HistoryTextOnly.json", "")]
+    [InlineData("RecentFiles.json", "[ { \"ID\": \"cut off")]
+    [InlineData("RecentFiles.json", "")]
     [InlineData("grab.bmp", "an image is never replaced, so its temp may be partial")]
     public void StaleTempFiles_DestinationMissing_ATempThatCannotBeTrusted_IsDeleted(string destination, string contents)
     {
