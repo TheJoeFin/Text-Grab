@@ -28,13 +28,13 @@ Use the IDs in fix commits or PRs. Change a row to **In progress** when picked u
 | RH-06 | High (P1) | A rejected grab deletion can still remove its image and word boxes | Verified | Fix commit below; `LocalImageDelete_LeavesTheNewerGrabsArtifactsIntactWhenTheDeleteIsRejected`, `LocalImageDelete_RemovesOnlyUnreferencedArtifactsAfterPublication`, `DeleteHistoryArtifacts_RequiresThePublishedIndexAndThePublicationLease` |
 | RH-07 | High (P1) | One conflicting row can block all pending saves to the same index | Verified | Fix commit below; `ConflictingEdits_FlushBothVersionsAndTheUnrelatedCapture`, `Flush_ReportsFailedUntilThePendingIndexCanBeWritten` |
 | RH-08 | Medium (P2) | Adopting an older conflict copy leaves the latest draft unsaved until another edit or close | Verified | Fix commit below; `ACopyTheHubMade_IsContinued_WithoutShowingItsOlderText` |
-| RH-09 | Medium (P2) | Editing a grab can manufacture a conflict with an unrelated write | Open | Pending |
-| RH-10 | Medium (P2) | A trimmed text row can still block the hub from restoring it | Open | Pending |
-| RH-11 | Medium (P2) | The next deletion can overwrite a recoverable sync journal | Open | Pending |
+| RH-09 | Medium (P2) | Editing a grab can manufacture a conflict with an unrelated write | Verified | Fix commit below; `LocalGrabEdit_RebasesOverAnUnrelatedGrabWithoutCreatingACopy` |
+| RH-10 | Medium (P2) | A trimmed text row can still block the hub from restoring it | Verified | Fix commit below; `TextRetention_AllowsTheHubToRecreateAnEvictedRowWithoutReloading`, `TextRetention_ReconcilesThePublishedRowsWithoutDiscardingANewerEdit` |
+| RH-11 | Medium (P2) | The next deletion can overwrite a recoverable sync journal | Verified | Fix commit below; `RecordDeletion_RecoversTheFreshBackupBeforeWriting`, `Load_RecoversACompleteTempWhenNoBackupIsValid`, `RecordDeletion_LeavesTheCopiesIntactWhenRecoveryIsBlocked` |
 
 RH-01 through RH-04 came from the initial `sync/h3-open-editor-sync` PR review on 2026-12-19 and have permanent regression coverage. RH-05 through RH-11 came from the follow-up review of [#733](https://github.com/TheJoeFin/Text-Grab/pull/733) at `05c1b4b` on 2026-12-19. All three follow-up merge blockers (RH-05 through RH-07) now have permanent regression coverage. The manual release checks below remain pending.
 
-**Fix commits:** `05c1b4b` for RH-01 through RH-04; `Fix local history stability regressions (RH-05 to RH-08)` for RH-05 through RH-08.
+**Fix commits:** `05c1b4b` for RH-01 through RH-04; `Fix local history stability regressions (RH-05 to RH-08)` for RH-05 through RH-08; `Fix local history stability regressions (RH-09 to RH-11)` for RH-09 through RH-11.
 
 ### RH-01: Reload history before external pipe mutations
 
@@ -157,17 +157,23 @@ Expected: open the newly saved conflict copy. Observed: open the original or ext
 
 **Required fix and coverage.** Store independent persisted values in the baseline. With inline word-box JSON present, edit an existing grab in A and publish only a different grab in B before A flushes. Verify both changes survive a fresh disk load without a false same-row conflict.
 
+**Fix.** The rebase baseline copies persisted values when reading an index and uses the actual writer snapshot after publication. Live row references still identify which items were replaced, but clearing a live grab's word-box JSON can no longer alter the comparison with disk. Both the loaded and previously published baseline cases keep the edit at its original ID.
+
 ### RH-10: Drop trimmed text rows from the published baseline and cache
 
 **What fails.** `HistoryService.cs:686` caps the text snapshot at 100 rows, but the live list and the baseline retain rows omitted from disk. With the cache still loaded, a hub upsert to recreate a trimmed item reports `changed` with a timestamp for a row that cannot be read from the index.
 
 **Required fix and coverage.** Set the persisted baseline from the rows actually written and evict trimmed rows that have not changed since the snapshot. Publish 101 text items and, without releasing the cache, send a create for the trimmed ID with a fresh capture time. Verify the upsert sees the row as absent and the recreated row appears on disk.
 
+**Fix.** A successful text publication evicts the exact live rows omitted by retention and uses only the published rows as its baseline. A replacement queued while the write was in flight stays pending. Retention creates no tombstone, so either the hub or another instance can recreate the evicted row.
+
 ### RH-11: Recover a missing sync journal before recording a deletion
 
 **What fails.** `HistorySyncJournalUtilities.cs:111` treats a missing journal as empty even if interrupted replacement leaves a complete, fresh `.bak.tmp`. Startup cleanup skips the fresh backup. The next deletion creates a journal without the earlier tombstones or Clear History marker, and age-based cleanup can later remove the only backup.
 
 **Required fix and coverage.** Recover valid journal leftovers under the journal and destination locks before treating a missing journal as empty. Seed a fresh valid backup with prior deletions and a Clear History marker but no destination, then record a new deletion. Verify the recovered journal retains the marker and earlier tombstones as well as the new deletion.
+
+**Fix.** Startup cleanup leaves copies of a missing journal for the journal loader. Reads and updates recheck for a published journal under both locks, then prefer the newest valid backup over a temporary replacement regardless of age. If recovery is blocked, the update fails without discarding either copy or publishing an empty journal.
 
 ## LH-01: Recover a missing index before loading empty history
 
@@ -285,3 +291,7 @@ Record the tested revision, Windows environment, and any unverified check in thi
 **RH-07 verification (2026-12-19):** The text and image conflict cases and locked-index pipe regression failed before the fix and passed afterward on Windows ARM64 (build 26300), .NET SDK 11.0.101. The stale-delete test also verified that an unrelated capture reaches disk on a failed flush and no tombstone is recorded. The focused runs passed 292 history, pipe, editor, and OCR tests (one existing Tesseract skip) and 95 Core.Windows history, journal, and atomic-write tests. The ARM64 Release build succeeded with no warnings or errors. Neither packaged nor unpackaged manual release checks were run.
 
 **RH-08 verification (2026-12-19):** The already-checkpointed draft stayed at `C` on disk before the fix and reached `C2` afterward, without another edit or close. The disabled-autosave and previously uncheckpointed cases also passed. On Windows ARM64 (build 26300), .NET SDK 11.0.101, 294 focused history, pipe, editor, and OCR tests passed (one existing Tesseract skip), and the ARM64 Release build succeeded with no warnings or errors. Neither packaged nor unpackaged manual release checks were run.
+
+**RH-09 and RH-10 verification (2026-12-19):** Both grab baseline cases and both stale-cache scenarios reproduced before the fix. The fixed worktree passed all five new cases, including the case that keeps an edit queued during a write. On Windows ARM64 (build 26300), .NET SDK 11.0.101, 284 history, pipe, editor, and OCR tests and 70 Core.Windows history round-trip tests passed. The ARM64 Release build had no warnings or errors. Neither packaged nor unpackaged manual release checks were run.
+
+**RH-11 verification (2026-12-19):** All five new cases failed before the fix and passed afterward, including recovery with a stale backup present and retry after a blocked recovery. On Windows ARM64 (build 26300), .NET SDK 11.0.101, 100 Core.Windows journal, history round-trip, and atomic-write tests and 284 history, pipe, editor, and OCR tests passed. The ARM64 Release build had no warnings or errors. Neither packaged nor unpackaged manual release checks were run.

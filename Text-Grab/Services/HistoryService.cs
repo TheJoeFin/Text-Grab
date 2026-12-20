@@ -63,18 +63,25 @@ public partial class HistoryService : IDisposable
     private bool _disposed;
     private DateTimeOffset _lastHistoryAccessUtc = DateTimeOffset.MinValue;
 
-    private sealed record HistoryIndexBaseline(HistoryFileStamp Stamp, HistoryInfo[] Rows);
+    private sealed record HistoryIndexBaseline(HistoryFileStamp Stamp, HistoryIndexSnapshot Snapshot);
+
+    // Values are independent of the live rows, whose identities track replacements during rebase.
+    private sealed record HistoryIndexSnapshot(HistoryInfo[] Values, HistoryInfo[] LiveRows)
+    {
+        public static HistoryIndexSnapshot Capture(HistoryInfo[] rows) =>
+            new([.. rows.Select(HistoryFileUtilities.CopyPersistedRow)], rows);
+    }
 
     private sealed record PendingHistoryDeletion(HistoryDeletion Entry, string? ImagePath = null, string? WordBorders = null);
 
-    private sealed record HistoryIndexWrite(long Generation, HistoryInfo[]? Rows, PendingHistoryDeletion[] Deletions,
+    private sealed record HistoryIndexWrite(long Generation, HistoryIndexSnapshot? Snapshot, PendingHistoryDeletion[] Deletions,
         Task<HistoryFileStamp?> Publication)
     {
         public bool Accounted { get; set; }
     }
 
     private sealed record HistoryWrite(HistoryIndexWrite? Text, HistoryIndexWrite? Image, long CheckpointSubmission,
-        List<HistoryInfo> ExcessImages)
+        HistoryInfo[] ExcessText, List<HistoryInfo> ExcessImages)
     {
         public Task Publication { get; } = Task.WhenAll(Text?.Publication ?? Task.CompletedTask, Image?.Publication ?? Task.CompletedTask);
     }
@@ -451,14 +458,16 @@ public partial class HistoryService : IDisposable
         catch { menuItem.IsEnabled = false; }
     }
 
-    public void SaveToHistory(GrabFrame grabFrameToSave)
+    public void SaveToHistory(GrabFrame grabFrameToSave) => SaveGrabFrameToHistory(grabFrameToSave.AsHistoryItem);
+
+    internal void SaveGrabFrameToHistory(Func<HistoryInfo> captureHistory)
     {
         if (!DefaultSettings.UseHistory)
             return;
 
         EnsureImageHistoryLoaded();
         TouchHistoryCache();
-        HistoryInfo historyInfo = grabFrameToSave.AsHistoryItem();
+        HistoryInfo historyInfo = captureHistory();
         string imgRandomName = Guid.NewGuid().ToString();
         HistoryInfo? prevHistory = string.IsNullOrEmpty(historyInfo.ID)
             ? null
@@ -677,16 +686,17 @@ public partial class HistoryService : IDisposable
 
     private HistoryWrite StartHistoryWrite()
     {
-        HistoryInfo[]? text = null;
-        HistoryInfo[]? image = null;
-        HistoryInfo[]? textRows = null;
-        HistoryInfo[]? imageRows = null;
+        HistoryIndexSnapshot? text = null;
+        HistoryIndexSnapshot? image = null;
+        HistoryInfo[] excessText = [];
         List<HistoryInfo> excessImages = [];
         if (_textHistoryDirty && TryRefreshHistoryForWrite(HistorySyncList.Text))
         {
             HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryTextOnly);
-            textRows = [.. HistoryTextOnly];
-            text = HistoryFileUtilities.SnapshotHistoryForWrite(HistoryTextOnly, HistoryFileUtilities.MaxHistoryTextOnly);
+            HistoryInfo[] ordered = [.. HistoryTextOnly.OrderBy(row => row.CaptureDateTime)];
+            int trimCount = Math.Max(0, ordered.Length - HistoryFileUtilities.MaxHistoryTextOnly);
+            excessText = ordered[..trimCount];
+            text = HistoryIndexSnapshot.Capture(trimCount == 0 ? ordered : ordered[trimCount..]);
         }
         if (_imageHistoryDirty && TryRefreshHistoryForWrite(HistorySyncList.Image))
         {
@@ -696,23 +706,21 @@ public partial class HistoryService : IDisposable
                 : [.. HistoryWithImage.Except<HistoryInfo>(excessImages, ReferenceEqualityComparer.Instance)];
             HistoryFileUtilities.NormalizeHistoryCompatibilityData(retained);
             HistoryFileUtilities.PersistWordBorderData(retained);
-            imageRows = [.. retained];
-            image = HistoryFileUtilities.SnapshotHistoryForWrite(
-                retained, HistoryFileUtilities.MaxHistoryWithImages + HistoryFileUtilities.MaxHistoryPdfDocuments);
+            image = HistoryIndexSnapshot.Capture([.. retained.OrderBy(row => row.CaptureDateTime)]);
         }
 
         HistoryIndexWrite? textWrite = _textHistoryDirty
-            ? StartHistoryIndexWrite(HistorySyncList.Text, _textHistoryGeneration, textRows, text, _textIndexBaseline?.Stamp)
+            ? StartHistoryIndexWrite(HistorySyncList.Text, _textHistoryGeneration, text, _textIndexBaseline?.Stamp)
             : null;
         HistoryIndexWrite? imageWrite = _imageHistoryDirty
-            ? StartHistoryIndexWrite(HistorySyncList.Image, _imageHistoryGeneration, imageRows, image, _imageIndexBaseline?.Stamp,
+            ? StartHistoryIndexWrite(HistorySyncList.Image, _imageHistoryGeneration, image, _imageIndexBaseline?.Stamp,
                 after: textWrite?.Publication)
             : null;
-        return _historyWrite = new HistoryWrite(textWrite, imageWrite, _lastCheckpointSubmission, excessImages);
+        return _historyWrite = new HistoryWrite(textWrite, imageWrite, _lastCheckpointSubmission, excessText, excessImages);
     }
 
-    private HistoryIndexWrite StartHistoryIndexWrite(HistorySyncList list, long generation, HistoryInfo[]? rows,
-        HistoryInfo[]? snapshot, HistoryFileStamp? expected, Task? after = null)
+    private HistoryIndexWrite StartHistoryIndexWrite(HistorySyncList list, long generation, HistoryIndexSnapshot? snapshot,
+        HistoryFileStamp? expected, Task? after = null)
     {
         bool text = list == HistorySyncList.Text;
         string fileName = text ? nameof(HistoryTextOnly) : nameof(HistoryWithImage);
@@ -731,9 +739,9 @@ public partial class HistoryService : IDisposable
             {
                 if (after is not null)
                     await after.ConfigureAwait(false);
-                return await _writeHistorySnapshot(snapshot, fileName, expected).ConfigureAwait(false);
+                return await _writeHistorySnapshot(snapshot.Values, fileName, expected).ConfigureAwait(false);
             });
-        return new(generation, rows, deletions, publication);
+        return new(generation, snapshot, deletions, publication);
     }
 
     private void CompleteHistoryWrite(HistoryWrite write, bool scheduleRetry = true)
@@ -774,14 +782,20 @@ public partial class HistoryService : IDisposable
         CompleteHistoryDeletions(index.Deletions);
         if (list == HistorySyncList.Text)
         {
+            if (write.ExcessText.Length != 0)
+            {
+                // Edits queued during publication replace their rows; keep those replacements.
+                HashSet<HistoryInfo> trimmed = new(write.ExcessText, ReferenceEqualityComparer.Instance);
+                HistoryTextOnly.RemoveAll(trimmed.Contains);
+            }
             if (_textHistoryGeneration == index.Generation)
                 _textHistoryDirty = false;
-            _textIndexBaseline = new(stamp, index.Rows!);
+            _textIndexBaseline = new(stamp, index.Snapshot!);
             TextHistoryWritten?.Invoke(write.CheckpointSubmission);
         }
         else
         {
-            _imageIndexBaseline = new(stamp, index.Rows!);
+            _imageIndexBaseline = new(stamp, index.Snapshot!);
             FinishImageHistoryWrite(index.Generation, write.ExcessImages, stamp);
         }
 
@@ -874,7 +888,7 @@ public partial class HistoryService : IDisposable
         bool normalizedIds = HistoryFileUtilities.NormalizeHistoryIds(HistoryWithImage);
         bool normalizedCompatibilityData = HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryWithImage);
         bool migratedSidecars = HistoryFileUtilities.EnsureWordBorderSidecarFiles(HistoryWithImage);
-        _imageIndexBaseline = new(stamp, [.. HistoryWithImage]);
+        _imageIndexBaseline = new(stamp, HistoryIndexSnapshot.Capture([.. HistoryWithImage]));
 
         if (normalizedIds || loaded.NeedsRewrite || normalizedCompatibilityData || migratedSidecars)
             MarkHistoryDirty(HistorySyncList.Image);
@@ -897,7 +911,7 @@ public partial class HistoryService : IDisposable
         // Both normalizers mutate, so neither may be short-circuited away by the other.
         bool normalizedIds = HistoryFileUtilities.NormalizeHistoryIds(HistoryTextOnly);
         bool normalizedCompatibilityData = HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryTextOnly);
-        _textIndexBaseline = new(stamp, [.. HistoryTextOnly]);
+        _textIndexBaseline = new(stamp, HistoryIndexSnapshot.Capture([.. HistoryTextOnly]));
 
         if (normalizedIds || loaded.NeedsRewrite || normalizedCompatibilityData)
             MarkHistoryDirty(HistorySyncList.Text);
