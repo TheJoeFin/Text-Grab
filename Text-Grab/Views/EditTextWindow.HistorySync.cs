@@ -1,4 +1,6 @@
 using System;
+using System.ComponentModel;
+using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -22,8 +24,7 @@ namespace Text_Grab;
 /// <remarks>
 /// <see cref="EditorHistoryBinding"/> holds what the window knows, <see cref="HistoryCheckpointPlanner"/>
 /// decides, and <see cref="HistoryService.SaveCheckpoint"/> saves. Windows with a file open, and history
-/// shared with another Text Grab process, keep saving as they did before, on close. A spreadsheet shows
-/// a phone's version like the other modes, but is saved only on close.
+/// shared with another Text Grab process, keep saving as they did before, on close.
 /// </remarks>
 public partial class EditTextWindow
 {
@@ -183,8 +184,7 @@ public partial class EditTextWindow
         if (!DefaultSettings.UseHistory || !IsOnlyHistoryWriter)
             return false;
 
-        return historyBinding.Base is not null
-            || (editorMode != EtwEditorMode.Spreadsheet && IsHistoryAutosaveOn);
+        return historyBinding.Base is not null || IsHistoryAutosaveOn;
     }
 
     /// <summary>An edit is half made, or the document is half loaded, so it must not be saved or replaced.</summary>
@@ -192,9 +192,12 @@ public partial class EditTextWindow
         isComposingText
         || isLoadingOpenedFile
         || isApplyingMarkdownDocument
-        || (editorMode == EtwEditorMode.Spreadsheet && activeSpreadsheetCellEditor is not null)
         || LoadingStack.Visibility == Visibility.Visible
         || CodeEditorControl.Document.IsInUpdate;
+
+    private bool IsSpreadsheetEditInProgress =>
+        editorMode == EtwEditorMode.Spreadsheet
+        && (activeSpreadsheetCellEditor is not null || ((IEditableCollectionView)SpreadsheetDataGrid.Items).IsEditingItem);
 
     /// <summary>
     /// Copies the grid into the text. Changing a cell doesn't do that by itself, so until then the window
@@ -248,8 +251,7 @@ public partial class EditTextWindow
     private bool CanAutosaveToHistory =>
         IsHistoryAutosaveOn
         && !historyBinding.IsDetached
-        && string.IsNullOrEmpty(OpenedFilePath)
-        && editorMode != EtwEditorMode.Spreadsheet;
+        && string.IsNullOrEmpty(OpenedFilePath);
 
     private void HistoryAutosaveDue(int version)
     {
@@ -263,14 +265,20 @@ public partial class EditTextWindow
             return;
         }
 
+        // A spreadsheet can have a new row edit in progress after a paste or a prior commit.
+        if (editorMode == EtwEditorMode.Spreadsheet)
+            SyncSpreadsheetDocumentFromTable(rowVersion: DataRowVersion.Current);
+
         if (historyBinding.Base is not null || !string.IsNullOrWhiteSpace(Session.Text))
-            SaveHistoryCheckpoint();
+            SaveHistoryCheckpoint(commitSpreadsheetEdits: false);
     }
 
-    private HistoryCheckpointAction? SaveHistoryCheckpoint()
+    private HistoryCheckpointAction? SaveHistoryCheckpoint(bool commitSpreadsheetEdits = true)
     {
+        if (commitSpreadsheetEdits)
+            CopySpreadsheetEditsIntoText();
+
         CancelHistoryAutosave();
-        CopySpreadsheetEditsIntoText();
 
         string itemId = historyBinding.Id;
         HistoryCheckpointAction? action = CurrentHistoryService.SaveCheckpoint(historyBinding, CreateHistoryItem());
@@ -367,7 +375,7 @@ public partial class EditTextWindow
         // Capturing the mouse means a selection is being dragged. Another process can stay for long, so
         // that is looked at less often.
         bool isOnlyWriter = IsOnlyHistoryWriter;
-        if (!isOnlyWriter || IsHistoryDocumentBusy || IsMouseCaptureWithin)
+        if (!isOnlyWriter || IsHistoryDocumentBusy || IsSpreadsheetEditInProgress || IsMouseCaptureWithin)
         {
             historyRefreshRetryTimer?.Dispose();
             historyRefreshRetryTimer = historyTimeProvider.CreateTimer(

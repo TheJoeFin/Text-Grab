@@ -643,6 +643,21 @@ public partial class EditTextWindow
             DispatcherPriority.Background);
     }
 
+    private void SpreadsheetDataGrid_RowEditEnding(object sender, DataGridRowEditEndingEventArgs e)
+    {
+        if (e.EditAction != DataGridEditAction.Commit || e.Row.Item is not DataRowView row)
+            return;
+
+        // The grid raises this before it commits the row, so wait for it to update the data.
+        Dispatcher.BeginInvoke(
+            () =>
+            {
+                if (!e.Cancel && editorMode == EtwEditorMode.Spreadsheet && row.Row.RowState != DataRowState.Detached)
+                    NoteHistoryEdit();
+            },
+            DispatcherPriority.Background);
+    }
+
     private void SpreadsheetDataGrid_PreparingCellForEdit(object sender, DataGridPreparingCellForEditEventArgs e)
     {
         DetachSpreadsheetCellEditor();
@@ -1505,7 +1520,7 @@ public partial class EditTextWindow
 
     private void EnterSpreadsheetMode_Click(object sender, RoutedEventArgs e) => SetEditorMode(EtwEditorMode.Spreadsheet);
 
-    private void SyncSpreadsheetDocumentFromTable(bool writeText = true)
+    private void SyncSpreadsheetDocumentFromTable(bool writeText = true, DataRowVersion rowVersion = DataRowVersion.Default)
     {
         tableDocument ??= EditTextTableDocument.CreateFromText(Session.Text);
 
@@ -1517,7 +1532,7 @@ public partial class EditTextWindow
             .Cast<DataRow>()
             .Select(row => spreadsheetTable.Columns
                 .Cast<DataColumn>()
-                .Select(column => row[column]?.ToString() ?? string.Empty)
+                .Select(column => row[column, rowVersion]?.ToString() ?? string.Empty)
                 .ToList())];
 
         int furthestNonEmptyRowIndex = -1;

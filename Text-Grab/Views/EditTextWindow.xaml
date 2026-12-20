@@ -1237,6 +1237,7 @@
                     PreviewMouseLeftButtonDown="SpreadsheetDataGrid_PreviewMouseLeftButtonDown"
                     PreviewMouseRightButtonDown="SpreadsheetDataGrid_PreviewMouseRightButtonDown"
                     RowBackground="Transparent"
+                    RowEditEnding="SpreadsheetDataGrid_RowEditEnding"
                     RowHeaderStyle="{DynamicResource DataGridRowHeaderStyleDark}"
                     RowHeaderWidth="48"
                     RowStyle="{DynamicResource DataGridRowStyleDark}"

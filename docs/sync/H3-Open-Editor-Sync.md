@@ -1,10 +1,10 @@
 # H3 · Sync an open Edit Text Window
 
-**Status:** The Text Grab half is implemented on `sync/h3-open-editor-sync`, behind a setting
-that is off by default. The hub half ([Text Grab Sync work](#text-grab-sync-work)) is not, so the
-setting's switch is disabled until it ships: a comment in `Pages/EditTextWindowSettings.xaml` says
-how to enable it. The packaged run and the paired-phone check wait for the hub too. Depends on Text Grab's [H1](H1-History-Files-For-Sync.md) and
-[H2](H2-History-Sync-Pipe.md).
+**Status:** Implemented in Text Grab and Text Grab Sync. In **Settings > Edit Text Window**,
+turn on **Save open text to history while you work** to opt in. If you use Text Grab Sync,
+update it on this PC before opting in. The packaged run and paired-phone check are
+[release checks](#tests-and-release-gates). Depends on Text Grab's [H1](H1-History-Files-For-Sync.md)
+and [H2](H2-History-Sync-Pipe.md).
 
 **Before merging:** See the [local history stability review and fix tracker](Local-History-Stability.md). The findings also affect installations without Text Grab Sync; LH-03 covers opening a grab whose ID matches a text-history copy.
 
@@ -23,10 +23,9 @@ is right. The `SyncDraft` and `baseCheckpoint` details there are part of the con
 - Use an explicit Text Grab opt-in for open-window history autosave: drafts can enter history
   and sync before close. `UseHistory` must also be on. Turning autosave off does not turn off
   safe incoming refresh. Closing the window is still a fallback, not a requirement for sync.
-- First release: history-backed and untitled ETWs in Text, Markdown, and Code modes. Do not
-  autosave file-backed buffers to history or change their Save, Don't Save, or recovery behavior.
-  Spreadsheet windows refresh and close safely too, but don't autosave (see
-  [Spreadsheets](#what-building-it-settled)). No new Grab Frame behavior or phone UI.
+- History-backed and untitled ETWs in Text, Markdown, Code, and Spreadsheet modes can autosave.
+  Do not autosave file-backed buffers to history or change their Save, Don't Save, or recovery
+  behavior. No new Grab Frame behavior or phone UI.
 
 ## Text Grab work
 
@@ -175,28 +174,26 @@ checked save).
 **Spreadsheets**
 
 The first build left these alone: an open spreadsheet kept the old cells, and closing it wrote them
-over the phone's edit. Now a spreadsheet item works like the others, except for autosave.
+over the phone's edit. Spreadsheet items now support both incoming refresh and autosave.
 
 - A phone's edit shows in an open spreadsheet as one undoable change. Only the cells that differ are
   written. The grid is rebuilt only when the columns change, and then the selection, scroll position
   and focus are put back.
-- **An open cell makes the refresh wait**, even if nothing was typed in it. The window looks again
-  every second and refreshes after the cell is committed or cancelled.
-- Changing a cell doesn't change the window's text right away, so the window copies the grid into the
-  text before it decides whether it has edits. Without that, a changed cell would be replaced.
+- **An open grid edit makes the refresh wait**, even if nothing was typed. The window looks again
+  every second and refreshes after the row edit is committed or cancelled.
+- The grid starts the five-second timer after committing a row; paste and other table commands
+  start it when they change the serialized text. Autosave reads only committed cells, so it can
+  save an earlier edit without committing a new one or including its provisional values.
 - **The table is not content.** The text holds the cells. The rest of the table is column widths, row
   heights and wrapping, which is how the window looked. Changing only those makes no new version and
   doesn't stop a refresh. Closing saves them on the item, with the same `CaptureDateTime`. They are
   kept by position, so a row or column the phone adds in the middle moves the cells but not them.
-- A spreadsheet is saved only on close, through the checked save, as a checkpoint with a `SyncDraft`.
-  Text that is still being typed in a cell is included. A cleared spreadsheet leaves its item alone
-  even with autosave on, because it doesn't autosave.
+- Autosave and close use the same checked save and `SyncDraft` marker. Close can also commit the
+  current edit. With autosave on, clearing all cells updates the existing item without deleting it.
 - Closing a spreadsheet whose item was deleted no longer brings the item back. As in the other modes,
   it asks first if there are unsaved edits.
-- The hub still compares the whole table. It takes the table that Text Grab rebuilds after a phone's
-  edit for an edit made on the PC. So a second phone edit, made before the phone has pulled again,
-  becomes a conflict copy, and so does a phone's edit that meets a new column width from the PC. That
-  has to be fixed in the hub.
+- With an updated hub, spreadsheet checkpoints use cell text for conflict checks. Updating a
+  checkpoint's view formatting does not change its identity or create a phone revision.
 
 **Refreshing**
 
@@ -265,7 +262,7 @@ over the phone's edit. Now a spreadsheet item works like the others, except for 
 | Phone edit while ETW is open | Clean eligible window updates without focus steal or echo, including a continuing window whose exact checkpoint was accepted on the same item. A dirty editor or an unconfirmed autosave keeps its text and can review the new version. |
 | `A` → phone `B`; PC `C`, `C2` | With `B` committed at the hub first, test whether Text Grab or the hub detects the conflict first, delayed writeback, a lost reply, and hub restart. Original stays `B`; one continuing PC copy reaches the phone via `conflictOf`. If the PC edit commits first, the existing merge rules decide the phone's result. |
 | Two ETWs on the same ID | An in-process checked save cannot silently clobber the other window's checkpoint. Test the multi-process fallback separately. |
-| Spreadsheet | A clean sheet shows a phone's cells and keeps its column widths, selection and scroll position. A changed cell and one being typed in are never replaced. Closing a stale sheet changes nothing, and closing an edited one makes a copy if the phone edited it too. |
+| Spreadsheet | Two committed edits reach the same phone item while the window is open; cancelled edits and formatting-only changes make no revision. An incoming edit preserves the grid's formatting, selection and scroll position, and never replaces uncommitted cell values. |
 | Eligibility and privacy | File-backed editors and history-off retain prior behavior. Never log item text, content-derived diagnostics, tokens, QR links or history paths; keep logs in English. |
 | Hub unavailable | With compatible builds, an eligible save still gets to PC history. On hub restart, existing ingestion sends it to the phone without reopening the ETW. |
 
