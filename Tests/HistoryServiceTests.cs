@@ -624,6 +624,54 @@ public partial class HistoryServiceTests
     }
 
     [WpfFact]
+    public void SaveToHistory_RetriesTheLoadRatherThanSavingOverABlockedBackup()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("blocked-recovery");
+        Directory.CreateDirectory(profile.HistoryDirectory);
+        string destination = Path.Combine(profile.HistoryDirectory, "HistoryTextOnly.json");
+        string backup = $"{destination}.0123abcd.bak.tmp";
+        File.WriteAllText(backup, JsonSerializer.Serialize(new[] { TextItem("previous", "previous") }, HistoryJsonOptions));
+
+        using HistoryService service = new();
+        EditTextWindow window = new();
+        window.Session.Text = "new capture";
+        using (new FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.ThrowsAny<IOException>(() => service.SaveToHistory(window));
+            service.WriteHistory();
+            Assert.True(File.Exists(backup));
+            Assert.False(File.Exists(destination));
+        }
+
+        service.SaveToHistory(window);
+        service.WriteHistory();
+
+        using HistoryService reopened = new();
+        Assert.Equal(new[] { "previous", "new capture" }, reopened.GetEditWindows().Select(item => item.TextContent));
+    }
+
+    [WpfFact]
+    public void DeleteHistory_DoesNotRecoverALeftoverBackupThatCouldNotBeDeleted()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("clear-recovery");
+        Directory.CreateDirectory(profile.HistoryDirectory);
+        string backup = Path.Combine(profile.HistoryDirectory, "HistoryTextOnly.json.0123abcd.bak.tmp");
+        File.WriteAllText(backup, """[{"ID":"cleared","TextContent":"cleared","SourceMode":"EditText"}]""");
+        File.SetLastWriteTimeUtc(backup, DateTime.UtcNow.AddMinutes(-5));
+
+        using (HistoryService service = new())
+        using (new FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            service.DeleteHistory();
+            Assert.True(File.Exists(backup));
+        }
+
+        using HistoryService reopened = new();
+        Assert.Empty(reopened.GetEditWindows());
+        Assert.False(File.Exists(Path.Combine(profile.HistoryDirectory, "HistoryTextOnly.json")));
+    }
+
+    [WpfFact]
     public void EachRemove_RecordsExactlyOneDeletion_WithItsList()
     {
         using TemporaryProfile profile = TemporaryProfile.Create("journal-remove");

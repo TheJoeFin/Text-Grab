@@ -46,6 +46,9 @@ public static class HistoryFileUtilities
 
     private const string WordBorderInfoFileSuffix = ".wordborders.json";
 
+    private const string TextHistoryIndex = "HistoryTextOnly.json";
+    private const string ImageHistoryIndex = "HistoryWithImage.json";
+
     /// <summary>How old a <see cref="SafeFileWriter"/> leftover must be before it is cleaned up.</summary>
     private static readonly TimeSpan StaleTempFileAge = TimeSpan.FromHours(1);
 
@@ -79,7 +82,10 @@ public static class HistoryFileUtilities
         if (Interlocked.Exchange(ref _staleTempFilesChecked, 1) == 0)
             DeleteStaleTempFiles();
 
-        string rawText = await FileUtilities.GetTextFileAsync($"{fileName}.json", FileStorageKind.WithHistory);
+        string indexName = $"{fileName}.json";
+        string? rawText = IsHistoryIndex(indexName)
+            ? await ReadOrRecoverHistoryIndexAsync(indexName).ConfigureAwait(false)
+            : await FileUtilities.GetTextFileAsync(indexName, FileStorageKind.WithHistory).ConfigureAwait(false);
 
         if (string.IsNullOrWhiteSpace(rawText))
             return ([], false);
@@ -108,6 +114,118 @@ public static class HistoryFileUtilities
     internal static (List<HistoryInfo> HistoryItems, bool NeedsRewrite) LoadHistoryBlocking(string fileName)
     {
         return Task.Run(() => LoadHistoryAsync(fileName)).GetAwaiter().GetResult();
+    }
+
+    private static bool IsHistoryIndex(string fileName) =>
+        string.Equals(fileName, TextHistoryIndex, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(fileName, ImageHistoryIndex, StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<string?> ReadOrRecoverHistoryIndexAsync(string indexName)
+    {
+        try
+        {
+            string historyFolder = await FileUtilities.GetPathToHistory().ConfigureAwait(false);
+            string destination = Path.Combine(historyFolder, indexName);
+            string? contents = await ReadHistoryIndexAsync(destination).ConfigureAwait(false);
+            if (contents is not null)
+                return contents;
+
+            using Mutex lease = await SafeFileWriter.AcquireDestinationLeaseAsync(destination).ConfigureAwait(false)
+                ?? throw new IOException($"Timed out waiting to recover history index '{destination}'.");
+
+            // A writer may have published the index since the first open missed it.
+            return await ReadHistoryIndexAsync(destination).ConfigureAwait(false)
+                ?? RecoverMissingHistoryIndex(historyFolder, indexName, destination);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"Could not load history index '{indexName}'. {ex}");
+            throw;
+        }
+    }
+
+    private static async Task<string?> ReadHistoryIndexAsync(string destination)
+    {
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 4096, useAsync: true);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+
+        using (stream)
+        using (StreamReader reader = new(stream))
+            return await reader.ReadToEndAsync().ConfigureAwait(false);
+    }
+
+    private static string? RecoverMissingHistoryIndex(string historyFolder, string indexName, string destination)
+    {
+        List<SafeFileLeftover> candidates;
+        try
+        {
+            candidates = [.. GetSafeFileLeftovers(historyFolder, $"{indexName}.*.tmp")
+                .Where(file => string.Equals(file.DestinationName, indexName, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(file => file.IsBackup)
+                .ThenByDescending(file => file.LastWriteTimeUtc)];
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
+        }
+
+        if (candidates.Count == 0)
+            return null;
+
+        // Clear History records its intent before deleting the folder. Don't resurrect a backup
+        // (or temp) that a reader prevented it from deleting.
+        DateTime? clearedBeforeUtc = HistorySyncJournalUtilities.Load().ClearedBefore?.UtcDateTime;
+        string? recoveredContents = null;
+        bool hasUnreadableBackup = false;
+        foreach (SafeFileLeftover candidate in candidates)
+        {
+            if (clearedBeforeUtc is DateTime cleared && candidate.LastWriteTimeUtc <= cleared)
+                continue;
+
+            string contents = File.ReadAllText(candidate.Path);
+            if (!IsCompleteHistoryIndex(contents))
+            {
+                Debug.WriteLine($"Ignoring incomplete history index '{candidate.Path}'.");
+                hasUnreadableBackup |= candidate.IsBackup;
+                continue;
+            }
+
+            File.Move(candidate.Path, destination);
+            recoveredContents = contents;
+            break;
+        }
+
+        if (recoveredContents is null && hasUnreadableBackup)
+            throw new IOException($"No complete copy of history index '{destination}' could be recovered.");
+
+        DateTime cutoffUtc = DateTime.UtcNow - StaleTempFileAge;
+        DeleteLeftovers(candidates.Where(file => file.LastWriteTimeUtc < cutoffUtc));
+        return recoveredContents;
+    }
+
+    private static bool IsCompleteHistoryIndex(string contents)
+    {
+        try
+        {
+            List<HistoryInfo?>? items = JsonSerializer.Deserialize<List<HistoryInfo?>>(contents, HistoryJsonOptions);
+            return items is not null && items.All(item => item is not null);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        finally
+        {
+            HistoryLanguageKindFallbackUsed.Value = false;
+        }
     }
 
     /// <summary>
@@ -500,11 +618,9 @@ public static class HistoryFileUtilities
     }
 
     /// <summary>
-    /// For each leftover, the destination is its name without the <c>.{id}.tmp</c> or
-    /// <c>.{id}.bak.tmp</c> ending. When the destination exists, the leftover is deleted. When it is
-    /// missing, a replace stopped halfway, so a whole file is put back before anything is deleted:
-    /// the newest backup, or else, for a <c>.json</c> destination, the newest temp file that parses.
-    /// Anything else is an interrupted first write, which may be partial, and is deleted.
+    /// Deletes old leftovers when their destination exists. Leftovers for missing text and image
+    /// indexes are retained for the loader, which checks all copies regardless of age. For other
+    /// destinations, the newest stale backup or parseable JSON temp is put back before cleanup.
     /// </summary>
     /// <remarks>
     /// In the journal's folder only the journal's leftovers are touched: an unpackaged install's
@@ -519,20 +635,13 @@ public static class HistoryFileUtilities
 
     private static void DeleteStaleTempFiles(string folder, string searchPattern, DateTime cutoffUtc)
     {
-        List<IGrouping<string, StaleTempFile>> leftoversByDestination;
+        List<IGrouping<string, SafeFileLeftover>> leftoversByDestination;
         try
         {
             if (!Directory.Exists(folder))
                 return;
 
-            leftoversByDestination = [.. Directory.EnumerateFiles(folder, searchPattern)
-                .Select(path => (Path: path, Match: SafeFileLeftoverName.Match(Path.GetFileName(path))))
-                .Where(file => file.Match.Success)
-                .Select(file => new StaleTempFile(
-                    file.Path,
-                    file.Match.Groups["destination"].Value,
-                    file.Match.Groups["backup"].Success,
-                    File.GetLastWriteTimeUtc(file.Path)))
+            leftoversByDestination = [.. GetSafeFileLeftovers(folder, searchPattern)
                 .Where(file => file.LastWriteTimeUtc < cutoffUtc)
                 .GroupBy(file => file.DestinationName, StringComparer.OrdinalIgnoreCase)];
         }
@@ -542,11 +651,14 @@ public static class HistoryFileUtilities
             return;
         }
 
-        foreach (IGrouping<string, StaleTempFile> leftovers in leftoversByDestination)
+        foreach (IGrouping<string, SafeFileLeftover> leftovers in leftoversByDestination)
         {
             try
             {
-                DeleteStaleTempFilesOf(Path.Combine(folder, leftovers.Key), [.. leftovers]);
+                string destination = Path.Combine(folder, leftovers.Key);
+                using Mutex? lease = SafeFileWriter.TryAcquireDestinationLease(destination);
+                if (lease is not null)
+                    DeleteStaleTempFilesOf(destination, [.. leftovers]);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -555,12 +667,25 @@ public static class HistoryFileUtilities
         }
     }
 
-    private static void DeleteStaleTempFilesOf(string destination, List<StaleTempFile> leftovers)
+    private static IEnumerable<SafeFileLeftover> GetSafeFileLeftovers(string folder, string searchPattern) =>
+        Directory.EnumerateFiles(folder, searchPattern)
+            .Select(path => (Path: path, Match: SafeFileLeftoverName.Match(Path.GetFileName(path))))
+            .Where(file => file.Match.Success)
+            .Select(file => new SafeFileLeftover(
+                file.Path,
+                file.Match.Groups["destination"].Value,
+                file.Match.Groups["backup"].Success,
+                File.GetLastWriteTimeUtc(file.Path)));
+
+    private static void DeleteStaleTempFilesOf(string destination, List<SafeFileLeftover> leftovers)
     {
-        StaleTempFile? restored = null;
+        SafeFileLeftover? restored = null;
 
         if (!File.Exists(destination))
         {
+            if (IsHistoryIndex(Path.GetFileName(destination)))
+                return;
+
             restored = leftovers.Where(file => file.IsBackup).MaxBy(file => file.LastWriteTimeUtc);
 
             if (restored is null && string.Equals(Path.GetExtension(destination), ".json", StringComparison.OrdinalIgnoreCase))
@@ -575,11 +700,13 @@ public static class HistoryFileUtilities
                 File.Move(restored.Path, destination);
         }
 
-        foreach (StaleTempFile leftover in leftovers)
-        {
-            if (leftover == restored)
-                continue;
+        DeleteLeftovers(leftovers.Where(file => file != restored));
+    }
 
+    private static void DeleteLeftovers(IEnumerable<SafeFileLeftover> leftovers)
+    {
+        foreach (SafeFileLeftover leftover in leftovers)
+        {
             try
             {
                 File.Delete(leftover.Path);
@@ -604,7 +731,7 @@ public static class HistoryFileUtilities
         }
     }
 
-    private sealed record StaleTempFile(string Path, string DestinationName, bool IsBackup, DateTime LastWriteTimeUtc);
+    private sealed record SafeFileLeftover(string Path, string DestinationName, bool IsBackup, DateTime LastWriteTimeUtc);
 
     #endregion Deleting artifacts
 
