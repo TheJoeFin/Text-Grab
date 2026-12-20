@@ -11,10 +11,10 @@ The autosave switch defaults to off and is disabled in Settings at this revision
 | LH-01 | High | Restarting soon after an interrupted replace can lose a text or image history index | Verified | `3b13b0e`; `FreshInterruptedReplace_OldAndNewItemsSurviveTheNextSave` (both indexes), `SaveToHistory_RetriesTheLoadRatherThanSavingOverABlockedBackup` |
 | LH-02 | High | Retrying one history file can overwrite another instance's successful save to the other file | Verified | `414a957`; `WriteHistory_RetryDoesNotOverwriteTheOtherIndex` (both directions), `ReleaseLoadedHistories_KeepsThePendingListWhenTheFlushFails` |
 | LH-03 | Medium | Quick Lookup can open a grab and then show a different item's text | Verified | `65e66b5`; `OpeningAGrabWithATextCopy_KeepsTheGrabTextAndSavesUnderANewId` (new and reused windows) |
-| LH-04 | Medium | Encoding a 4K capture for packaged history allocates about 63 MiB of managed memory | Open | Not landed |
+| LH-04 | Medium | Encoding a 4K capture for packaged history allocates about 63 MiB of managed memory | Verified | `44607a2`; `ImageSave_WithAContendedLease_SurvivesImmediateDisposal`, `ImageSave_GivesTheSameBytesAsTheOldSave`, `ImageSave_OfADisposedBitmap_LeavesTheDestinationUntouched` |
 | LH-05 | Medium | Retrying a locked history file repeatedly blocks the WPF dispatcher | Open | Not landed |
 
-Use the IDs in fix commits or PRs. Change a row to **In progress** when picked up and **Verified** only when its regression test passes against the fix; record the commit and test name in the last column. LH-04 is next. Build LH-05 on the per-file state from LH-02 so a responsiveness fix cannot reintroduce a stale write.
+Use the IDs in fix commits or PRs. Change a row to **In progress** when picked up and **Verified** only when its regression test passes against the fix; record the commit and test name in the last column. LH-05 is next. Build it on the per-file state from LH-02 so a responsiveness fix cannot reintroduce a stale write.
 
 ## LH-01: Recover a missing index before loading empty history
 
@@ -62,6 +62,8 @@ Use the IDs in fix commits or PRs. Change a row to **In progress** when picked u
 
 **Regression coverage.** Extend the existing format, round-trip, immediate-disposal, and disposed-bitmap tests in `Tests.Core.Windows\HistoryFileRoundTripTests.cs`. Exercise the production save path, including a delayed folder lookup or equivalent ownership test. Repeat the 4K allocation comparison: the fixed path should not allocate an encoded-image-sized managed buffer on any thread. Keep the measured numbers as before/after evidence, not a machine-specific byte threshold in a unit test.
 
+**Fix in `44607a2`.** Image saves resolve the history directory synchronously, then encode into the atomic writer's new temp file and flush it before publication. The usual path encodes the caller's bitmap before returning; a busy destination lease takes a private bitmap copy before waiting. Both encoder modes keep their existing output, and an encode failure leaves the previous file intact.
+
 ## LH-05: Do not wait out file locks on the dispatcher
 
 **What failed.** The 500 ms WPF save timer calls `WriteHistory` synchronously. `HistoryFileUtilities.SaveHistoryTextFileBlocking` waits with `GetResult()` while `SafeFileWriter` retries after 50, 100, and 200 ms. Although the delays themselves are asynchronous, the dispatcher waits for all of them. With one index held open using `FileShare.Read`, **one dispatcher tick blocked for 428 ms** in the review. The timer can repeat the stall for up to ten consecutive failed writes.
@@ -88,3 +90,5 @@ For release sign-off, repeat the local scenarios **with no companion installed a
 **LH-02 verification (2026-12-19):** Fix at `414a957`, Windows ARM64, .NET SDK 11.0.101. All four cross-index retry cases (either index locked, with one or both dirty) and the failed cache-release test reproduced the loss before the fix and passed afterward. All 243 focused WPF/service and OCR tests and 90 focused Core.Windows tests passed, and the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
 
 **LH-03 verification (2026-12-19):** Fix at `65e66b5`, Windows ARM64, .NET SDK 11.0.101. With autosave off, both regression cases displayed the wrong text before the fix and passed afterward. The test reloads both indexes after the close-save and also checks that the text row still refreshes in its own editor. All 306 focused WPF/service and OCR tests and 90 focused Core.Windows tests passed, and the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
+
+**LH-04 verification (2026-12-19):** Fix at `44607a2`, Windows ARM64, .NET SDK 11.0.101. Both contended-writer cases failed when the private copy was disabled and passed with it restored. The 4K BMP remained **33,177,654 bytes**. Across three warmed runs, process-wide managed allocations (median) were **66,358,368 bytes** for buffered encoding, **9,528 bytes** for direct encoding and publication, and **11,568 bytes** when a busy lease deferred encoding. The last figure excludes native bitmap storage. All 95 focused Core.Windows tests and 274 focused WPF/service, file I/O, and OCR tests passed (one existing OCR skip); the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
