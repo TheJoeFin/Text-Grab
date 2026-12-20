@@ -102,7 +102,7 @@ public partial class HistoryService
 
         HistoryTextOnly.Add(snapshot);
         binding.CheckpointSaved(snapshot, draft, ++_lastCheckpointSubmission);
-        MarkHistoryDirty();
+        MarkHistoryDirty(HistorySyncList.Text);
         return plan.Action;
     }
 
@@ -137,7 +137,7 @@ public partial class HistoryService
         updated.CalcPaneWidth = snapshot.CalcPaneWidth;
         updated.BottomBarFileExtension = snapshot.BottomBarFileExtension;
         HistoryTextOnly[HistoryTextOnly.IndexOf(row)] = updated;
-        MarkHistoryDirty();
+        MarkHistoryDirty(HistorySyncList.Text);
     }
 
     /// <summary>
@@ -191,13 +191,12 @@ public partial class HistoryService
     /// </summary>
     private void ReloadTextHistoryIfFileChanged()
     {
-        if (!_textHistoryLoaded || _hasPendingWrite || _textFileStamp is not HistoryFileStamp stamp
+        if (!_textHistoryLoaded || _textHistoryDirty || _textFileStamp is not HistoryFileStamp stamp
             || stamp == HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly)))
         {
             return;
         }
 
-        HistoryTextOnly = [];
-        _textHistoryLoaded = false;
+        ReleaseTextHistory();
     }
 }

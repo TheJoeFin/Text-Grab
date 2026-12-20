@@ -136,14 +136,19 @@ public partial class HistoryServiceTests
     }
 
     /// <summary>The list on disk changed under a loaded one: another process came, saved and went.</summary>
-    [WpfFact]
-    public void Checkpoint_KeepsWhatAnotherProcessSavedMeanwhile()
+    [WpfTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Checkpoint_KeepsWhatAnotherProcessSavedMeanwhile(bool imageWritePending)
     {
         using TemporaryProfile profile = TemporaryProfile.Create("checkpoint-other-process");
         using HistoryService service = ServiceWith(profile, text: [SyncTextItem(SyncId, "A")], images: null);
-        SetPrivateField(service, "_hasPendingWrite", true);
+        SetPrivateField(service, "_textHistoryDirty", true);
         service.WriteHistory();
         EditorHistoryBinding binding = BoundTo(service.GetTextHistoryById(SyncId)!);
+
+        if (imageWritePending)
+            SaveLocalHistoryItem(service, HistorySyncList.Image, "pending grab");
 
         using (HistoryService otherProcess = new())
         {

@@ -47,7 +47,9 @@ public partial class HistoryService : IDisposable
     private readonly Settings DefaultSettings = AppUtilities.TextGrabSettings;
     private bool _textHistoryLoaded;
     private bool _imageHistoryLoaded;
-    private bool _hasPendingWrite;
+    private bool _textHistoryDirty;
+    private bool _imageHistoryDirty;
+    private bool HasPendingWrite => _textHistoryDirty || _imageHistoryDirty;
     private int _consecutiveFailedWrites;
     private bool _disposed;
     private DateTimeOffset _lastHistoryAccessUtc = DateTimeOffset.MinValue;
@@ -92,8 +94,6 @@ public partial class HistoryService : IDisposable
         HistorySyncJournalUtilities.RecordCleared();
 
         saveTimer.Stop();
-        historyCacheReleaseTimer.Stop();
-        _hasPendingWrite = false;
         ReleaseLoadedHistoriesCore();
         DisposeCachedBitmap();
 
@@ -290,36 +290,36 @@ public partial class HistoryService : IDisposable
         return HistoryWithImage.Any(history => !history.IsPdfDocument);
     }
 
-    public async Task LoadHistories()
+    public async Task LoadHistories(bool textReplacedOnDisk = false, bool imageReplacedOnDisk = false)
     {
-        saveTimer.Stop();
         historyCacheReleaseTimer.Stop();
-        _hasPendingWrite = false;
-        ReleaseLoadedHistoriesCore();
 
-        _textFileStamp = HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly));
-        (HistoryTextOnly, bool textHistoryNeedsRewrite) =
-            await HistoryFileUtilities.LoadHistoryAsync(nameof(HistoryTextOnly));
-        _textHistoryLoaded = true;
-        // Both normalizers mutate, so neither may be short-circuited away by the other.
-        bool normalizedTextIds = HistoryFileUtilities.NormalizeHistoryIds(HistoryTextOnly);
-        bool normalizedTextCompatibilityData = HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryTextOnly);
+        // Only an intentional replacement (settings import) can discard a dirty cache.
+        if (textReplacedOnDisk || !_textHistoryDirty)
+            ReleaseTextHistory();
+        if (imageReplacedOnDisk || !_imageHistoryDirty)
+            ReleaseImageHistory();
 
-        if (normalizedTextIds || textHistoryNeedsRewrite || normalizedTextCompatibilityData)
-            MarkHistoryDirty();
+        if (!HasPendingWrite)
+        {
+            saveTimer.Stop();
+            _consecutiveFailedWrites = 0;
+        }
 
-        (HistoryWithImage, bool imageHistoryNeedsRewrite) =
-            await HistoryFileUtilities.LoadHistoryAsync(nameof(HistoryWithImage));
-        _imageHistoryLoaded = true;
-        // Both normalizers mutate, so neither may be short-circuited away by the other.
-        bool normalizedImageIds = HistoryFileUtilities.NormalizeHistoryIds(HistoryWithImage);
-        bool normalizedImageCompatibilityData = HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryWithImage);
+        if (!_textHistoryLoaded)
+        {
+            HistoryFileStamp stamp = HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly));
+            var loaded = await HistoryFileUtilities.LoadHistoryAsync(nameof(HistoryTextOnly));
+            if (!_textHistoryLoaded)
+                SetLoadedTextHistory(loaded, stamp);
+        }
 
-        if (normalizedImageIds || imageHistoryNeedsRewrite || normalizedImageCompatibilityData)
-            MarkHistoryDirty();
-
-        if (HistoryFileUtilities.EnsureWordBorderSidecarFiles(HistoryWithImage))
-            MarkHistoryDirty();
+        if (!_imageHistoryLoaded)
+        {
+            var loaded = await HistoryFileUtilities.LoadHistoryAsync(nameof(HistoryWithImage));
+            if (!_imageHistoryLoaded)
+                SetLoadedImageHistory(loaded);
+        }
 
         TouchHistoryCache();
         HistoriesReloaded?.Invoke();
@@ -454,7 +454,7 @@ public partial class HistoryService : IDisposable
         historyInfo.ClearTransientImage();
         HistoryWithImage.Add(historyInfo);
 
-        MarkHistoryDirty();
+        MarkHistoryDirty(HistorySyncList.Image);
     }
 
     public void SaveToHistory(HistoryInfo infoFromFullscreenGrab)
@@ -481,7 +481,7 @@ public partial class HistoryService : IDisposable
 
         DisposeCachedBitmap();
 
-        MarkHistoryDirty();
+        MarkHistoryDirty(HistorySyncList.Image);
     }
 
     public void SaveToHistory(EditTextWindow etwToSave)
@@ -515,66 +515,21 @@ public partial class HistoryService : IDisposable
 
         HistoryTextOnly.Add(historyInfo);
 
-        MarkHistoryDirty();
+        MarkHistoryDirty(HistorySyncList.Text);
     }
 
     public void WriteHistory()
     {
-        if (!_hasPendingWrite)
+        if (!HasPendingWrite)
             return;
 
-        bool saved = true;
+        bool textWriteFailed = _textHistoryDirty && !TryWriteTextHistory();
+        bool imageWriteFailed = _imageHistoryDirty && !TryWriteImageHistory();
 
-        if (_textHistoryLoaded)
-        {
-            HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryTextOnly);
-            saved &= HistoryFileUtilities.WriteHistoryFiles(
-                HistoryTextOnly,
-                nameof(HistoryTextOnly),
-                HistoryFileUtilities.MaxHistoryTextOnly);
-
-            if (saved)
-            {
-                _textFileStamp = HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly));
-                TextHistoryWritten?.Invoke(_lastCheckpointSubmission);
-            }
-        }
-
-        if (_imageHistoryLoaded)
-        {
-            ClearOldImages();
-            HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryWithImage);
-            HistoryFileUtilities.PersistWordBorderData(HistoryWithImage);
-            saved &= HistoryFileUtilities.WriteHistoryFiles(
-                HistoryWithImage,
-                nameof(HistoryWithImage),
-                HistoryFileUtilities.MaxHistoryWithImages + HistoryFileUtilities.MaxHistoryPdfDocuments);
-            HistoryFileUtilities.DeleteUnusedWordBorderFiles(HistoryWithImage);
-        }
-
-        if (saved)
-        {
-            _hasPendingWrite = false;
+        if (textWriteFailed || imageWriteFailed)
+            ScheduleFailedWriteRetry();
+        else
             _consecutiveFailedWrites = 0;
-            return;
-        }
-
-        // Another process may hold a history file without delete sharing. Keep the change pending
-        // and try again shortly, but not forever: after that, the next change or exit tries again.
-        _consecutiveFailedWrites++;
-
-        if (_consecutiveFailedWrites < MaxConsecutiveFailedWrites)
-        {
-            if (!_disposed)
-            {
-                saveTimer.Stop();
-                saveTimer.Start();
-            }
-        }
-        else if (_consecutiveFailedWrites == MaxConsecutiveFailedWrites)
-        {
-            Debug.WriteLine($"Saving history failed {MaxConsecutiveFailedWrites} times in a row. Waiting for the next change to try again.");
-        }
     }
 
     /// <summary>
@@ -584,13 +539,16 @@ public partial class HistoryService : IDisposable
     {
         EnsureTextHistoryLoaded();
         TouchHistoryCache();
-        bool removed = HistoryTextOnly.Remove(historyItem) && !string.IsNullOrWhiteSpace(historyItem.ID);
-        if (removed)
+        if (!HistoryTextOnly.Remove(historyItem))
+            return;
+
+        bool hasId = !string.IsNullOrWhiteSpace(historyItem.ID);
+        if (hasId)
             HistorySyncJournalUtilities.RecordDeletion(historyItem.ID, HistorySyncJournalUtilities.TextList);
 
-        MarkHistoryDirty();
+        MarkHistoryDirty(HistorySyncList.Text);
 
-        if (removed)
+        if (hasId)
             TextItemDeleted?.Invoke(historyItem.ID);
     }
 
@@ -602,14 +560,17 @@ public partial class HistoryService : IDisposable
     {
         EnsureImageHistoryLoaded();
         TouchHistoryCache();
-        if (HistoryWithImage.Remove(historyItem) && !string.IsNullOrWhiteSpace(historyItem.ID))
+        if (!HistoryWithImage.Remove(historyItem))
+            return;
+
+        if (!string.IsNullOrWhiteSpace(historyItem.ID))
             HistorySyncJournalUtilities.RecordDeletion(historyItem.ID, HistorySyncJournalUtilities.ImageList);
 
         historyItem.ClearTransientImage();
         historyItem.ClearTransientWordBorderData();
         HistoryFileUtilities.DeleteHistoryArtifacts(historyItem);
 
-        MarkHistoryDirty();
+        MarkHistoryDirty(HistorySyncList.Image);
     }
 
     public HistoryInfo? GetImageHistoryById(string historyId)
@@ -640,10 +601,11 @@ public partial class HistoryService : IDisposable
 
     public void ReleaseLoadedHistories()
     {
-        if (_hasPendingWrite)
+        if (HasPendingWrite)
             WriteHistory();
 
-        ReleaseLoadedHistoriesCore();
+        if (!HasPendingWrite)
+            ReleaseLoadedHistoriesCore();
     }
 
     public void Dispose()
@@ -659,7 +621,7 @@ public partial class HistoryService : IDisposable
         historyCacheReleaseTimer.Stop();
         historyCacheReleaseTimer.Tick -= HistoryCacheReleaseTimer_Tick;
 
-        if (_hasPendingWrite)
+        if (HasPendingWrite)
             WriteHistory();
 
         DisposeCachedBitmap();
@@ -671,6 +633,42 @@ public partial class HistoryService : IDisposable
     #endregion Public Methods
 
     #region Private Methods
+
+    private bool TryWriteTextHistory()
+    {
+        long checkpointSubmission = _lastCheckpointSubmission;
+        HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryTextOnly);
+        if (!HistoryFileUtilities.WriteHistoryFiles(
+            HistoryTextOnly,
+            nameof(HistoryTextOnly),
+            HistoryFileUtilities.MaxHistoryTextOnly))
+        {
+            return false;
+        }
+
+        _textHistoryDirty = false;
+        _textFileStamp = HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly));
+        TextHistoryWritten?.Invoke(checkpointSubmission);
+        return true;
+    }
+
+    private bool TryWriteImageHistory()
+    {
+        ClearOldImages();
+        HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryWithImage);
+        HistoryFileUtilities.PersistWordBorderData(HistoryWithImage);
+        if (!HistoryFileUtilities.WriteHistoryFiles(
+            HistoryWithImage,
+            nameof(HistoryWithImage),
+            HistoryFileUtilities.MaxHistoryWithImages + HistoryFileUtilities.MaxHistoryPdfDocuments))
+        {
+            return false;
+        }
+
+        _imageHistoryDirty = false;
+        HistoryFileUtilities.DeleteUnusedWordBorderFiles(HistoryWithImage);
+        return true;
+    }
 
     private void ClearOldImages()
     {
@@ -705,18 +703,20 @@ public partial class HistoryService : IDisposable
         if (_imageHistoryLoaded)
             return;
 
-        (HistoryWithImage, bool imageHistoryNeedsRewrite) =
-            HistoryFileUtilities.LoadHistoryBlocking(nameof(HistoryWithImage));
+        SetLoadedImageHistory(HistoryFileUtilities.LoadHistoryBlocking(nameof(HistoryWithImage)));
+    }
+
+    private void SetLoadedImageHistory((List<HistoryInfo> Items, bool NeedsRewrite) loaded)
+    {
+        HistoryWithImage = loaded.Items;
         _imageHistoryLoaded = true;
         // Both normalizers mutate, so neither may be short-circuited away by the other.
         bool normalizedIds = HistoryFileUtilities.NormalizeHistoryIds(HistoryWithImage);
         bool normalizedCompatibilityData = HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryWithImage);
+        bool migratedSidecars = HistoryFileUtilities.EnsureWordBorderSidecarFiles(HistoryWithImage);
 
-        if (normalizedIds || imageHistoryNeedsRewrite || normalizedCompatibilityData)
-            MarkHistoryDirty();
-
-        if (HistoryFileUtilities.EnsureWordBorderSidecarFiles(HistoryWithImage))
-            MarkHistoryDirty();
+        if (normalizedIds || loaded.NeedsRewrite || normalizedCompatibilityData || migratedSidecars)
+            MarkHistoryDirty(HistorySyncList.Image);
     }
 
     private void EnsureTextHistoryLoaded()
@@ -725,21 +725,26 @@ public partial class HistoryService : IDisposable
             return;
 
         // Before reading, so a write that lands in between still shows as a change.
-        _textFileStamp = HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly));
-        (HistoryTextOnly, bool textHistoryNeedsRewrite) =
-            HistoryFileUtilities.LoadHistoryBlocking(nameof(HistoryTextOnly));
+        HistoryFileStamp stamp = HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly));
+        SetLoadedTextHistory(HistoryFileUtilities.LoadHistoryBlocking(nameof(HistoryTextOnly)), stamp);
+    }
+
+    private void SetLoadedTextHistory((List<HistoryInfo> Items, bool NeedsRewrite) loaded, HistoryFileStamp stamp)
+    {
+        HistoryTextOnly = loaded.Items;
+        _textFileStamp = stamp;
         _textHistoryLoaded = true;
         // Both normalizers mutate, so neither may be short-circuited away by the other.
         bool normalizedIds = HistoryFileUtilities.NormalizeHistoryIds(HistoryTextOnly);
         bool normalizedCompatibilityData = HistoryFileUtilities.NormalizeHistoryCompatibilityData(HistoryTextOnly);
 
-        if (normalizedIds || textHistoryNeedsRewrite || normalizedCompatibilityData)
-            MarkHistoryDirty();
+        if (normalizedIds || loaded.NeedsRewrite || normalizedCompatibilityData)
+            MarkHistoryDirty(HistorySyncList.Text);
     }
 
     private void HistoryCacheReleaseTimer_Tick(object? sender, EventArgs e)
     {
-        if (_hasPendingWrite)
+        if (HasPendingWrite)
             return;
 
         if (_lastHistoryAccessUtc == DateTimeOffset.MinValue)
@@ -751,24 +756,57 @@ public partial class HistoryService : IDisposable
         ReleaseLoadedHistoriesCore();
     }
 
-    private void MarkHistoryDirty()
+    private void MarkHistoryDirty(HistorySyncList list)
     {
-        _hasPendingWrite = true;
+        if (list == HistorySyncList.Text)
+            _textHistoryDirty = true;
+        else
+            _imageHistoryDirty = true;
+
         TouchHistoryCache();
         saveTimer.Stop();
         saveTimer.Start();
     }
 
+    private void ScheduleFailedWriteRetry()
+    {
+        // A reader may hold an index without delete sharing. Retry the pending work for a limited
+        // time; after that, the next change or exit can try again.
+        _consecutiveFailedWrites++;
+        if (_consecutiveFailedWrites < MaxConsecutiveFailedWrites && !_disposed)
+        {
+            saveTimer.Stop();
+            saveTimer.Start();
+        }
+        else if (_consecutiveFailedWrites == MaxConsecutiveFailedWrites)
+        {
+            Debug.WriteLine($"Saving history failed {MaxConsecutiveFailedWrites} times in a row. Waiting for the next change to try again.");
+        }
+    }
+
     private void ReleaseLoadedHistoriesCore()
+    {
+        ReleaseTextHistory();
+        ReleaseImageHistory();
+        _consecutiveFailedWrites = 0;
+        _lastHistoryAccessUtc = DateTimeOffset.MinValue;
+        historyCacheReleaseTimer.Stop();
+    }
+
+    private void ReleaseTextHistory()
+    {
+        HistoryTextOnly.Clear();
+        _textHistoryLoaded = false;
+        _textHistoryDirty = false;
+        _textFileStamp = null;
+    }
+
+    private void ReleaseImageHistory()
     {
         HistoryFileUtilities.ClearTransientHistoryPayloads(HistoryWithImage);
         HistoryWithImage.Clear();
-        HistoryTextOnly.Clear();
         _imageHistoryLoaded = false;
-        _textHistoryLoaded = false;
-        _textFileStamp = null;
-        _lastHistoryAccessUtc = DateTimeOffset.MinValue;
-        historyCacheReleaseTimer.Stop();
+        _imageHistoryDirty = false;
     }
 
     private void SaveTimer_Tick(object? sender, EventArgs e)

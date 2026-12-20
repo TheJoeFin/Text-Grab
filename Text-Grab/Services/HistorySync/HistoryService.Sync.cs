@@ -86,7 +86,7 @@ public partial class HistoryService : IHistorySyncTarget
             history.Remove(existing);
 
         history.Add(item);
-        MarkHistoryDirty();
+        MarkHistoryDirty(list);
 
         if (list == HistorySyncList.Text)
         {
@@ -135,7 +135,7 @@ public partial class HistoryService : IHistorySyncTarget
     public void FlushPendingWrites()
     {
         // The cached bitmap is left alone: SaveTimer_Tick owns its lifetime.
-        if (_hasPendingWrite)
+        if (HasPendingWrite)
         {
             saveTimer.Stop();
             WriteHistory();
