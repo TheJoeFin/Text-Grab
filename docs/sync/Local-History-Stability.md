@@ -10,11 +10,11 @@ The autosave switch defaults to off and is disabled in Settings at this revision
 |---|---|---|---|---|
 | LH-01 | High | Restarting soon after an interrupted replace can lose a text or image history index | Verified | `3b13b0e`; `FreshInterruptedReplace_OldAndNewItemsSurviveTheNextSave` (both indexes), `SaveToHistory_RetriesTheLoadRatherThanSavingOverABlockedBackup` |
 | LH-02 | High | Retrying one history file can overwrite another instance's successful save to the other file | Verified | `414a957`; `WriteHistory_RetryDoesNotOverwriteTheOtherIndex` (both directions), `ReleaseLoadedHistories_KeepsThePendingListWhenTheFlushFails` |
-| LH-03 | Medium | Quick Lookup can open a grab and then show a different item's text | Open | Not landed |
+| LH-03 | Medium | Quick Lookup can open a grab and then show a different item's text | Verified | `65e66b5`; `OpeningAGrabWithATextCopy_KeepsTheGrabTextAndSavesUnderANewId` (new and reused windows) |
 | LH-04 | Medium | Encoding a 4K capture for packaged history allocates about 63 MiB of managed memory | Open | Not landed |
 | LH-05 | Medium | Retrying a locked history file repeatedly blocks the WPF dispatcher | Open | Not landed |
 
-Use the IDs in fix commits or PRs. Change a row to **In progress** when picked up and **Verified** only when its regression test passes against the fix; record the commit and test name in the last column. LH-03 is next. Build LH-05 on the per-file state from LH-02 so a responsiveness fix cannot reintroduce a stale write. LH-03 and LH-04 can be fixed independently.
+Use the IDs in fix commits or PRs. Change a row to **In progress** when picked up and **Verified** only when its regression test passes against the fix; record the commit and test name in the last column. LH-04 is next. Build LH-05 on the per-file state from LH-02 so a responsiveness fix cannot reintroduce a stale write.
 
 ## LH-01: Recover a missing index before loading empty history
 
@@ -52,6 +52,8 @@ Use the IDs in fix commits or PRs. Change a row to **In progress** when picked u
 
 **Regression coverage.** In `Tests\HistoryServiceOpenEditorTests.cs`, drain the dispatcher, edit the grab's text, close, and verify that the pre-existing text row and source grab are unchanged and the new edit is saved. Open the **text** row separately and verify it still binds and refreshes normally. Do not globally disable incoming refresh to fix wrong-row selection.
 
+**Fix in `65e66b5`.** Both editor loading paths now bind only rows whose source mode is Edit Text. Loading a grab clears any previous binding without affecting display preferences, so the save no longer targets an existing text row by the grab's ID.
+
 ## LH-04: Encode captures directly into the atomic writer's temp file
 
 **What failed.** `FileUtilities.EncodeHistoryImage` saves the bitmap to a `MemoryStream`, then calls `ToArray()` (`Text-Grab.Core.Windows\Utilities\FileUtilities.cs:188-192`). For one 3840 x 2160, 32-bit capture, the packaged BMP encoder produced **33,177,654 bytes**. The buffered path allocated **66,362,280 managed bytes** on the calling thread, versus **2,872** for encoding the same bitmap directly to a file. These are encoder allocations, not total process memory or a claim that a crash was observed.
@@ -84,3 +86,5 @@ For release sign-off, repeat the local scenarios **with no companion installed a
 **LH-01 verification (2026-12-19):** Fix at `3b13b0e`, Windows ARM64, .NET SDK 11.0.101. The fresh-interruption regression failed for both indexes before the fix and passed afterward. All 94 focused Core.Windows tests and 235 WPF/service and OCR tests passed, and the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
 
 **LH-02 verification (2026-12-19):** Fix at `414a957`, Windows ARM64, .NET SDK 11.0.101. All four cross-index retry cases (either index locked, with one or both dirty) and the failed cache-release test reproduced the loss before the fix and passed afterward. All 243 focused WPF/service and OCR tests and 90 focused Core.Windows tests passed, and the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
+
+**LH-03 verification (2026-12-19):** Fix at `65e66b5`, Windows ARM64, .NET SDK 11.0.101. With autosave off, both regression cases displayed the wrong text before the fix and passed afterward. The test reloads both indexes after the close-save and also checks that the text row still refreshes in its own editor. All 306 focused WPF/service and OCR tests and 90 focused Core.Windows tests passed, and the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
