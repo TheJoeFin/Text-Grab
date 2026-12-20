@@ -85,7 +85,29 @@ dotnet test --project Tests\Tests.csproj -r win-arm64 --no-restore --no-progress
 dotnet test --project Tests.Core.Windows\Tests.Core.Windows.csproj -r win-arm64 --no-restore --no-progress -v:q -- --filter-method '*.SafeFileWriterTests.*' --filter-method '*.HistoryFileRoundTripTests.*' --filter-method '*.HistorySyncJournalTests.*'
 ```
 
-For release sign-off, repeat the local scenarios **with no companion installed and autosave off**. Check packaged and unpackaged capture/save/reopen, Quick Lookup opening the intended text, and ordinary typing while another reader temporarily holds a history file. Run the existing sync tests as well: making local history safe must not change the on-disk formats, checkpoint acknowledgements, or named-pipe protocol inadvertently. Record the tested revision, environment, and any unverified scenario here.
+### Manual release checks
+
+Run this checklist once with the packaged build and once with the unpackaged build in a disposable Windows VM **without Text Grab Sync installed**. Enable history but leave **Save open text to history while you work** off. Use ordinary launches, not `--automation-profile`: the override bypasses packaged history storage and its BMP encoder. The test history is `LocalState\history` for the package and `history` beside the unpackaged EXE. Never run the lock or seed steps against a real history folder.
+
+For the ARM64 candidate, the framework-dependent EXE needs the .NET 11 Windows Desktop Runtime. Test-sign the unsigned MSIX or deploy the packaging project from Visual Studio in the disposable VM.
+
+| Check | What to verify | Unpackaged | Packaged |
+|---|---|---|---|
+| Capture, save, and reopen | Capture recognizable text in Full-Screen Grab and Grab Frame. Close the frame and a separate untitled Edit Text document containing different text. Exit Text Grab, relaunch, and verify the grab images, recognized text, and saved document still open from history. | Pending | Pending |
+| Quick Lookup opens the selected row | With the app stopped, give the saved text row in `HistoryTextOnly.json` the same `ID` as a grab row in `HistoryWithImage.json`, leaving their text distinct. In Quick Lookup, enable both history sources and use **Open in Edit Text Window** on each row. The grab must retain its own text after the window settles. Edit the grab's text and close the editor; after relaunch, verify the original grab and text row are unchanged and the edit appears as a separate text row. | Pending | Pending |
+| Typing during a blocked save | Open two untitled Edit Text windows. Hold the existing `HistoryTextOnly.json` open for reading without delete sharing, then close one window with new text to queue its history save. Keep typing in the other window while the reader holds the file; typing should not pause. Release the file before retries are exhausted, then verify the first window's text survives a restart. | Pending | Pending |
+
+For the last check, set `$index` to the absolute path of the existing `HistoryTextOnly.json` in the disposable VM, then run this in a separate PowerShell window:
+
+```powershell
+$reader = [IO.File]::Open($index, 'Open', 'Read', 'Read')
+try { Read-Host 'Press Enter to release the test history index' }
+finally { $reader.Dispose() }
+```
+
+Record the tested revision, Windows environment, and any unverified check in this document. Automated sync tests are a separate gate: local fixes must preserve the on-disk formats, checkpoint acknowledgements, and named-pipe protocol.
+
+### Verification results
 
 **LH-01 verification (2026-12-19):** Fix at `3b13b0e`, Windows ARM64, .NET SDK 11.0.101. The fresh-interruption regression failed for both indexes before the fix and passed afterward. All 94 focused Core.Windows tests and 235 WPF/service and OCR tests passed, and the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
 
@@ -96,3 +118,5 @@ For release sign-off, repeat the local scenarios **with no companion installed a
 **LH-04 verification (2026-12-19):** Fix at `44607a2`, Windows ARM64, .NET SDK 11.0.101. Both contended-writer cases failed when the private copy was disabled and passed with it restored. The 4K BMP remained **33,177,654 bytes**. Across three warmed runs, process-wide managed allocations (median) were **66,358,368 bytes** for buffered encoding, **9,528 bytes** for direct encoding and publication, and **11,568 bytes** when a busy lease deferred encoding. The last figure excludes native bitmap storage. All 95 focused Core.Windows tests and 274 focused WPF/service, file I/O, and OCR tests passed (one existing OCR skip); the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
 
 **LH-05 verification (2026-12-19):** Fix at `8d1a279`, Windows ARM64, .NET SDK 11.0.101. The dispatcher-ordering regression failed when the timer waited synchronously and, separately, when an older successful save was allowed to clear a newer edit. It passed with both protections in place. The flush, shutdown, Clear History, retry-limit, and checkpoint tests passed, along with the rest of the 256 focused WPF/service and OCR tests and 99 focused Core.Windows tests. The ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
+
+**Release candidate verification (2026-12-19):** At `7eec75b` on Windows ARM64 (build 26300), .NET SDK 11.0.101, 278 history/service, OCR, and file I/O tests, 132 Windows core history, atomic-write, and OCR tests, and 29 core table-document tests passed. Four existing Tesseract tests skipped. The ARM64 Release unpackaged publish and unsigned MSIX build both succeeded. Neither build was installed or launched. **Release sign-off remains pending** on both columns above.

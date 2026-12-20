@@ -9,7 +9,7 @@
 | Unblocks | [H2](H2-History-Sync-Pipe.md); the sync hub reading history |
 | Branch | `sync/h1-history-files` |
 
-**Release follow-up:** The [local history stability review](Local-History-Stability.md) tracks regressions in the file writer and retry paths. LH-01 fixed missing-index recovery as described below. LH-02, LH-04, and LH-05 remain open.
+**Release follow-up:** The [local history stability tracker](Local-History-Stability.md) records the verified fixes for the file writer and retry paths and the remaining manual release checks.
 
 > **Where this file lives.** It is written in the `text-sync-service` repo, the sync app's repo. Copy it to `docs/sync/` in the Text Grab repo before handing it to an agent. The relative links below assume that location.
 
