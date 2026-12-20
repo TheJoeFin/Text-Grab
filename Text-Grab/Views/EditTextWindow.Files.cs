@@ -670,15 +670,18 @@ public partial class EditTextWindow
         return PendingFileCloseAction.Cancel;
     }
 
-    internal void SaveWindowTextToHistoryIfNeeded()
+    /// <summary>Returns false when a history draft could not be queued and the window must stay open.</summary>
+    internal bool SaveWindowTextToHistoryIfNeeded()
     {
-        if (!string.IsNullOrEmpty(OpenedFilePath) || historyBinding.IsDetached)
-            return;
+        if (!DefaultSettings.UseHistory || !string.IsNullOrEmpty(OpenedFilePath) || historyBinding.IsDetached)
+            return true;
 
         if (UsesHistoryCheckpoints())
-            SaveHistoryCheckpointOnClose();
-        else if (!string.IsNullOrWhiteSpace(Session.Text))
+            return TrySaveHistoryCheckpointOnClose();
+
+        if (!string.IsNullOrWhiteSpace(Session.Text))
             CurrentHistoryService.SaveToHistory(this);
+        return true;
     }
 
     internal void SaveWindowTextToHistoryNow()

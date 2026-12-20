@@ -51,7 +51,9 @@ public partial class HistoryService : IDisposable
     private bool _imageHistoryDirty;
     private HistoryIndexBaseline? _textIndexBaseline;
     private HistoryIndexBaseline? _imageIndexBaseline;
-    private readonly List<HistoryInfo> _unpublishedImageDeletes = [];
+    private readonly List<PendingHistoryDeletion> _pendingHistoryDeletes = [];
+    private bool _historyDeletionRejectedSinceFlush;
+    private readonly HashSet<string> _pendingImageArtifactDeletes = new(StringComparer.OrdinalIgnoreCase);
     private bool HasPendingWrite => _textHistoryDirty || _imageHistoryDirty;
     private long _textHistoryGeneration;
     private long _imageHistoryGeneration;
@@ -63,10 +65,19 @@ public partial class HistoryService : IDisposable
 
     private sealed record HistoryIndexBaseline(HistoryFileStamp Stamp, HistoryInfo[] Rows);
 
-    private sealed record HistoryWrite(
-        long? TextGeneration, long? ImageGeneration, long CheckpointSubmission,
-        HistoryInfo[]? TextRows, HistoryInfo[]? ImageRows, List<HistoryInfo> ExcessImages,
-        Task<(HistoryFileStamp? TextStamp, HistoryFileStamp? ImageStamp)> Publication);
+    private sealed record PendingHistoryDeletion(HistoryDeletion Entry, string? ImagePath = null, string? WordBorders = null);
+
+    private sealed record HistoryIndexWrite(long Generation, HistoryInfo[]? Rows, PendingHistoryDeletion[] Deletions,
+        Task<HistoryFileStamp?> Publication)
+    {
+        public bool Accounted { get; set; }
+    }
+
+    private sealed record HistoryWrite(HistoryIndexWrite? Text, HistoryIndexWrite? Image, long CheckpointSubmission,
+        List<HistoryInfo> ExcessImages)
+    {
+        public Task Publication { get; } = Task.WhenAll(Text?.Publication ?? Task.CompletedTask, Image?.Publication ?? Task.CompletedTask);
+    }
     #endregion Fields
 
     #region Constructors
@@ -119,6 +130,7 @@ public partial class HistoryService : IDisposable
 
         // First, and outside the history folder: TryDeleteHistoryDirectory is not awaited.
         HistorySyncJournalUtilities.RecordCleared();
+        _historyDeletionRejectedSinceFlush = false;
 
         ReleaseLoadedHistoriesCore();
         DisposeCachedBitmap();
@@ -548,24 +560,21 @@ public partial class HistoryService : IDisposable
     public void WriteHistory()
     {
         if (_historyWrite is HistoryWrite write)
-            CompleteHistoryWrite(write, write.Publication.GetAwaiter().GetResult(), scheduleRetry: false);
+            CompleteHistoryWrite(write, scheduleRetry: false);
 
         if (HasPendingWrite)
-        {
-            HistoryWrite latest = StartHistoryWrite();
-            CompleteHistoryWrite(latest, latest.Publication.GetAwaiter().GetResult());
-        }
+            CompleteHistoryWrite(StartHistoryWrite());
     }
 
     // Call immediately before replacing the indexes on disk, without flushing other dirty changes.
     internal void FinishInFlightHistoryWrite()
     {
         if (_historyWrite is HistoryWrite write)
-            CompleteHistoryWrite(write, write.Publication.GetAwaiter().GetResult());
+            CompleteHistoryWrite(write);
     }
 
     /// <summary>
-    /// Deletes a text item at the user's request, and records the deletion in the sync journal.
+    /// Removes a text item and journals the deletion when the index is published.
     /// </summary>
     public void RemoveTextHistoryItem(HistoryInfo historyItem)
     {
@@ -576,7 +585,7 @@ public partial class HistoryService : IDisposable
 
         bool hasId = !string.IsNullOrWhiteSpace(historyItem.ID);
         if (hasId)
-            HistorySyncJournalUtilities.RecordDeletion(historyItem.ID, HistorySyncJournalUtilities.TextList);
+            _pendingHistoryDeletes.Add(new(new HistoryDeletion(historyItem.ID, DateTimeOffset.UtcNow, HistorySyncJournalUtilities.TextList)));
 
         MarkHistoryDirty(HistorySyncList.Text);
 
@@ -585,29 +594,23 @@ public partial class HistoryService : IDisposable
     }
 
     /// <summary>
-    /// Deletes an image item and its files at the user's request, and records the deletion in the
-    /// sync journal.
+    /// Removes an image item, then journals the deletion and cleans up its files after publication.
     /// </summary>
-    public void RemoveImageHistoryItem(HistoryInfo historyItem) =>
-        RemoveImageHistoryItem(historyItem, deferArtifactDeletion: false);
-
-    private void RemoveImageHistoryItem(HistoryInfo historyItem, bool deferArtifactDeletion)
+    public void RemoveImageHistoryItem(HistoryInfo historyItem)
     {
         EnsureImageHistoryLoaded();
         TouchHistoryCache();
-        if (!HistoryWithImage.Remove(historyItem))
+        int index = HistoryWithImage.IndexOf(historyItem);
+        if (index < 0)
             return;
 
-        if (!string.IsNullOrWhiteSpace(historyItem.ID))
-            HistorySyncJournalUtilities.RecordDeletion(historyItem.ID, HistorySyncJournalUtilities.ImageList);
+        HistoryInfo removed = HistoryWithImage[index];
+        HistoryWithImage.RemoveAt(index);
+        _pendingHistoryDeletes.Add(new(new HistoryDeletion(removed.ID, DateTimeOffset.UtcNow, HistorySyncJournalUtilities.ImageList),
+            removed.ImagePath, removed.WordBorderInfoFileName));
 
-        historyItem.ClearTransientImage();
-        historyItem.ClearTransientWordBorderData();
-        if (deferArtifactDeletion)
-            _unpublishedImageDeletes.Add(historyItem);
-        else
-            HistoryFileUtilities.DeleteHistoryArtifacts(historyItem);
-
+        // Inline word boxes can still be part of the persisted row used for rebase.
+        removed.ClearTransientImage();
         MarkHistoryDirty(HistorySyncList.Image);
     }
 
@@ -698,83 +701,148 @@ public partial class HistoryService : IDisposable
                 retained, HistoryFileUtilities.MaxHistoryWithImages + HistoryFileUtilities.MaxHistoryPdfDocuments);
         }
 
-        HistoryFileStamp? expectedText = _textIndexBaseline?.Stamp;
-        HistoryFileStamp? expectedImage = _imageIndexBaseline?.Stamp;
-        return _historyWrite = new HistoryWrite(
-            _textHistoryDirty ? _textHistoryGeneration : null,
-            _imageHistoryDirty ? _imageHistoryGeneration : null,
-            _lastCheckpointSubmission,
-            textRows, imageRows, excessImages,
-            Task.Run(async () =>
-            {
-                HistoryFileStamp? textStamp = text is null ? null : await _writeHistorySnapshot(text, nameof(HistoryTextOnly), expectedText);
-                HistoryFileStamp? imageStamp = image is null ? null : await _writeHistorySnapshot(image, nameof(HistoryWithImage), expectedImage);
-                return (textStamp, imageStamp);
-            }));
+        HistoryIndexWrite? textWrite = _textHistoryDirty
+            ? StartHistoryIndexWrite(HistorySyncList.Text, _textHistoryGeneration, textRows, text, _textIndexBaseline?.Stamp)
+            : null;
+        HistoryIndexWrite? imageWrite = _imageHistoryDirty
+            ? StartHistoryIndexWrite(HistorySyncList.Image, _imageHistoryGeneration, imageRows, image, _imageIndexBaseline?.Stamp,
+                after: textWrite?.Publication)
+            : null;
+        return _historyWrite = new HistoryWrite(textWrite, imageWrite, _lastCheckpointSubmission, excessImages);
     }
 
-    private void CompleteHistoryWrite(HistoryWrite write,
-        (HistoryFileStamp? TextStamp, HistoryFileStamp? ImageStamp) result, bool scheduleRetry = true)
+    private HistoryIndexWrite StartHistoryIndexWrite(HistorySyncList list, long generation, HistoryInfo[]? rows,
+        HistoryInfo[]? snapshot, HistoryFileStamp? expected, Task? after = null)
+    {
+        bool text = list == HistorySyncList.Text;
+        string fileName = text ? nameof(HistoryTextOnly) : nameof(HistoryWithImage);
+        string journalList = HistoryJournalList(list);
+        if (snapshot is not null && _pendingHistoryDeletes.Count != 0)
+        {
+            // A row recreated before this write is not a user deletion, even if retention drops it.
+            HashSet<string> liveIds = (text ? HistoryTextOnly : HistoryWithImage).Select(row => row.ID).ToHashSet();
+            _pendingHistoryDeletes.RemoveAll(deletion => deletion.Entry.List == journalList && liveIds.Contains(deletion.Entry.Id));
+        }
+        PendingHistoryDeletion[] deletions = [.. _pendingHistoryDeletes.Where(deletion => deletion.Entry.List == journalList)];
+        // A rejected refresh leaves the generation dirty and counts as a failed write.
+        Task<HistoryFileStamp?> publication = snapshot is null
+            ? Task.FromResult<HistoryFileStamp?>(null)
+            : Task.Run(async () =>
+            {
+                if (after is not null)
+                    await after.ConfigureAwait(false);
+                return await _writeHistorySnapshot(snapshot, fileName, expected).ConfigureAwait(false);
+            });
+        return new(generation, rows, deletions, publication);
+    }
+
+    private void CompleteHistoryWrite(HistoryWrite write, bool scheduleRetry = true)
     {
         // An explicit flush, import, clear, or exit may already have joined this task.
         if (!ReferenceEquals(_historyWrite, write))
             return;
 
-        (HistoryFileStamp? textStamp, HistoryFileStamp? imageStamp) = result;
+        write.Publication.GetAwaiter().GetResult();
+        TryAccountForIndexWrite(write, HistorySyncList.Text);
+        TryAccountForIndexWrite(write, HistorySyncList.Image);
+        if (!ReferenceEquals(_historyWrite, write))
+            return;
+
         _historyWrite = null;
-
-        if (textStamp is HistoryFileStamp stamp)
+        if ((write.Text is HistoryIndexWrite text && text.Publication.Result is null)
+            || (write.Image is HistoryIndexWrite image && image.Publication.Result is null))
         {
-            if (_textHistoryGeneration == write.TextGeneration)
-                _textHistoryDirty = false;
-            _textIndexBaseline = new(stamp, write.TextRows!);
-        }
-        if (imageStamp is HistoryFileStamp publishedImage)
-        {
-            _imageIndexBaseline = new(publishedImage, write.ImageRows!);
-            FinishImageHistoryWrite(write, publishedImage);
-        }
-
-        if ((write.TextGeneration is not null && textStamp is null) || (write.ImageGeneration is not null && imageStamp is null))
             RecordFailedWrite(scheduleRetry);
+        }
         else
             _consecutiveFailedWrites = 0;
-
-        if (textStamp is not null)
-            TextHistoryWritten?.Invoke(write.CheckpointSubmission);
     }
 
-    private void FinishImageHistoryWrite(HistoryWrite write, HistoryFileStamp publishedImage)
+    private bool TryAccountForIndexWrite(HistoryWrite write, HistorySyncList list)
     {
-        foreach (HistoryInfo image in write.ExcessImages)
+        HistoryIndexWrite? index = list == HistorySyncList.Text ? write.Text : write.Image;
+        if (!ReferenceEquals(_historyWrite, write) || index is null || index.Accounted)
+            return true;
+
+        if (!index.Publication.IsCompleted)
+            return false;
+
+        index.Accounted = true;
+        if (index.Publication.GetAwaiter().GetResult() is not HistoryFileStamp stamp)
+            return true;
+
+        CompleteHistoryDeletions(index.Deletions);
+        if (list == HistorySyncList.Text)
+        {
+            if (_textHistoryGeneration == index.Generation)
+                _textHistoryDirty = false;
+            _textIndexBaseline = new(stamp, index.Rows!);
+            TextHistoryWritten?.Invoke(write.CheckpointSubmission);
+        }
+        else
+        {
+            _imageIndexBaseline = new(stamp, index.Rows!);
+            FinishImageHistoryWrite(index.Generation, write.ExcessImages, stamp);
+        }
+
+        return true;
+    }
+
+    private void FinishImageHistoryWrite(long generation, List<HistoryInfo> excessImages, HistoryFileStamp publishedImage)
+    {
+        foreach (HistoryInfo image in excessImages)
         {
             HistoryWithImage.RemoveAll(row => ReferenceEquals(row, image));
-            _unpublishedImageDeletes.Add(image);
+            QueueImageArtifactDeletion(image.ImagePath, image.WordBorderInfoFileName);
         }
-        HistoryFileUtilities.ClearTransientHistoryPayloads(write.ExcessImages);
+        HistoryFileUtilities.ClearTransientHistoryPayloads(excessImages);
 
-        if (_imageHistoryGeneration != write.ImageGeneration)
+        if (_imageHistoryGeneration != generation)
             return;
 
         _imageHistoryDirty = false;
-        if (HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryWithImage)) != publishedImage)
-            return; // Don't clean up against an index another writer has already replaced.
-
-        foreach (HistoryInfo removed in _unpublishedImageDeletes)
-        {
-            if (!HistoryWithImage.Any(row => (!string.IsNullOrEmpty(removed.ImagePath)
-                    && string.Equals(row.ImagePath, removed.ImagePath, StringComparison.OrdinalIgnoreCase))
-                || (removed.WordBorderInfoFileName is not null
-                    && string.Equals(row.WordBorderInfoFileName, removed.WordBorderInfoFileName, StringComparison.OrdinalIgnoreCase))))
-            {
-                HistoryFileUtilities.DeleteHistoryArtifacts(removed);
-            }
-        }
-        _unpublishedImageDeletes.Clear();
-
         // A sidecar another process just created might not be in the index yet.
-        if (IsOnlyHistoryWriter?.Invoke() is true)
-            HistoryFileUtilities.DeleteUnusedWordBorderFiles(HistoryWithImage);
+        if (HistoryFileUtilities.TryDeleteUnreferencedImageHistoryArtifacts(
+            _pendingImageArtifactDeletes, HistoryWithImage, publishedImage, sweepUnusedWordBorders: IsOnlyHistoryWriter?.Invoke() is true))
+        {
+            _pendingImageArtifactDeletes.Clear();
+        }
+    }
+
+    private void QueueImageArtifactDeletion(string? image, string? wordBorders)
+    {
+        if (!string.IsNullOrWhiteSpace(image))
+            _pendingImageArtifactDeletes.Add(image);
+        if (!string.IsNullOrWhiteSpace(wordBorders))
+            _pendingImageArtifactDeletes.Add(wordBorders);
+    }
+
+    private static string HistoryJournalList(HistorySyncList list) =>
+        list == HistorySyncList.Text ? HistorySyncJournalUtilities.TextList : HistorySyncJournalUtilities.ImageList;
+
+    private void RejectHistoryDeletion(HistorySyncList list, string id)
+    {
+        string journalList = HistoryJournalList(list);
+        _pendingHistoryDeletes.RemoveAll(deletion => deletion.Entry.List == journalList && deletion.Entry.Id == id);
+        _historyDeletionRejectedSinceFlush = true;
+        Debug.WriteLine($"Rejected a stale deletion of {list} history item '{id}'; keeping the newer disk version.");
+    }
+
+    private void CompleteHistoryDeletions(PendingHistoryDeletion[] deletions)
+    {
+        if (deletions.Length == 0)
+            return;
+
+        List<HistoryDeletion> journalEntries = [];
+        foreach (PendingHistoryDeletion deletion in deletions)
+        {
+            _pendingHistoryDeletes.Remove(deletion);
+            if (!string.IsNullOrWhiteSpace(deletion.Entry.Id))
+                journalEntries.Add(deletion.Entry);
+            QueueImageArtifactDeletion(deletion.ImagePath, deletion.WordBorders);
+        }
+
+        HistorySyncJournalUtilities.RecordDeletions(journalEntries);
     }
 
     private void DisposeCachedBitmap()
@@ -895,6 +963,7 @@ public partial class HistoryService : IDisposable
         _textHistoryLoaded = false;
         _textHistoryDirty = false;
         _textIndexBaseline = null;
+        _pendingHistoryDeletes.RemoveAll(deletion => deletion.Entry.List == HistorySyncJournalUtilities.TextList);
     }
 
     private void ReleaseImageHistory()
@@ -904,7 +973,8 @@ public partial class HistoryService : IDisposable
         _imageHistoryLoaded = false;
         _imageHistoryDirty = false;
         _imageIndexBaseline = null;
-        _unpublishedImageDeletes.Clear();
+        _pendingHistoryDeletes.RemoveAll(deletion => deletion.Entry.List == HistorySyncJournalUtilities.ImageList);
+        _pendingImageArtifactDeletes.Clear();
     }
 
     private async void SaveTimer_Tick(object? sender, EventArgs e)
@@ -918,7 +988,13 @@ public partial class HistoryService : IDisposable
             return;
 
         HistoryWrite write = StartHistoryWrite();
-        CompleteHistoryWrite(write, await write.Publication);
+        if (write.Text is HistoryIndexWrite text)
+        {
+            await text.Publication;
+            TryAccountForIndexWrite(write, HistorySyncList.Text);
+        }
+        await write.Publication;
+        CompleteHistoryWrite(write);
     }
 
     private void TouchHistoryCache()

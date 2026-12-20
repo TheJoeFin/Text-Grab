@@ -45,6 +45,8 @@ public partial class EditTextWindow
         /// <summary>The user asked for the newer version, but the edits here couldn't be saved first.</summary>
         CopyNotSaved,
 
+        CloseNotSaved,
+
         Deleted,
     }
 
@@ -313,22 +315,33 @@ public partial class EditTextWindow
             ShowHistoryNotice(HistoryNotice.Deleted);
         else if (action == HistoryCheckpointAction.Copy && CurrentHistoryService.GetTextHistoryById(itemId) is not null)
             ShowHistoryNotice(HistoryNotice.SavedAsCopy, itemId);
+        else if (action is not null && historyNotice == HistoryNotice.CloseNotSaved)
+            HideHistoryNotice();
 
         return action;
     }
 
     /// <summary>The closing window's save, when no file is open in it.</summary>
-    private void SaveHistoryCheckpointOnClose()
+    private bool TrySaveHistoryCheckpointOnClose()
     {
         CopySpreadsheetEditsIntoText();
 
         // A cleared window only clears its item when it autosaves, which would have done it already.
         // Otherwise closing it leaves the item alone, as it always has.
         if (string.IsNullOrWhiteSpace(Session.Text) && (historyBinding.Base is null || !CanAutosaveToHistory))
-            return;
+            return true;
 
-        if (SaveHistoryCheckpoint() == HistoryCheckpointAction.Unchanged)
+        HistoryCheckpointAction? action = SaveHistoryCheckpoint(commitSpreadsheetEdits: false);
+        if (action is null && historyBinding.HasLocalEdits(GetHistoryContentHash))
+        {
+            ShowHistoryNotice(HistoryNotice.CloseNotSaved);
+            RestartHistoryAutosave();
+            return false;
+        }
+
+        if (action == HistoryCheckpointAction.Unchanged)
             CurrentHistoryService.SaveViewState(historyBinding, CreateHistoryItem());
+        return true;
     }
 
     private string GetHistoryContentHash() =>
@@ -433,6 +446,8 @@ public partial class EditTextWindow
             case HistoryRefreshAction.ContinueInCopy:
                 historyBinding.ContinueInCopy(copy!);
                 ShowHistoryNotice(HistoryNotice.SavedAsCopy, itemId);
+                if (CanAutosaveToHistory && historyBinding.HasLocalEdits(GetHistoryContentHash))
+                    RestartHistoryAutosave();
                 break;
 
             case HistoryRefreshAction.Apply:
@@ -575,15 +590,17 @@ public partial class EditTextWindow
             HistoryNotice.NewerVersion => "There is a newer version of this text in history. Your text here hasn't changed.",
             HistoryNotice.SavedAsCopy => "This text also changed somewhere else. Your version is now saved as a separate history item.",
             HistoryNotice.CopyNotSaved => "Your version couldn't be saved to history, so it wasn't replaced. Try again in a moment.",
+            HistoryNotice.CloseNotSaved => "Your changes couldn't be saved to history. Try closing this window again in a moment.",
             _ => "This text was deleted from history. It won't be saved there again unless you save it as a new item.",
         };
 
         bool isDeleted = notice == HistoryNotice.Deleted;
-        HistoryNoticeOpenButton.Visibility = isDeleted ? Visibility.Collapsed : Visibility.Visible;
+        Visibility versionActions = isDeleted || notice == HistoryNotice.CloseNotSaved ? Visibility.Collapsed : Visibility.Visible;
+        HistoryNoticeOpenButton.Visibility = versionActions;
         HistoryNoticeOpenButton.ToolTip = notice == HistoryNotice.SavedAsCopy
             ? "Open your saved copy in another window"
             : "Show the version in history in another window";
-        HistoryNoticeUseButton.Visibility = isDeleted ? Visibility.Collapsed : Visibility.Visible;
+        HistoryNoticeUseButton.Visibility = versionActions;
         HistoryNoticeUseButton.Content = notice == HistoryNotice.SavedAsCopy ? "Use the newer version" : "Use that version";
         HistoryNoticeDismissButton.Visibility = isDeleted ? Visibility.Collapsed : Visibility.Visible;
         HistoryNoticeSaveAsNewButton.Visibility = isDeleted ? Visibility.Visible : Visibility.Collapsed;

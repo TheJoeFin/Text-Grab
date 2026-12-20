@@ -129,23 +129,30 @@ public partial class HistoryService : IHistorySyncTarget
         if (!canMutate)
             return HistorySyncResult.Failure(HistorySyncErrors.Failed);
 
-        // The user's own delete path: it removes the files and journals the deletion.
+        // Use the local path, including journaling and artifact cleanup after publication.
         if (list == HistorySyncList.Text)
             RemoveTextHistoryItem(existing);
         else
-            RemoveImageHistoryItem(existing, deferArtifactDeletion: true);
+            RemoveImageHistoryItem(existing);
 
         return HistorySyncResult.Success(found: true);
     }
 
-    public void FlushPendingWrites()
+    public bool FlushPendingWrites()
     {
+        if (_disposed)
+            return false;
+
         // The cached bitmap is left alone: SaveTimer_Tick owns its lifetime.
         if (HasPendingWrite)
         {
             saveTimer.Stop();
             WriteHistory();
         }
+
+        bool saved = !HasPendingWrite && !_historyDeletionRejectedSinceFlush;
+        _historyDeletionRejectedSinceFlush = false;
+        return saved;
     }
 
     /// <summary>

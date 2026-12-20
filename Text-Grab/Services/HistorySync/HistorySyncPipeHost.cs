@@ -217,11 +217,9 @@ public sealed class HistorySyncPipeHost : IDisposable
                     return HistorySyncProtocol.HelloResponse(request.Rid, hello!);
 
                 case HistorySyncOperation.Flush:
-                    HistorySyncResult flushed = await _runOnUi(() =>
-                    {
-                        _target.FlushPendingWrites();
-                        return HistorySyncResult.Success();
-                    }).ConfigureAwait(false);
+                    HistorySyncResult flushed = await _runOnUi(() => _target.FlushPendingWrites()
+                        ? HistorySyncResult.Success()
+                        : HistorySyncResult.Failure(HistorySyncErrors.Failed)).ConfigureAwait(false);
                     return HistorySyncProtocol.ResultResponse(request.Rid, request.Operation, flushed);
 
                 case HistorySyncOperation.Delete:

@@ -24,10 +24,17 @@ Use the IDs in fix commits or PRs. Change a row to **In progress** when picked u
 | RH-02 | Medium | Enabling open-editor autosave does not schedule an editor that was already dirty | Verified | Fix commit below; `TurningOnAutosave_SchedulesEditorsThatAreAlreadyDirty`, `TurningOffAutosave_CancelsThePendingTimer` |
 | RH-03 | Medium | Adopting a newer history version can discard an empty or whitespace local draft | Verified | Fix commit below; `UsingTheNewerVersion_SavesTheDraftFirst`, `UsingTheNewerVersion_ReplacesNothing_WhenTheDraftCannotBeSaved` |
 | RH-04 | Medium | The conflict notice opens the original item instead of the saved copy containing the user's edits | Verified | Fix commit below; `AnEditedWindow_KeepsItsText_AndSavesItAsACopy`, `ACopyTheHubMade_IsContinued_WithoutShowingItsOlderText` |
+| RH-05 | High (P1) | An in-flight image write can make closing Edit Text lose the latest draft | Verified | Fix commit below; `ClosingAnEditor_QueuesTheLatestDraftWhileTheImageIndexIsBlocked`, `ClosingAnEditor_IsCanceledWhenTheLatestDraftCannotBeQueued` |
+| RH-06 | High (P1) | A rejected grab deletion can still remove its image and word boxes | Verified | Fix commit below; `LocalImageDelete_LeavesTheNewerGrabsArtifactsIntactWhenTheDeleteIsRejected`, `LocalImageDelete_RemovesOnlyUnreferencedArtifactsAfterPublication`, `DeleteHistoryArtifacts_RequiresThePublishedIndexAndThePublicationLease` |
+| RH-07 | High (P1) | One conflicting row can block all pending saves to the same index | Verified | Fix commit below; `ConflictingEdits_FlushBothVersionsAndTheUnrelatedCapture`, `Flush_ReportsFailedUntilThePendingIndexCanBeWritten` |
+| RH-08 | Medium (P2) | Adopting an older conflict copy leaves the latest draft unsaved until another edit or close | Verified | Fix commit below; `ACopyTheHubMade_IsContinued_WithoutShowingItsOlderText` |
+| RH-09 | Medium (P2) | Editing a grab can manufacture a conflict with an unrelated write | Open | Pending |
+| RH-10 | Medium (P2) | A trimmed text row can still block the hub from restoring it | Open | Pending |
+| RH-11 | Medium (P2) | The next deletion can overwrite a recoverable sync journal | Open | Pending |
 
-These findings came from the `sync/h3-open-editor-sync` PR review completed on 2026-12-19. All four now have permanent regression coverage. The manual release checks below remain pending.
+RH-01 through RH-04 came from the initial `sync/h3-open-editor-sync` PR review on 2026-12-19 and have permanent regression coverage. RH-05 through RH-11 came from the follow-up review of [#733](https://github.com/TheJoeFin/Text-Grab/pull/733) at `05c1b4b` on 2026-12-19. All three follow-up merge blockers (RH-05 through RH-07) now have permanent regression coverage. The manual release checks below remain pending.
 
-**Fix commit:** `Fix local history stability regressions (RH-01 to RH-04)`.
+**Fix commits:** `05c1b4b` for RH-01 through RH-04; `Fix local history stability regressions (RH-05 to RH-08)` for RH-05 through RH-08.
 
 ### RH-01: Reload history before external pipe mutations
 
@@ -52,7 +59,7 @@ The result must be a conditional mismatch or a safe disk refresh, never an uncon
 
 **Regression coverage.** Add tests in `Tests\HistoryServiceSyncTests.cs` or `Tests\HistorySyncPipeHostTests.cs` that cover stale text and image lists, stale conditional upserts/deletes, external changes followed by a pending local snapshot, and a history file that changed while the list remains loaded.
 
-**Fix.** Both pipe mutations refresh the affected index when its disk stamp changes. Non-overlapping pending edits are merged into the refreshed list without resetting its dirty generation. When both writers changed the same row, a stale request still gets `changed` with the disk version; the pending snapshot stays in memory for retry rather than overwriting the disk or acknowledging a checkpoint that wasn't saved. The writer rechecks the stamp under the publication lease, and a pipe delete does not remove image files until its index write succeeds.
+**Fix.** Both pipe mutations refresh the affected index when its disk stamp changes. Non-overlapping pending edits are merged into the refreshed list without resetting its dirty generation. When both writers changed the same row, a stale request still gets `changed` with the disk version; see RH-07 for how the pending edits are preserved. The writer rechecks the stamp under the publication lease, and a pipe delete does not remove image files until its index write succeeds.
 
 ### RH-02: Notify open editors when autosave is enabled
 
@@ -111,6 +118,56 @@ Expected: open the newly saved conflict copy. Observed: open the original or ext
 **Regression coverage.** Add coverage to `Tests\HistoryServiceOpenEditorTests.cs` or the existing conflict-copy tests that asserts the saved-copy notice ID and the row opened by the notice action.
 
 **Fix.** **Open in new window** uses the saved copy's ID, whether the desktop or the sync hub made the copy. **Use the newer version** still targets the original item.
+
+### RH-05: Account for text publication independently of image retries
+
+**What fails.** `HistoryService.IndexRefresh.cs:67` treats a changed text stamp as an in-flight publication until the combined text and image task completes. In one instance, dirty both indexes and hold `HistoryWithImage.json` open without delete sharing. After the worker publishes the text index but while it retries the image write, make another edit to a history-bound Edit Text window and close it. The refresh rejects the checkpoint before it is queued, but the close proceeds. Releasing the image lock cannot recover that draft.
+
+**Required fix and coverage.** Track completion per index and do not close an editor whose checkpoint could not be queued. Extend the checkpoint or open-editor tests to hold the image publication after the text publication succeeds, attempt the close, then release the image write and verify the latest text on disk. This case does not require open-editor autosave or a second process.
+
+**Fix.** Each index reports its own publication result. The dispatcher can update the text baseline and acknowledge the published checkpoints while the image write is still retrying. If the editor's latest draft still can't be queued, closing is canceled and a notice tells the user to retry without losing the buffer.
+
+### RH-06: Defer local grab artifact deletion until the index commits
+
+**What fails.** `HistoryService.cs:609` deletes the image and word boxes on the local delete path before the index mutation is published. In instance A, leave Quick Lookup open on a grab. In B, update that grab and publish it with the same artifact paths. Delete the stale row from A. The next rebase can reject A's deletion while the newer row on disk still points to the files A already removed.
+
+**Required fix and coverage.** Defer local cleanup as the pipe delete path does, and unlink only after the deletion is published and the files are no longer referenced. Test the stale-delete sequence with a shared isolated profile and assert the persisted row and both artifacts survive a rejected deletion. Also verify that a successful deletion removes unreferenced artifacts.
+
+**Fix.** Local and pipe deletes queue artifact cleanup until the image index is published. Cleanup verifies that publication under the index's writer lease and checks each image and sidecar separately against the retained rows. If publication fails or cleanup cannot verify the published index, it leaves the files alone.
+
+### RH-07: Let unrelated saves progress when one row conflicts
+
+**What fails.** `HistoryService.IndexRefresh.cs:129` aborts the whole rebase if both writers changed the same row. If A queues a change to X and a new unrelated capture Y, then B publishes a different change to X, unchanged retries in A keep failing. A's final flush on exit cannot publish Y, and the pipe `flush` response reports success even when changes remain unwritten (`HistorySyncPipeHost.cs:222-223`).
+
+**Required fix and coverage.** Publish nonconflicting changes and preserve conflicting edits separately, such as in conflict copies or a durable pending queue. Report an unsuccessful flush if it leaves changes unwritten. Test two writers on X and an unrelated pending Y, asserting on reloaded disk state and on the pipe response rather than only on the in-memory lists.
+
+**Fix.** The rebase keeps the newer disk row at its original ID, saves the competing edit as a separate history item, and publishes unrelated changes in the same write. An editor can continue in its branch's reserved copy when that ID is available. A conflicting delete leaves the newer item intact; tombstones and artifact cleanup follow successful publication only. The pipe reports `failed` when an index remains pending or a stale deletion was rejected since the previous flush.
+
+### RH-08: Rearm autosave when continuing in an older conflict copy
+
+**What fails.** The editor has already autosaved `C` and then `C2`, so its timer is no longer armed. The hub materializes `C` as the branch's copy and replaces the original with `B`. `EditTextWindow.HistorySync.cs:433` rebinds to the copy and leaves `C2` visible, but does not schedule another autosave. The copy stays at `C` until a new edit or close.
+
+**Required fix and coverage.** Rearm autosave when the adopted copy differs from the buffer and the editor is eligible. Extend `ACopyTheHubMade_IsContinued_WithoutShowingItsOlderText` with a case where `C2` was already checkpointed before the hub replies. Advance the fake clock without another edit or close and verify `B` remains at the original ID and `C2` reaches disk at the copy ID.
+
+**Fix.** After adopting the copy, the editor checks its buffer against the copy's checkpoint. An eligible editor restarts the five-second autosave timer only if its content differs. With autosave off, the editor still keeps the draft visible but does not save it automatically.
+
+### RH-09: Keep the rebase baseline separate from live grab rows
+
+**What fails.** `HistoryService.cs:469` clears the old grab's inline word-box JSON when it replaces the live row. The baseline holds the same `HistoryInfo` object, so clearing it changes the supposed persisted value. If another instance publishes an unrelated grab, rebase can mistake the original grab's unchanged on-disk JSON for a competing edit.
+
+**Required fix and coverage.** Store independent persisted values in the baseline. With inline word-box JSON present, edit an existing grab in A and publish only a different grab in B before A flushes. Verify both changes survive a fresh disk load without a false same-row conflict.
+
+### RH-10: Drop trimmed text rows from the published baseline and cache
+
+**What fails.** `HistoryService.cs:686` caps the text snapshot at 100 rows, but the live list and the baseline retain rows omitted from disk. With the cache still loaded, a hub upsert to recreate a trimmed item reports `changed` with a timestamp for a row that cannot be read from the index.
+
+**Required fix and coverage.** Set the persisted baseline from the rows actually written and evict trimmed rows that have not changed since the snapshot. Publish 101 text items and, without releasing the cache, send a create for the trimmed ID with a fresh capture time. Verify the upsert sees the row as absent and the recreated row appears on disk.
+
+### RH-11: Recover a missing sync journal before recording a deletion
+
+**What fails.** `HistorySyncJournalUtilities.cs:111` treats a missing journal as empty even if interrupted replacement leaves a complete, fresh `.bak.tmp`. Startup cleanup skips the fresh backup. The next deletion creates a journal without the earlier tombstones or Clear History marker, and age-based cleanup can later remove the only backup.
+
+**Required fix and coverage.** Recover valid journal leftovers under the journal and destination locks before treating a missing journal as empty. Seed a fresh valid backup with prior deletions and a Clear History marker but no destination, then record a new deletion. Verify the recovered journal retains the marker and earlier tombstones as well as the new deletion.
 
 ## LH-01: Recover a missing index before loading empty history
 
@@ -218,3 +275,13 @@ Record the tested revision, Windows environment, and any unverified check in thi
 **Release candidate verification (2026-12-19):** At `7eec75b` on Windows ARM64 (build 26300), .NET SDK 11.0.101, 278 history/service, OCR, and file I/O tests, 132 Windows core history, atomic-write, and OCR tests, and 29 core table-document tests passed. Four existing Tesseract tests skipped. The ARM64 Release unpackaged publish and unsigned MSIX build both succeeded. Neither build was installed or launched. **Release sign-off remains pending** on both columns above.
 
 **RH-01 through RH-04 verification (2026-12-19):** All four bugs reproduced before the fixes. On Windows ARM64 (build 26300), .NET SDK 11.0.101, the fixed worktree passed 268 history, pipe, editor, and OCR tests and 98 Windows core atomic-write, history, journal, and tier-boundary tests. The ARM64 Release build succeeded with no warnings or errors. Neither packaged nor unpackaged manual release checks were run.
+
+**RH-05 through RH-11 review baseline (2026-12-19):** At `05c1b4b` on Windows ARM64, .NET SDK 11.0.101, 265 history, pipe, and editor tests, 95 Windows core history, journal, and atomic-write tests, and 29 core table-document tests passed. Those runs did not reproduce or verify the follow-up findings. No live app or paired-phone checks were run.
+
+**RH-05 verification (2026-12-19):** Both regressions failed before the fix and passed afterward on Windows ARM64 (build 26300), .NET SDK 11.0.101. The focused run passed 549 history, pipe, editor, and OCR tests (one existing Tesseract skip). The ARM64 Release build succeeded with no warnings or errors. Neither packaged nor unpackaged manual release checks were run.
+
+**RH-06 verification (2026-12-19):** The stale-delete regression and all three locked-index cases failed before the fix and passed afterward on Windows ARM64 (build 26300), .NET SDK 11.0.101. The focused runs passed 289 history, pipe, and OCR tests (one existing Tesseract skip) and 82 Core.Windows history and atomic-write tests. The ARM64 Release build succeeded with no warnings or errors. Neither packaged nor unpackaged manual release checks were run.
+
+**RH-07 verification (2026-12-19):** The text and image conflict cases and locked-index pipe regression failed before the fix and passed afterward on Windows ARM64 (build 26300), .NET SDK 11.0.101. The stale-delete test also verified that an unrelated capture reaches disk on a failed flush and no tombstone is recorded. The focused runs passed 292 history, pipe, editor, and OCR tests (one existing Tesseract skip) and 95 Core.Windows history, journal, and atomic-write tests. The ARM64 Release build succeeded with no warnings or errors. Neither packaged nor unpackaged manual release checks were run.
+
+**RH-08 verification (2026-12-19):** The already-checkpointed draft stayed at `C` on disk before the fix and reached `C2` afterward, without another edit or close. The disabled-autosave and previously uncheckpointed cases also passed. On Windows ARM64 (build 26300), .NET SDK 11.0.101, 294 focused history, pipe, editor, and OCR tests passed (one existing Tesseract skip), and the ARM64 Release build succeeded with no warnings or errors. Neither packaged nor unpackaged manual release checks were run.

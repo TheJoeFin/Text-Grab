@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -413,8 +414,11 @@ public partial class HistoryServiceTests
     }
 
     /// <summary>The hub made the copy, from an older checkpoint. The window goes on in it with its own text.</summary>
-    [WpfFact]
-    public void ACopyTheHubMade_IsContinued_WithoutShowingItsOlderText()
+    [WpfTheory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public void ACopyTheHubMade_IsContinued_WithoutShowingItsOlderText(bool newerTextWasCheckpointed, bool autosaveOnAdoption)
     {
         using OpenEditor editor = new("hub-copy");
         HistoryInfo item = editor.Add("A");
@@ -424,7 +428,17 @@ public partial class HistoryServiceTests
         HistoryInfo checkpoint = editor.Row(item.ID)!;
         RawTextBox(window).Text = "C2";
 
-        editor.PhoneEdits(checkpoint, "B");
+        HistoryInfo beforePhoneEdit = checkpoint;
+        if (newerTextWasCheckpointed)
+        {
+            editor.Advance(6);
+            beforePhoneEdit = Assert.IsType<HistoryInfo>(editor.Row(item.ID));
+            Assert.Equal("C2", beforePhoneEdit.TextContent);
+            Assert.True(editor.Service.FlushPendingWrites());
+        }
+
+        AppUtilities.TextGrabSettings.EtwAutosaveToHistory = autosaveOnAdoption;
+        HistoryInfo phone = editor.PhoneEdits(beforePhoneEdit, "B");
         editor.HubCopies(checkpoint);
         DoEvents();
 
@@ -435,12 +449,19 @@ public partial class HistoryServiceTests
         Assert.Equal(checkpoint.SyncDraft.Id, opened.HistoryBinding.Id);
         Assert.Equal("C", RawText(opened));
 
-        editor.Advance(6);
-        Assert.Equal("B", editor.Row(item.ID)!.TextContent);
-        HistoryInfo copy = editor.Row(checkpoint.SyncDraft.Id)!;
-        Assert.Equal("C2", copy.TextContent);
-        Assert.Equal(new HistorySyncDraft(copy.ID, 2, item.ID), copy.SyncDraft);
-        Assert.Equal(2, editor.Rows.Count);
+        editor.Advance(4);
+        Assert.Equal("C", editor.Row(checkpoint.SyncDraft.Id)?.TextContent);
+        editor.Advance(2);
+        Assert.True(editor.Service.FlushPendingWrites());
+
+        using HistoryService reopened = new();
+        AssertSameVersion(phone, Assert.IsType<HistoryInfo>(reopened.GetTextHistoryById(item.ID)));
+        HistoryInfo copy = Assert.IsType<HistoryInfo>(reopened.GetTextHistoryById(checkpoint.SyncDraft.Id));
+        Assert.Equal(autosaveOnAdoption ? "C2" : "C", copy.TextContent);
+        long expectedCheckpoint = autosaveOnAdoption ? beforePhoneEdit.SyncDraft!.Checkpoint + 1 : checkpoint.SyncDraft.Checkpoint;
+        Assert.Equal(new HistorySyncDraft(copy.ID, expectedCheckpoint, item.ID), copy.SyncDraft);
+        Assert.Equal(2, reopened.GetEditWindows().Count);
+        Assert.Equal("C2", RawText(window));
     }
 
     [WpfTheory]
@@ -619,6 +640,120 @@ public partial class HistoryServiceTests
         window.SaveWindowTextToHistoryIfNeeded();
 
         Assert.Same(item, Assert.Single(editor.Rows));
+    }
+
+    [WpfFact]
+    public async Task ClosingAnEditor_QueuesTheLatestDraftWhileTheImageIndexIsBlocked()
+    {
+        TaskCompletionSource<HistoryFileStamp?> imageAttempted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releaseImage = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using OpenEditor editor = new("close-during-image-write", autosave: false, service: new(WriteSnapshotAsync));
+        HistoryInfo original = editor.Add("original");
+        editor.Service.WriteHistory();
+        EditTextWindow window = editor.Open(original);
+        File.WriteAllText(editor.ImageFile, "[]");
+
+        List<long> written = [];
+        editor.Service.TextHistoryWritten += written.Add;
+        long[] writtenBeforeImageReleased;
+        try
+        {
+            using FileStream lockedImage = File.Open(editor.ImageFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+            SaveLocalHistoryItem(editor.Service, HistorySyncList.Image, "pending grab");
+            RawTextBox(window).Text = "first draft";
+            window.SaveWindowTextToHistoryIfNeeded();
+
+            Assert.Null(await imageAttempted.Task.WaitAsync(HistoryWriteBarrier.Timeout));
+            Assert.Equal(["first draft"], editor.TextsOnDisk());
+
+            RawTextBox(window).Text = "latest draft";
+            Assert.False(AttemptEditorClose(window));
+            writtenBeforeImageReleased = [.. written];
+        }
+        finally
+        {
+            releaseImage.TrySetResult();
+        }
+
+        editor.Service.FlushPendingWrites();
+        using HistoryService reopened = new();
+        Assert.Equal("latest draft", reopened.GetTextHistoryById(original.ID)?.TextContent);
+        Assert.Equal("pending grab", Assert.Single(reopened.GetRecentGrabs()).TextContent);
+        Assert.Equal([1L], writtenBeforeImageReleased);
+        Assert.Equal([1L, 2L], written);
+
+        async Task<HistoryFileStamp?> WriteSnapshotAsync(HistoryInfo[] snapshot, string fileName, HistoryFileStamp? expected)
+        {
+            HistoryFileStamp? stamp = await HistoryFileUtilities.WriteHistorySnapshotAsync(snapshot, fileName, expected);
+            if (fileName == "HistoryWithImage" && imageAttempted.TrySetResult(stamp))
+                await releaseImage.Task.WaitAsync(HistoryWriteBarrier.Timeout);
+            return stamp;
+        }
+    }
+
+    [WpfFact]
+    public async Task ClosingAnEditor_IsCanceledWhenTheLatestDraftCannotBeQueued()
+    {
+        TaskCompletionSource<HistoryFileStamp?> textPublished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releaseText = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using OpenEditor editor = new("close-before-publication-completes", autosave: false, service: new(WriteSnapshotAsync));
+        HistoryInfo original = editor.Add("original");
+        editor.Service.WriteHistory();
+        EditTextWindow window = editor.Open(original);
+
+        try
+        {
+            RawTextBox(window).Text = "first draft";
+            window.SaveWindowTextToHistoryIfNeeded();
+            Assert.NotNull(await textPublished.Task.WaitAsync(HistoryWriteBarrier.Timeout));
+            Assert.Equal(["first draft"], editor.TextsOnDisk());
+
+            RawTextBox(window).Text = "latest draft";
+            Assert.True(AttemptEditorClose(window));
+            Assert.Equal("latest draft", RawText(window));
+            Assert.Contains("couldn't be saved", NoticeText(window));
+        }
+        finally
+        {
+            releaseText.TrySetResult();
+        }
+
+        editor.Service.FlushPendingWrites();
+        Assert.False(AttemptEditorClose(window));
+        editor.Service.FlushPendingWrites();
+        Assert.Equal(["latest draft"], editor.TextsOnDisk());
+
+        async Task<HistoryFileStamp?> WriteSnapshotAsync(HistoryInfo[] snapshot, string fileName, HistoryFileStamp? expected)
+        {
+            HistoryFileStamp? stamp = await HistoryFileUtilities.WriteHistorySnapshotAsync(snapshot, fileName, expected);
+            // Leave the new stamp visible while the dispatcher can't yet account for the publication.
+            if (snapshot.Any(row => row.TextContent == "first draft") && textPublished.TrySetResult(stamp))
+                await releaseText.Task.WaitAsync(HistoryWriteBarrier.Timeout);
+            return stamp;
+        }
+    }
+
+    private static bool AttemptEditorClose(EditTextWindow window)
+    {
+        string previousPlacement = AppUtilities.TextGrabSettings.EditTextWindowSizeAndPosition;
+        bool? canceled = null;
+        window.Closing += ObserveClose;
+        try
+        {
+            window.Close();
+            return Assert.IsType<bool>(canceled);
+        }
+        finally
+        {
+            window.Closing -= ObserveClose;
+            AppUtilities.TextGrabSettings.EditTextWindowSizeAndPosition = previousPlacement;
+        }
+
+        void ObserveClose(object? sender, CancelEventArgs e)
+        {
+            canceled = e.Cancel;
+            e.Cancel = true; // Skip Window_Closed, which saves the user's settings.
+        }
     }
 
     /// <summary>
@@ -831,14 +966,14 @@ public partial class HistoryServiceTests
         private readonly List<EditTextWindow> windows = [];
         private int revision;
 
-        public OpenEditor(string name, bool autosave = true)
+        public OpenEditor(string name, bool autosave = true, HistoryService? service = null)
         {
             profile = TemporaryProfile.Create(name);
             previousAutosave = AppUtilities.TextGrabSettings.EtwAutosaveToHistory;
             AppUtilities.TextGrabSettings.EtwAutosaveToHistory = autosave;
-            Service = ServiceWith(profile, text: [], images: null);
+            Service = service ?? ServiceWith(profile, text: [], images: null);
             Service.IsOnlyHistoryWriter = () => IsAlone;
-            File.WriteAllText(TextFile, "[]");
+            WriteHistoryFile(profile, "HistoryTextOnly.json", "[]"u8.ToArray());
         }
 
         public HistoryService Service { get; }
@@ -850,6 +985,8 @@ public partial class HistoryServiceTests
         public string Root => profile.Root;
 
         public string TextFile => Path.Combine(profile.HistoryDirectory, "HistoryTextOnly.json");
+
+        public string ImageFile => Path.Combine(profile.HistoryDirectory, "HistoryWithImage.json");
 
         public List<HistoryInfo> Rows => Service.GetEditWindows();
 

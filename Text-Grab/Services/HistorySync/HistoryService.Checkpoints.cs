@@ -168,8 +168,14 @@ public partial class HistoryService
     /// history after <paramref name="seen"/>. False when the journal can't be read: the text is then kept
     /// as a copy rather than lost.
     /// </summary>
-    private static bool WasTextItemDeleted(string id, DateTimeOffset? seen)
+    private bool WasTextItemDeleted(string id, DateTimeOffset? seen)
     {
+        if (_pendingHistoryDeletes.Any(deletion => deletion.Entry.List == HistorySyncJournalUtilities.TextList
+            && string.Equals(deletion.Entry.Id, id, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
         try
         {
             HistorySyncJournal journal = HistorySyncJournalUtilities.Load();

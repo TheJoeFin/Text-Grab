@@ -696,6 +696,8 @@ public partial class HistoryServiceTests
         service.RemoveTextHistoryItem(text);
         service.RemoveImageHistoryItem(image);
 
+        Assert.Empty(HistorySyncJournalUtilities.Load().Deleted);
+        Assert.True(service.FlushPendingWrites());
         HistorySyncJournal journal = HistorySyncJournalUtilities.Load();
         Assert.Equal(
             new[] { ("text-to-delete", "text"), ("image-to-delete", "image") },

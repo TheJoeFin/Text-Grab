@@ -576,59 +576,51 @@ public static class HistoryFileUtilities
 
     #region Deleting artifacts
 
-    internal static void DeleteHistoryArtifacts(HistoryInfo historyItem)
+    /// <returns>False when cleanup must be deferred because the published index could not be verified.</returns>
+    internal static bool TryDeleteUnreferencedImageHistoryArtifacts(IReadOnlyCollection<string> artifacts,
+        IReadOnlyList<HistoryInfo> retained, HistoryFileStamp publishedIndex, bool sweepUnusedWordBorders)
     {
-        DeleteHistoryFile(historyItem.ImagePath);
-        DeleteHistoryFile(historyItem.WordBorderInfoFileName);
-    }
+        if (artifacts.Count == 0 && !sweepUnusedWordBorders)
+            return true;
 
-    internal static void DeleteUnusedWordBorderFiles(IEnumerable<HistoryInfo> historyItems)
-    {
-        string historyBasePath = GetHistoryPathBlocking();
-
-        if (!Directory.Exists(historyBasePath))
-            return;
-
-        HashSet<string> expectedFileNames = [.. historyItems
-            .Select(historyItem => historyItem.WordBorderInfoFileName)
-            .Where(fileName => !string.IsNullOrWhiteSpace(fileName))
-            .Select(fileName => Path.GetFileName(fileName!))];
-
-        string[] wordBorderInfoFiles = Directory.GetFiles(historyBasePath, $"*{WordBorderInfoFileSuffix}");
-
-        foreach (string wordBorderInfoFile in wordBorderInfoFiles)
+        string historyFolder = GetHistoryPathBlocking();
+        string index = Path.Combine(historyFolder, ImageHistoryIndex);
+        // Keep another writer from replacing the index between checking it and unlinking its files.
+        using Mutex? lease = SafeFileWriter.TryAcquireDestinationLease(index);
+        if (lease is null || GetFileStamp(index) != publishedIndex)
         {
-            string fileName = Path.GetFileName(wordBorderInfoFile);
+            Debug.WriteLine("Deferring artifact cleanup because the published image history index could not be verified.");
+            return false;
+        }
 
-            if (!expectedFileNames.Contains(fileName))
-            {
-                try
-                {
-                    File.Delete(wordBorderInfoFile);
-                }
-                catch (IOException ex)
-                {
-                    Debug.WriteLine($"Failed to delete word border info file '{wordBorderInfoFile}': {ex}");
-                }
-                catch (UnauthorizedAccessException ex)
-                {
-                    Debug.WriteLine($"Access denied when deleting word border info file '{wordBorderInfoFile}': {ex}");
-                }
-            }
+        HashSet<string> referencedNames = new(StringComparer.OrdinalIgnoreCase);
+        foreach (HistoryInfo item in retained)
+        {
+            referencedNames.Add(Path.GetFileName(item.ImagePath));
+            if (Path.GetFileName(item.WordBorderInfoFileName) is string wordBorders)
+                referencedNames.Add(wordBorders);
+        }
+
+        foreach (string artifact in artifacts)
+            DeleteIfUnreferenced(artifact);
+        if (sweepUnusedWordBorders && Directory.Exists(historyFolder))
+        {
+            foreach (string artifact in Directory.GetFiles(historyFolder, $"*{WordBorderInfoFileSuffix}"))
+                DeleteIfUnreferenced(artifact);
+        }
+
+        return true;
+
+        void DeleteIfUnreferenced(string artifact)
+        {
+            string name = Path.GetFileName(artifact);
+            if (!string.IsNullOrWhiteSpace(name) && !referencedNames.Contains(name))
+                DeleteHistoryFile(Path.Combine(historyFolder, name));
         }
     }
 
-    private static void DeleteHistoryFile(string? historyFileName)
+    private static void DeleteHistoryFile(string filePath)
     {
-        if (string.IsNullOrWhiteSpace(historyFileName))
-            return;
-
-        string historyBasePath = GetHistoryPathBlocking();
-        string filePath = Path.Combine(historyBasePath, Path.GetFileName(historyFileName));
-
-        if (!File.Exists(filePath))
-            return;
-
         try
         {
             File.Delete(filePath);

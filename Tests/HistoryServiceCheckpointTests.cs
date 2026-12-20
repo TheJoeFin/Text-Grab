@@ -128,7 +128,7 @@ public partial class HistoryServiceTests
         else
             service.ApplyExternalDelete(SyncId, HistorySyncList.Text, SyncTime);
 
-        // No window told the binding: the journal alone must stop it.
+        // No window told the binding: the pending deletion or the journal must stop it.
         Assert.Equal(HistoryCheckpointAction.Detached, SaveEdit(service, binding, "C"));
         Assert.True(binding.IsDetached);
         Assert.Null(service.GetTextHistoryById(SyncId));

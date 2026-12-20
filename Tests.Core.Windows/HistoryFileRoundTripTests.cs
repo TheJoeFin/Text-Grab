@@ -232,25 +232,48 @@ public sealed class HistoryFileRoundTripTests : IDisposable
         orphan.WordBorderInfoJson = "[]";
         HistoryFileUtilities.PersistWordBorderData(kept);
         HistoryFileUtilities.PersistWordBorderData(orphan);
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles([kept], ImageHistory, 10));
 
-        HistoryFileUtilities.DeleteUnusedWordBorderFiles([kept]);
+        Assert.True(HistoryFileUtilities.TryDeleteUnreferencedImageHistoryArtifacts(
+            [], [kept], HistoryFileUtilities.GetHistoryFileStamp(ImageHistory), sweepUnusedWordBorders: true));
 
         Assert.True(File.Exists(Path.Combine(HistoryFolder, "kept.wordborders.json")));
         Assert.False(File.Exists(Path.Combine(HistoryFolder, "orphan.wordborders.json")));
     }
 
     [Fact]
-    public void DeleteHistoryArtifacts_RemovesTheImageAndSidecar()
+    public void DeleteHistoryArtifacts_RequiresThePublishedIndexAndThePublicationLease()
     {
         HistoryInfo item = Item("doomed", day: 1, imagePath: "doomed.bmp");
         item.WordBorderInfoJson = "[]";
         HistoryFileUtilities.PersistWordBorderData(item);
-        File.WriteAllBytes(Path.Combine(HistoryFolder, "doomed.bmp"), [1, 2, 3]);
+        string image = Path.Combine(HistoryFolder, item.ImagePath);
+        string boxes = Path.Combine(HistoryFolder, "doomed.wordborders.json");
+        File.WriteAllBytes(image, [1, 2, 3]);
+        string[] artifacts = [item.ImagePath, "doomed.wordborders.json"];
+        string indexPath = Path.Combine(HistoryFolder, $"{ImageHistory}.json");
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles([], ImageHistory, 10));
+        HistoryFileStamp deletionStamp = HistoryFileUtilities.GetHistoryFileStamp(ImageHistory);
 
-        HistoryFileUtilities.DeleteHistoryArtifacts(item);
+        using (IDisposable lease = Assert.IsAssignableFrom<IDisposable>(SafeFileWriter.TryAcquireDestinationLease(indexPath)))
+        {
+            Assert.False(HistoryFileUtilities.TryDeleteUnreferencedImageHistoryArtifacts(
+                artifacts, [], deletionStamp, sweepUnusedWordBorders: false));
+            Assert.True(File.Exists(image));
+            Assert.True(File.Exists(boxes));
+        }
 
-        Assert.False(File.Exists(Path.Combine(HistoryFolder, "doomed.bmp")));
-        Assert.False(File.Exists(Path.Combine(HistoryFolder, "doomed.wordborders.json")));
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles([item], ImageHistory, 10));
+        Assert.False(HistoryFileUtilities.TryDeleteUnreferencedImageHistoryArtifacts(
+            artifacts, [], deletionStamp, sweepUnusedWordBorders: false));
+        Assert.True(File.Exists(image));
+        Assert.True(File.Exists(boxes));
+
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles([], ImageHistory, 10));
+        Assert.True(HistoryFileUtilities.TryDeleteUnreferencedImageHistoryArtifacts(
+            artifacts, [], HistoryFileUtilities.GetHistoryFileStamp(ImageHistory), sweepUnusedWordBorders: false));
+        Assert.False(File.Exists(image));
+        Assert.False(File.Exists(boxes));
     }
 
     /// <summary>

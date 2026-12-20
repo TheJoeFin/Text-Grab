@@ -329,14 +329,92 @@ public partial class HistoryServiceTests
             DateTimeOffset current = queued.CaptureDateTime.AddTicks(1);
             Assert.Equal(HistorySyncResult.ChangedSince(current),
                 first.ApplyExternalDelete(SyncId, HistorySyncList.Text, original.CaptureDateTime));
-            Assert.Equal("queued in the first process", Assert.Single(first.GetEditWindows()).TextContent);
-            Assert.Equal("published by the second process", Assert.Single(reopened.GetEditWindows()).TextContent);
+            Assert.Equal("published by the second process", reopened.GetTextHistoryById(SyncId)?.TextContent);
+            Assert.Equal("queued in the first process", Assert.Single(reopened.GetEditWindows(), row => row.ID != SyncId).TextContent);
         }
         else
         {
             Assert.Equal(new[] { "published by the second process", "queued in the first process" },
                 reopened.GetEditWindows().Select(row => row.TextContent).Order());
         }
+    }
+
+    [WpfTheory]
+    [InlineData(HistorySyncList.Text)]
+    [InlineData(HistorySyncList.Image)]
+    public async Task ConflictingEdits_FlushBothVersionsAndTheUnrelatedCapture(HistorySyncList list)
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("rebase-conflict-copy");
+        bool text = list == HistorySyncList.Text;
+        string index = text ? "HistoryTextOnly" : "HistoryWithImage";
+        HistoryInfo original = text ? SyncTextItem(SyncId, "original") : SyncImageItem(SyncId, "original");
+        if (!text)
+        {
+            original.ImagePath = "grab.bmp";
+            original.WordBorderInfoFileName = "grab.wordborders.json";
+            WriteHistoryFile(profile, original.ImagePath, [0x42, 0x4D]);
+            WriteHistoryFile(profile, original.WordBorderInfoFileName, "[]"u8.ToArray());
+        }
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles([original], index, 10));
+
+        using HistoryService first = new();
+        EditorHistoryBinding? binding = null;
+        if (text)
+        {
+            binding = BoundTo(Assert.Single(first.GetEditWindows()));
+            first.TextHistoryWritten += binding.HistoryWritten;
+            SaveEdit(first, binding, "my pending edit");
+        }
+        else
+        {
+            HistoryInfo pending = original.ShallowCopy();
+            pending.TextContent = "my pending edit";
+            pending.CaptureDateTime = original.CaptureDateTime.AddSeconds(1);
+            Assert.True(first.ApplyExternalUpsert(pending, list, original.CaptureDateTime, null).Ok);
+        }
+        SaveLocalHistoryItem(first, list, "unrelated capture");
+
+        using (HistoryService second = new())
+        {
+            HistoryInfo newer = original.ShallowCopy();
+            newer.TextContent = "newer disk version";
+            newer.CaptureDateTime = original.CaptureDateTime.AddSeconds(2);
+            Assert.True(second.ApplyExternalUpsert(newer, list, original.CaptureDateTime, null).Ok);
+            second.FlushPendingWrites();
+        }
+
+        JsonElement flush = await FlushThroughPipeAsync(first);
+        Assert.True(flush.GetProperty("ok").GetBoolean(), flush.GetRawText());
+        using HistoryService reopened = new();
+        List<HistoryInfo> rows = text ? reopened.GetEditWindows() : reopened.GetRecentGrabs();
+        Assert.Equal("newer disk version", Assert.Single(rows, row => row.ID == original.ID).TextContent);
+        Assert.Contains(rows, row => row.TextContent == "unrelated capture");
+        HistoryInfo copy = Assert.Single(rows, row => row.TextContent == "my pending edit");
+        Assert.NotEqual(original.ID, copy.ID);
+        Assert.Null(copy.SyncRevision);
+        if (binding is not null)
+        {
+            Assert.Equal(binding.ReservedCopyId, copy.ID);
+            Assert.Equal(original.ID, copy.SyncDraft?.ConflictOf);
+            Assert.True(binding.IsLastCheckpointWritten);
+            Assert.Equal(HistoryCheckpointAction.Copy, SaveEdit(first, binding, copy.TextContent));
+            Assert.Equal(copy.ID, binding.Id);
+            Assert.Equal(3, first.GetEditWindows().Count);
+        }
+        else
+        {
+            Assert.Equal(original.ImagePath, copy.ImagePath);
+            Assert.Equal(original.WordBorderInfoFileName, copy.WordBorderInfoFileName);
+        }
+    }
+
+    private static async Task<JsonElement> FlushThroughPipeAsync(HistoryService service)
+    {
+        using HistorySyncPipeHost host = new($"TextGrab.HistorySync.Test.{Guid.NewGuid():N}", service,
+            f => Task.FromResult(f()), () => throw new InvalidOperationException("The test only sends flush requests."));
+        using JsonDocument response = JsonDocument.Parse(
+            await host.HandleAsync("""{"v":1,"rid":"flush","op":"flush"}"""u8.ToArray(), TestContext.Current.CancellationToken));
+        return response.RootElement.Clone();
     }
 
     [WpfFact]
@@ -404,6 +482,83 @@ public partial class HistoryServiceTests
         HistoryDeletion deletion = Assert.Single(HistorySyncJournalUtilities.Load().Deleted);
         Assert.Equal(SyncImageId, deletion.Id);
         Assert.Equal(HistorySyncJournalUtilities.ImageList, deletion.List);
+    }
+
+    [WpfFact]
+    public async Task LocalImageDelete_LeavesTheNewerGrabsArtifactsIntactWhenTheDeleteIsRejected()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("local-delete-conflict");
+        HistoryInfo original = SyncImageItem(SyncImageId, "original");
+        original.ImagePath = "grab.bmp";
+        original.WordBorderInfoFileName = "grab.wordborders.json";
+        string image = WriteHistoryFile(profile, original.ImagePath, [0x42, 0x4D]);
+        string boxes = WriteHistoryFile(profile, original.WordBorderInfoFileName, "[]"u8.ToArray());
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles([original], "HistoryWithImage", 10));
+
+        using HistoryService first = new();
+        HistoryInfo stale = Assert.Single(first.GetRecentGrabs());
+        HistoryInfo newer = SyncImageItem(original.ID, "newer grab");
+        newer.CaptureDateTime = original.CaptureDateTime.AddSeconds(1);
+        using (HistoryService second = new())
+        {
+            Assert.True(second.ApplyExternalUpsert(newer, HistorySyncList.Image, original.CaptureDateTime, null).Ok);
+            second.FlushPendingWrites();
+        }
+
+        first.RemoveImageHistoryItem(stale);
+        SaveLocalHistoryItem(first, HistorySyncList.Image, "unrelated capture");
+        Assert.Equal("failed", (await FlushThroughPipeAsync(first)).GetProperty("error").GetString());
+
+        using HistoryService reopened = new();
+        List<HistoryInfo> rows = reopened.GetRecentGrabs();
+        Assert.Contains(rows, row => row.TextContent == "unrelated capture");
+        HistoryInfo persisted = Assert.Single(rows, row => row.ID == original.ID);
+        Assert.Equal((original.ID, newer.CaptureDateTime, newer.TextContent, original.ImagePath, original.WordBorderInfoFileName),
+            (persisted.ID, persisted.CaptureDateTime, persisted.TextContent, persisted.ImagePath, persisted.WordBorderInfoFileName));
+        Assert.Equal(new byte[] { 0x42, 0x4D }, File.ReadAllBytes(image));
+        Assert.Equal("[]", File.ReadAllText(boxes));
+        Assert.Empty(HistorySyncJournalUtilities.Load().Deleted);
+        Assert.True((await FlushThroughPipeAsync(first)).GetProperty("ok").GetBoolean());
+    }
+
+    [WpfTheory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void LocalImageDelete_RemovesOnlyUnreferencedArtifactsAfterPublication(bool sharedImage, bool sharedBoxes)
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("local-delete-artifacts");
+        HistoryInfo removed = SyncImageItem(SyncImageId, "to remove");
+        removed.ImagePath = "grab.bmp";
+        removed.WordBorderInfoFileName = "grab.wordborders.json";
+        string image = WriteHistoryFile(profile, removed.ImagePath, [0x42, 0x4D]);
+        string boxes = WriteHistoryFile(profile, removed.WordBorderInfoFileName, "[]"u8.ToArray());
+        HistoryInfo kept = SyncImageItem(Guid.NewGuid().ToString(), "kept");
+        kept.ImagePath = sharedImage ? "GRAB.BMP" : "other.bmp";
+        kept.WordBorderInfoFileName = sharedBoxes ? @"legacy\GRAB.WORDBORDERS.JSON" : null;
+        const string index = "HistoryWithImage";
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles([removed, kept], index, 10));
+
+        using HistoryService service = new();
+        HistoryInfo loaded = Assert.IsType<HistoryInfo>(service.GetImageHistoryById(removed.ID));
+        string indexPath = Path.Combine(profile.HistoryDirectory, $"{index}.json");
+        using (FileStream lockedIndex = File.Open(indexPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            service.RemoveImageHistoryItem(loaded);
+            service.FlushPendingWrites();
+
+            Assert.Contains(ReadHistoryFile(profile, $"{index}.json"), row => row.GetProperty("ID").GetString() == removed.ID);
+            Assert.True(File.Exists(image));
+            Assert.True(File.Exists(boxes));
+            Assert.Empty(HistorySyncJournalUtilities.Load().Deleted);
+        }
+
+        service.FlushPendingWrites();
+        using HistoryService reopened = new();
+        Assert.Equal(kept.ID, Assert.Single(reopened.GetRecentGrabs()).ID);
+        Assert.Equal(sharedImage, File.Exists(image));
+        Assert.Equal(sharedBoxes, File.Exists(boxes));
+        Assert.Equal(removed.ID, Assert.Single(HistorySyncJournalUtilities.Load().Deleted).Id);
     }
 
     [WpfFact]
