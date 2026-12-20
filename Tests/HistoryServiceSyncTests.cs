@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using Text_Grab;
 using Text_Grab.Models;
+using Text_Grab.Properties;
 using Text_Grab.Services;
 using Text_Grab.Utilities;
 using static Tests.EditTextWindowTestHost;
@@ -204,6 +205,55 @@ public partial class HistoryServiceTests
         Assert.Equal(HistorySyncResult.ChangedSince(null), missing);
         Assert.True(sameInstant.Ok);
         Assert.Equal("same instant", Assert.Single(service.GetEditWindows()).TextContent);
+    }
+
+    [WpfTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LocalGrabEdit_RebasesOverAnUnrelatedGrabWithoutCreatingACopy(bool publishBeforeEditing)
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("rebase-inline-word-borders");
+        Settings settings = new() { EnableFileBackedManagedSettings = false };
+        SettingsAccess.SetResolver(() => settings);
+        try
+        {
+            HistoryInfo original = SyncImageItem(SyncImageId, "original grab");
+            original.ImagePath = "kept.bmp";
+            original.WordBorderInfoFileName = $"{original.ID}.wordborders.json";
+            original.WordBorderInfoJson = """[{"Word":"original"}]""";
+            Assert.True(HistoryFileUtilities.WriteHistoryFiles([original], "HistoryWithImage", 10));
+
+            using HistoryService first = new();
+            if (publishBeforeEditing)
+            {
+                HistoryInfo updated = SyncImageItem(original.ID, "first edit");
+                updated.CaptureDateTime = original.CaptureDateTime.AddTicks(1);
+                Assert.True(first.ApplyExternalUpsert(updated, HistorySyncList.Image, original.CaptureDateTime, null).Ok);
+                Assert.True(first.FlushPendingWrites());
+            }
+
+            HistoryInfo existing = Assert.Single(first.GetRecentGrabs());
+            Assert.Equal(original.WordBorderInfoJson, existing.WordBorderInfoJson);
+            HistoryInfo edited = SyncImageItem(existing.ID, "local grab edit");
+            edited.CaptureDateTime = existing.CaptureDateTime.AddTicks(1);
+            first.SaveGrabFrameToHistory(() => edited);
+
+            using HistoryService second = new();
+            SaveLocalHistoryItem(second, HistorySyncList.Image, "unrelated grab");
+            Assert.True(second.FlushPendingWrites());
+            Assert.Equal(original.WordBorderInfoJson,
+                Assert.Single(ReadHistoryFile(profile, "HistoryWithImage.json"), row => row.GetProperty("ID").GetString() == original.ID)
+                    .GetProperty(nameof(HistoryInfo.WordBorderInfoJson)).GetString());
+
+            Assert.True(first.FlushPendingWrites());
+            using HistoryService reopened = new();
+            Assert.Equal("local grab edit", reopened.GetImageHistoryById(original.ID)?.TextContent);
+            Assert.Equal("unrelated grab", Assert.Single(reopened.GetRecentGrabs(), row => row.ID != original.ID).TextContent);
+        }
+        finally
+        {
+            SettingsAccess.SetResolver(static () => AppUtilities.TextGrabSettings);
+        }
     }
 
     [WpfTheory]
@@ -613,6 +663,89 @@ public partial class HistoryServiceTests
         Assert.Equal(HistoryFileUtilities.MaxHistoryWithImages, ReadHistoryFile(profile, "HistoryWithImage.json").Length);
         Assert.DoesNotContain(service.GetRecentGrabs(), item => item.ID == SyncImageId);
         Assert.False(File.Exists(jpg));
+    }
+
+    [WpfFact]
+    public void TextRetention_AllowsTheHubToRecreateAnEvictedRowWithoutReloading()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("sync-recreate-trimmed-text");
+        using HistoryService service = new();
+        HistoryInfo oldest = QueueTextHistoryBeyondRetention(service);
+
+        Assert.True(service.FlushPendingWrites());
+        Assert.DoesNotContain(ReadHistoryFile(profile, "HistoryTextOnly.json"), row => row.GetProperty("ID").GetString() == oldest.ID);
+
+        HistoryInfo restored = SyncTextItem(oldest.ID, "restored by the hub");
+        restored.CaptureDateTime = SyncTime.AddDays(1);
+        Assert.Equal(HistorySyncResult.Success(created: true),
+            service.ApplyExternalUpsert(restored, HistorySyncList.Text, null, null));
+        Assert.True(service.FlushPendingWrites());
+
+        using HistoryService reopened = new();
+        Assert.Equal("restored by the hub", reopened.GetTextHistoryById(oldest.ID)?.TextContent);
+        Assert.Empty(HistorySyncJournalUtilities.Load().Deleted);
+    }
+
+    [WpfTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TextRetention_ReconcilesThePublishedRowsWithoutDiscardingANewerEdit(bool editTrimmedRow)
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("sync-trim-in-flight");
+        HistoryWriteBarrier barrier = new();
+        using HistoryService service = new(barrier.WriteAsync);
+        HistoryInfo oldest = QueueTextHistoryBeyondRetention(service);
+        HistoryInfo? cachedAfterPublication = null;
+        service.TextHistoryWritten += _ => cachedAfterPublication = service.GetTextHistoryById(oldest.ID);
+        HistoryInfo newer = SyncTextItem(editTrimmedRow ? oldest.ID : Guid.NewGuid().ToString(), "queued during the write");
+        newer.CaptureDateTime = SyncTime.AddDays(1);
+
+        try
+        {
+            await barrier.Entered.Task.WaitAsync(HistoryWriteBarrier.Timeout);
+            Assert.True(service.ApplyExternalUpsert(newer, HistorySyncList.Text,
+                editTrimmedRow ? oldest.CaptureDateTime : null, null).Ok);
+        }
+        finally
+        {
+            barrier.Release.TrySetResult();
+        }
+
+        Assert.True(PumpDispatcherUntil(() => barrier.FirstPublication.Task.IsCompleted, HistoryWriteBarrier.Timeout));
+        Assert.NotNull(await barrier.FirstPublication.Task);
+        service.FinishInFlightHistoryWrite();
+        if (editTrimmedRow)
+            Assert.Same(newer, cachedAfterPublication);
+        else
+        {
+            Assert.Null(cachedAfterPublication);
+            using HistoryService second = new();
+            HistoryInfo restored = SyncTextItem(oldest.ID, "recreated by another writer");
+            restored.CaptureDateTime = newer.CaptureDateTime.AddTicks(1);
+            Assert.True(second.ApplyExternalUpsert(restored, HistorySyncList.Text, null, null).Ok);
+            Assert.True(second.FlushPendingWrites());
+        }
+
+        Assert.True(service.FlushPendingWrites());
+        using HistoryService reopened = new();
+        Assert.Equal(newer.TextContent, reopened.GetTextHistoryById(newer.ID)?.TextContent);
+        if (!editTrimmedRow)
+            Assert.Equal("recreated by another writer", reopened.GetTextHistoryById(oldest.ID)?.TextContent);
+        Assert.Empty(HistorySyncJournalUtilities.Load().Deleted);
+    }
+
+    private static HistoryInfo QueueTextHistoryBeyondRetention(HistoryService service)
+    {
+        HistoryInfo oldest = SyncTextItem(SyncId, "oldest text");
+        Assert.True(service.ApplyExternalUpsert(oldest, HistorySyncList.Text, null, null).Ok);
+        for (int i = 1; i <= HistoryFileUtilities.MaxHistoryTextOnly; i++)
+        {
+            HistoryInfo item = SyncTextItem(Guid.NewGuid().ToString(), $"text {i}");
+            item.CaptureDateTime = SyncTime.AddMinutes(i);
+            Assert.True(service.ApplyExternalUpsert(item, HistorySyncList.Text, null, null).Ok);
+        }
+
+        return oldest;
     }
 
     [WpfFact]

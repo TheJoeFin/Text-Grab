@@ -80,15 +80,16 @@ public partial class HistoryService
                     return false;
                 }
 
-                List<HistoryInfo> merged = RebaseHistory(list, baseline.Rows, items, disk);
+                HistoryIndexSnapshot snapshot = HistoryIndexSnapshot.Capture([.. disk]);
+                List<HistoryInfo> merged = RebaseHistory(list, baseline.Snapshot, items, disk);
                 if (text)
                 {
-                    _textIndexBaseline = new(stamp, [.. disk]);
+                    _textIndexBaseline = new(stamp, snapshot);
                     HistoryTextOnly = merged;
                 }
                 else
                 {
-                    _imageIndexBaseline = new(stamp, [.. disk]);
+                    _imageIndexBaseline = new(stamp, snapshot);
                     HistoryWithImage = merged;
                 }
             }
@@ -106,10 +107,11 @@ public partial class HistoryService
         throw new IOException($"The {fileName} history index kept changing while it was being loaded.");
     }
 
-    private List<HistoryInfo> RebaseHistory(HistorySyncList list, HistoryInfo[] baseline,
+    private List<HistoryInfo> RebaseHistory(HistorySyncList list, HistoryIndexSnapshot baseline,
         List<HistoryInfo> pending, List<HistoryInfo> disk)
     {
-        Dictionary<string, HistoryInfo> original = baseline.DistinctBy(row => row.ID).ToDictionary(row => row.ID);
+        Dictionary<string, HistoryInfo> original = baseline.Values.DistinctBy(row => row.ID).ToDictionary(row => row.ID);
+        HashSet<HistoryInfo> originalLiveRows = new(baseline.LiveRows, ReferenceEqualityComparer.Instance);
         Dictionary<string, HistoryInfo> local = pending.DistinctBy(row => row.ID).ToDictionary(row => row.ID);
         Dictionary<string, HistoryInfo> published = disk.ToDictionary(row => row.ID);
         HashSet<string> changedIds = [];
@@ -120,7 +122,7 @@ public partial class HistoryService
         {
             HistoryInfo? before = original.GetValueOrDefault(id);
             HistoryInfo? after = local.GetValueOrDefault(id);
-            if (ReferenceEquals(before, after))
+            if (after is not null && originalLiveRows.Contains(after))
                 continue; // Content and view-state edits replace rows in the live list.
 
             HistoryInfo? onDisk = published.GetValueOrDefault(id);

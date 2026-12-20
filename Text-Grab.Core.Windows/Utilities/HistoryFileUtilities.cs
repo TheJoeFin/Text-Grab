@@ -306,14 +306,16 @@ public static class HistoryFileUtilities
     }
 
     internal static HistoryInfo[] SnapshotHistoryForWrite(List<HistoryInfo> history, int maxNumberToSave) =>
-        history.OrderBy(item => item.CaptureDateTime).TakeLast(maxNumberToSave).Select(item =>
-        {
-            HistoryInfo copy = item.ShallowCopy();
-            copy.ClearTransientImage();
-            copy.ManualTableColumnSeparators = item.ManualTableColumnSeparators?.ToList();
-            copy.ManualTableRowSeparators = item.ManualTableRowSeparators?.ToList();
-            return copy;
-        }).ToArray();
+        history.OrderBy(item => item.CaptureDateTime).TakeLast(maxNumberToSave).Select(CopyPersistedRow).ToArray();
+
+    internal static HistoryInfo CopyPersistedRow(HistoryInfo item)
+    {
+        HistoryInfo copy = item.ShallowCopy();
+        copy.ClearTransientImage();
+        copy.ManualTableColumnSeparators = item.ManualTableColumnSeparators?.ToList();
+        copy.ManualTableRowSeparators = item.ManualTableRowSeparators?.ToList();
+        return copy;
+    }
 
     /// <returns>The published snapshot's stamp, or null if it could not be saved.</returns>
     internal static async Task<HistoryFileStamp?> WriteHistorySnapshotAsync(
@@ -655,9 +657,9 @@ public static class HistoryFileUtilities
     }
 
     /// <summary>
-    /// Deletes old leftovers when their destination exists. Leftovers for missing text and image
-    /// indexes are retained for the loader, which checks all copies regardless of age. For other
-    /// destinations, the newest stale backup or parseable JSON temp is put back before cleanup.
+    /// Deletes old leftovers when their destination exists. Leftovers for missing indexes and the
+    /// sync journal are retained for their loaders, which check all copies regardless of age. For
+    /// other destinations, the newest stale backup or parseable JSON temp is put back before cleanup.
     /// </summary>
     /// <remarks>
     /// In the journal's folder only the journal's leftovers are touched: an unpackaged install's
@@ -704,7 +706,7 @@ public static class HistoryFileUtilities
         }
     }
 
-    private static IEnumerable<SafeFileLeftover> GetSafeFileLeftovers(string folder, string searchPattern) =>
+    internal static IEnumerable<SafeFileLeftover> GetSafeFileLeftovers(string folder, string searchPattern) =>
         Directory.EnumerateFiles(folder, searchPattern)
             .Select(path => (Path: path, Match: SafeFileLeftoverName.Match(Path.GetFileName(path))))
             .Where(file => file.Match.Success)
@@ -720,7 +722,9 @@ public static class HistoryFileUtilities
 
         if (!File.Exists(destination))
         {
-            if (IsHistoryIndex(Path.GetFileName(destination)))
+            string fileName = Path.GetFileName(destination);
+            if (IsHistoryIndex(fileName)
+                || string.Equals(fileName, HistorySyncJournalUtilities.FileName, StringComparison.OrdinalIgnoreCase))
                 return;
 
             restored = leftovers.Where(file => file.IsBackup).MaxBy(file => file.LastWriteTimeUtc);
@@ -768,7 +772,7 @@ public static class HistoryFileUtilities
         }
     }
 
-    private sealed record SafeFileLeftover(string Path, string DestinationName, bool IsBackup, DateTime LastWriteTimeUtc);
+    internal sealed record SafeFileLeftover(string Path, string DestinationName, bool IsBackup, DateTime LastWriteTimeUtc);
 
     #endregion Deleting artifacts
 

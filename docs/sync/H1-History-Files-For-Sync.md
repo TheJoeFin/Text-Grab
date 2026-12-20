@@ -148,7 +148,7 @@ This is a behavior change for the packaged path's timing; name it in your report
 - `*.tmp` files more than 1 hour old in the history folder;
 - `HistorySyncJournal.json.*.tmp` files more than 1 hour old in the journal's folder. Nothing else there, because the exe folder of an unpackaged install isn't ours alone.
 
-The sweep strips the `.{id}.tmp` or `.{id}.bak.tmp` suffix to identify the destination. It skips active writers and logs cleanup errors without failing the load. When the destination exists, it deletes only stale leftovers. When a text or image index is missing, it leaves the copies for the loader. For other missing destinations, the sweep still restores the newest stale backup or parseable JSON temp before cleaning up; if neither qualifies, it deletes the stale leftovers.
+The sweep strips the `.{id}.tmp` or `.{id}.bak.tmp` suffix to identify the destination. It skips active writers and logs cleanup errors without failing the load. When the destination exists, it deletes only stale leftovers. When a text or image index or the sync journal is missing, it leaves the copies for the corresponding loader. For other missing destinations, the sweep still restores the newest stale backup or parseable JSON temp before cleaning up; if neither qualifies, it deletes the stale leftovers.
 
 **Missing history indexes (LH-01).** `SafeFileWriter` holds a named lease per destination from temp creation through publication, including retries. The loader takes the same lease after a missing-file read and checks whether a writer has already published the index. If it is still missing, the loader examines matching leftovers regardless of age: it prefers the newest complete backup, then the newest temp that deserializes as a complete history list. It excludes leftovers that predate the Clear History journal timestamp. If it cannot acquire the lease or recover a blocked backup, the load fails without discarding the copies, and a later load can retry. Once the loader has restored the index or determined that no leftover is recoverable, it removes only abandoned leftovers older than one hour.
 
@@ -179,13 +179,14 @@ The sweep strips the `.{id}.tmp` or `.{id}.bak.tmp` suffix to identify the desti
 - `Utilities/HistorySyncJournalUtilities.cs` (`internal static`), with three methods:
   - `RecordDeletion(string id, string list)`
   - `RecordCleared()`
-  - `Load()`, for tests.
+  - `Load()`, to read the current journal, recovering it if missing.
 
 **Every write is a read-modify-write** under a named mutex `Local\TextGrabHistoryJournal-{hash}`. Copy the `WithRecentFilesLock` pattern: 10-second timeout, and treat `AbandonedMutexException` as acquired.
 - **The hash.** Add `internal static string HistoryFileUtilities.GetHistoryPathHash(string historyPath)`, which returns the same value `WithRecentFilesLock` computes. H2 uses it for the pipe name.
   - Test vector: `C:\Users\Test\AppData\Local\Packages\Example\LocalState\history` → `1AF553A680740D29B08FC3F141B08DE98CD839E1826888840D8DFCDC350DF691`.
   - Leave `WithRecentFilesLock` itself unchanged.
 - **Blocking.** Writes block the caller, with the same `Task.Run(...).GetAwaiter().GetResult()` style the history code already uses. The file is small.
+- **Missing journal (RH-11).** Reads and updates take the publication lease under the journal mutex after a missing-file read and recheck the destination. If it is still missing, they prefer the newest valid backup, then a valid temp, regardless of age. If I/O blocks recovery, an update fails without replacing the journal with an empty one.
 - **Pruning on every write:** drop entries older than 180 days, then keep only the newest 5,000.
 - **A journal that doesn't parse** is renamed `HistorySyncJournal.corrupt-<yyyyMMddHHmmss>.json`, and a new one is started. A deletion that gets lost this way is harmless: the hub treats it as a trim and keeps the item in its archive.
 - **`RecordCleared`** sets `clearedBefore` to now and empties `deleted`, since the marker covers them.

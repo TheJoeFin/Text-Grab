@@ -75,6 +75,75 @@ public sealed class HistorySyncJournalTests : IDisposable
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(JournalPath)!, "*.tmp"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RecordDeletion_RecoversTheFreshBackupBeforeWriting(bool hasStaleBackup)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        HistorySyncJournal previous = new(1, now.AddDays(-2),
+            [new("old-text", now.AddHours(-2), "text"), new("old-image", now.AddHours(-1), "image")]);
+        if (hasStaleBackup)
+        {
+            WriteLeftover("0123abcd.bak.tmp", JsonSerializer.Serialize(previous with { Deleted = [] }), now.AddHours(-3));
+        }
+        WriteLeftover("89abcdef.bak.tmp", JsonSerializer.Serialize(previous), now.AddMinutes(-5));
+        WriteLeftover("89abcdef.tmp", JsonSerializer.Serialize(HistorySyncJournal.Empty), now);
+        HistoryFileUtilities.DeleteStaleTempFiles();
+
+        Assert.True(HistorySyncJournalUtilities.RecordDeletion("new-deletion", "text"));
+
+        HistorySyncJournal published = Assert.IsType<HistorySyncJournal>(
+            JsonSerializer.Deserialize<HistorySyncJournal>(File.ReadAllText(JournalPath)));
+        Assert.Equal(previous.ClearedBefore, published.ClearedBefore);
+        Assert.Equal(previous.Deleted, published.Deleted.Take(2));
+        Assert.Equal("new-deletion", Assert.Single(published.Deleted.Skip(2)).Id);
+    }
+
+    [Fact]
+    public void Load_RecoversACompleteTempWhenNoBackupIsValid()
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        HistorySyncJournal previous = new(1, now.AddDays(-2), [new("old-text", now.AddHours(-1), "text")]);
+        string temp = WriteLeftover("0123abcd.tmp", JsonSerializer.Serialize(previous), now.AddMinutes(-2));
+        WriteLeftover("89abcdef.tmp", """{"version":1,"deleted":[null]}""", now.AddMinutes(-1));
+        WriteLeftover("89abcdef.bak.tmp", """{"version":1,"deleted":null}""", now);
+
+        HistorySyncJournal recovered = HistorySyncJournalUtilities.Load();
+
+        Assert.Equal(previous.ClearedBefore, recovered.ClearedBefore);
+        Assert.Equal(previous.Deleted, recovered.Deleted);
+        Assert.True(File.Exists(JournalPath));
+        Assert.False(File.Exists(temp));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RecordDeletion_LeavesTheCopiesIntactWhenRecoveryIsBlocked(bool leaseIsHeld)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        HistorySyncJournal previous = new(1, now.AddDays(-2), [new("old-text", now.AddHours(-1), "text")]);
+        string previousContents = JsonSerializer.Serialize(previous);
+        string backup = WriteLeftover("0123abcd.bak.tmp", previousContents, now.AddMinutes(-1));
+        string temp = WriteLeftover("0123abcd.tmp", JsonSerializer.Serialize(HistorySyncJournal.Empty), now);
+
+        using (IDisposable blocker = leaseIsHeld
+            ? Assert.IsAssignableFrom<IDisposable>(SafeFileWriter.TryAcquireDestinationLease(JournalPath))
+            : new FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.False(HistorySyncJournalUtilities.RecordDeletion("blocked", "text"));
+            Assert.False(File.Exists(JournalPath));
+            Assert.Equal(previousContents, File.ReadAllText(backup));
+            Assert.True(File.Exists(temp));
+        }
+
+        Assert.True(HistorySyncJournalUtilities.RecordDeletion("after-retry", "image"));
+        HistorySyncJournal published = HistorySyncJournalUtilities.Load();
+        Assert.Equal(previous.ClearedBefore, published.ClearedBefore);
+        Assert.Equal(["old-text", "after-retry"], published.Deleted.Select(entry => entry.Id));
+    }
+
     [Fact]
     public void RecordCleared_SetsClearedBefore_AndEmptiesTheDeletions()
     {
@@ -196,5 +265,14 @@ public sealed class HistorySyncJournalTests : IDisposable
     {
         Directory.CreateDirectory(Path.GetDirectoryName(JournalPath)!);
         File.WriteAllText(JournalPath, contents);
+    }
+
+    private string WriteLeftover(string suffix, string contents, DateTimeOffset modified)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(JournalPath)!);
+        string path = $"{JournalPath}.{suffix}";
+        File.WriteAllText(path, contents);
+        File.SetLastWriteTimeUtc(path, modified.UtcDateTime);
+        return path;
     }
 }

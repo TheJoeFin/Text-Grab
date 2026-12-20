@@ -65,11 +65,11 @@ internal static class HistorySyncJournalUtilities
     internal static bool RecordCleared() =>
         Update(journal => journal with { ClearedBefore = DateTimeOffset.UtcNow, Deleted = [] }, "record Clear History");
 
-    /// <summary>The journal on disk, or an empty one when there is none or it doesn't parse. For tests.</summary>
+    /// <summary>The journal on disk, recovering a missing file if possible, or empty when no journal can be parsed.</summary>
     internal static HistorySyncJournal Load()
     {
         string historyPath = Task.Run(FileUtilities.GetPathToHistory).GetAwaiter().GetResult();
-        return WithJournalLock(historyPath, () => Read(GetJournalPath()) ?? HistorySyncJournal.Empty);
+        return WithJournalLock(historyPath, () => ReadOrRecover(GetJournalPath()) ?? HistorySyncJournal.Empty);
     }
 
     /// <summary>Drops entries older than <see cref="MaxEntryAge"/>, then keeps the newest <see cref="MaxEntries"/>.</summary>
@@ -91,7 +91,7 @@ internal static class HistorySyncJournalUtilities
 
             return WithJournalLock(historyPath, () =>
             {
-                HistorySyncJournal journal = Read(journalPath) ?? SetAsideCorruptJournal(journalPath);
+                HistorySyncJournal journal = ReadOrRecover(journalPath) ?? SetAsideCorruptJournal(journalPath);
                 HistorySyncJournal updated = Prune(change(journal), DateTimeOffset.UtcNow) with
                 {
                     Version = HistorySyncJournal.CurrentVersion,
@@ -112,33 +112,80 @@ internal static class HistorySyncJournalUtilities
         }
     }
 
-    /// <summary>The journal at <paramref name="journalPath"/>: empty when missing, null when it doesn't parse.</summary>
-    private static HistorySyncJournal? Read(string journalPath)
+    private static HistorySyncJournal? ReadOrRecover(string journalPath)
     {
-        if (!File.Exists(journalPath))
-            return HistorySyncJournal.Empty;
+        if (!TryRead(journalPath, out HistorySyncJournal? journal))
+        {
+            using Mutex lease = Task.Run(() => SafeFileWriter.AcquireDestinationLeaseAsync(journalPath)).GetAwaiter().GetResult()
+                ?? throw new IOException($"Could not acquire the lease to recover the history sync journal '{journalPath}'.");
 
-        string json;
-        // Opened the way the sync hub opens it, so neither side blocks the other.
-        using (FileStream stream = new(journalPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        using (StreamReader reader = new(stream))
-            json = reader.ReadToEnd();
+            // A writer may have finished publishing after the first read missed the journal.
+            if (!TryRead(journalPath, out journal))
+                return RecoverMissingJournal(journalPath);
+        }
 
+        return journal is null ? null : journal with
+        {
+            Deleted = [.. (journal.Deleted ?? []).Where(entry => entry?.Id is not null && entry.List is not null)],
+        };
+    }
+
+    private static HistorySyncJournal RecoverMissingJournal(string journalPath)
+    {
+        HistoryFileUtilities.SafeFileLeftover[] candidates;
         try
         {
-            HistorySyncJournal? journal = JsonSerializer.Deserialize<HistorySyncJournal>(json, JournalJsonOptions);
-            if (journal is null)
-                return null;
+            candidates = [.. HistoryFileUtilities.GetSafeFileLeftovers(Path.GetDirectoryName(journalPath)!, $"{FileName}.*.tmp")
+                .Where(file => string.Equals(file.DestinationName, FileName, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(file => file.IsBackup)
+                .ThenByDescending(file => file.LastWriteTimeUtc)];
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return HistorySyncJournal.Empty;
+        }
 
-            return journal with
+        foreach (HistoryFileUtilities.SafeFileLeftover candidate in candidates)
+        {
+            if (!TryRead(candidate.Path, out HistorySyncJournal? journal))
+                continue;
+
+            if (journal is not { Version: HistorySyncJournal.CurrentVersion, Deleted: { } entries }
+                || entries.Any(entry => entry is null || string.IsNullOrWhiteSpace(entry.Id)
+                    || entry.At == default || entry.List is not (TextList or ImageList)))
             {
-                Deleted = [.. (journal.Deleted ?? []).Where(entry => entry?.Id is not null && entry.List is not null)],
-            };
+                Debug.WriteLine($"Ignoring incomplete history sync journal '{candidate.Path}'.");
+                continue;
+            }
+
+            File.Move(candidate.Path, journalPath);
+            return journal;
+        }
+
+        return HistorySyncJournal.Empty;
+    }
+
+    /// <summary>False for a missing file; true with a null journal for an invalid file.</summary>
+    private static bool TryRead(string journalPath, out HistorySyncJournal? journal)
+    {
+        try
+        {
+            // Opened the way the sync hub opens it, so neither side blocks the other.
+            using FileStream stream = new(journalPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using StreamReader reader = new(stream);
+            journal = JsonSerializer.Deserialize<HistorySyncJournal>(reader.ReadToEnd(), JournalJsonOptions);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            journal = null;
+            return false;
         }
         catch (JsonException)
         {
-            return null;
+            journal = null;
         }
+
+        return true;
     }
 
     /// <summary>Renames a journal that doesn't parse out of the way, and starts a new one.</summary>
