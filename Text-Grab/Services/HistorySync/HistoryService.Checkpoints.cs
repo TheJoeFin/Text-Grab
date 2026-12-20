@@ -107,29 +107,58 @@ public partial class HistoryService
     }
 
     /// <summary>
-    /// Remembers how the window looked (layout, calc pane, bottom bar) on the item it shows, without
-    /// making a new version of it. Does nothing when the item has changed since.
+    /// Remembers how the window looked (layout, calc pane, bottom bar, a spreadsheet's column widths, row
+    /// heights and wrapping) on the item it shows, without making a new version of it. Does nothing when
+    /// the item has changed since.
     /// </summary>
     internal void SaveViewState(EditorHistoryBinding binding, HistoryInfo snapshot)
     {
         if (_disposed || !DefaultSettings.UseHistory
             || GetTextHistoryById(binding.Id) is not HistoryInfo row
-            || HistoryRowVersion.Of(row) != binding.Base
-            || (row.LayoutId == snapshot.LayoutId
-                && row.HasCalcPaneOpen == snapshot.HasCalcPaneOpen
-                && row.CalcPaneWidth == snapshot.CalcPaneWidth
-                && row.BottomBarFileExtension == snapshot.BottomBarFileExtension))
+            || HistoryRowVersion.Of(row) != binding.Base)
+        {
+            return;
+        }
+
+        string? reformattedTable = ReformattedTable(row, snapshot);
+        if (reformattedTable is null
+            && row.LayoutId == snapshot.LayoutId
+            && row.HasCalcPaneOpen == snapshot.HasCalcPaneOpen
+            && row.CalcPaneWidth == snapshot.CalcPaneWidth
+            && row.BottomBarFileExtension == snapshot.BottomBarFileExtension)
         {
             return;
         }
 
         HistoryInfo updated = row.ShallowCopy();
+        updated.EditTextTableDocumentJson = reformattedTable ?? row.EditTextTableDocumentJson;
         updated.LayoutId = snapshot.LayoutId;
         updated.HasCalcPaneOpen = snapshot.HasCalcPaneOpen;
         updated.CalcPaneWidth = snapshot.CalcPaneWidth;
         updated.BottomBarFileExtension = snapshot.BottomBarFileExtension;
         HistoryTextOnly[HistoryTextOnly.IndexOf(row)] = updated;
         MarkHistoryDirty();
+    }
+
+    /// <summary>
+    /// The spreadsheet table of <paramref name="row"/> with the formatting of <paramref name="snapshot"/>'s,
+    /// or null when it looks like that already.
+    /// </summary>
+    private static string? ReformattedTable(HistoryInfo row, HistoryInfo snapshot)
+    {
+        if (row.EditorMode != EtwEditorMode.Spreadsheet || snapshot.EditorMode != EtwEditorMode.Spreadsheet
+            || EditTextTableDocument.TryDeserialize(snapshot.EditTextTableDocumentJson) is not EditTextTableDocument shown)
+        {
+            return null;
+        }
+
+        EditTextTableDocument table = EditTextTableDocument.TryDeserialize(row.EditTextTableDocumentJson)
+            ?? EditTextTableDocument.CreateFromText(row.TextContent);
+        if (table.HasSameViewFormatting(shown))
+            return null;
+
+        table.ApplyViewMetricsFrom(shown);
+        return table.SerializeToJson();
     }
 
     private HistoryInfo? FindTextItem(string id) =>

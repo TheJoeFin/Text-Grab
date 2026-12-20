@@ -118,11 +118,14 @@ public partial class HistoryServiceTests
     }
 
     /// <summary>
-    /// The Markdown editor writes hard line breaks its own way. Opening and closing such an item must not
-    /// make a new version of it, and neither may the checks on the way.
+    /// The Markdown editor writes hard line breaks its own way, and the spreadsheet quotes cells and ends
+    /// rows its own way. Opening and closing such an item must not make a new version of it, and neither may
+    /// the checks on the way.
     /// </summary>
     [WpfTheory]
     [InlineData("one\r\ntwo\r\n\r\n* a\r\n* b", EtwEditorMode.Markdown)]
+    [InlineData("Part\tQty\r\nBolt\t1", EtwEditorMode.Spreadsheet)]
+    [InlineData("\"Part\",Qty\nBolt,\"1\"\nNut\n", EtwEditorMode.Spreadsheet)]
     [InlineData("var x = 1;", EtwEditorMode.Code)]
     [InlineData("plain", EtwEditorMode.Text)]
     public void AnItemOpenedAndClosed_KeepsItsVersion(string text, EtwEditorMode mode)
@@ -522,20 +525,19 @@ public partial class HistoryServiceTests
     }
 
     /// <summary>
-    /// Another Text Grab process, a spreadsheet and an open file all keep the save they always had, on
-    /// close only: no autosave, no refresh, and the item replaced as it was.
+    /// With another Text Grab process, an item keeps the save it always had, on close only: no autosave, no
+    /// refresh, and the item replaced as it was.
     /// </summary>
     [WpfTheory]
-    [InlineData("other process")]
-    [InlineData("spreadsheet")]
-    public void WhereItDoesNotApply_SavingIsAsItWas(string why)
+    [InlineData(EtwEditorMode.Text)]
+    [InlineData(EtwEditorMode.Spreadsheet)]
+    public void WithAnotherProcess_SavingIsAsItWas(EtwEditorMode mode)
     {
-        using OpenEditor editor = new($"legacy-{why.Replace(' ', '-')}");
-        editor.IsAlone = why != "other process";
-        HistoryInfo item = editor.Add("a\tb", why == "spreadsheet" ? EtwEditorMode.Spreadsheet : EtwEditorMode.Text);
+        using OpenEditor editor = new($"legacy-{mode}");
+        editor.IsAlone = false;
+        HistoryInfo item = editor.Add("a\tb", mode);
         EditTextWindow window = editor.Open(item);
-        if (why == "other process")
-            RawTextBox(window).Text = "C";
+        RawTextBox(window).Text = "C";
 
         editor.Advance(30);
         Assert.Same(item, Assert.Single(editor.Rows));
@@ -761,6 +763,16 @@ public partial class HistoryServiceTests
         {
             HistoryInfo row = SyncTextItem(Guid.NewGuid().ToString(), text);
             row.EditorMode = mode;
+            Assert.True(Service.ApplyExternalUpsert(row, HistorySyncList.Text, null, null).Ok);
+            return row;
+        }
+
+        /// <summary>A spreadsheet item as a window saves it, with its table. The width is the first column's.</summary>
+        public HistoryInfo AddSheet(string text, double? columnWidth = null)
+        {
+            EditTextTableDocument table = EditTextTableDocument.CreateFromText(text);
+            table.SetColumnWidth(0, columnWidth);
+            HistoryInfo row = SyncTableItem(Guid.NewGuid().ToString(), text, table.SerializeToJson());
             Assert.True(Service.ApplyExternalUpsert(row, HistorySyncList.Text, null, null).Ok);
             return row;
         }

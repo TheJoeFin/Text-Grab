@@ -21,8 +21,9 @@ namespace Text_Grab;
 /// </summary>
 /// <remarks>
 /// <see cref="EditorHistoryBinding"/> holds what the window knows, <see cref="HistoryCheckpointPlanner"/>
-/// decides, and <see cref="HistoryService.SaveCheckpoint"/> saves. Windows with a file open, spreadsheet
-/// items, and history shared with another Text Grab process keep saving as they did before, on close.
+/// decides, and <see cref="HistoryService.SaveCheckpoint"/> saves. Windows with a file open, and history
+/// shared with another Text Grab process, keep saving as they did before, on close. A spreadsheet shows
+/// a phone's version like the other modes, but is saved only on close.
 /// </remarks>
 public partial class EditTextWindow
 {
@@ -52,9 +53,6 @@ public partial class EditTextWindow
     private ITimer? historyRefreshRetryTimer;
     private int historyAutosaveVersion;
     private bool isHistoryRefreshQueued;
-
-    // A spreadsheet item, shown as a spreadsheet, is saved as it always was.
-    private bool isSpreadsheetHistoryItem;
 
     // Set while the editor is being given a version from history, which is not an edit.
     private bool isShowingHistoryVersion;
@@ -124,7 +122,6 @@ public partial class EditTextWindow
     /// <summary>The window now shows <paramref name="history"/>, as it is.</summary>
     private void BindToHistoryItem(HistoryInfo history)
     {
-        isSpreadsheetHistoryItem = history.EditorMode == EtwEditorMode.Spreadsheet;
         historyBinding.Bind(history, HistoryContentHash.Of(history));
         ResetHistoryEditorBaseline();
         CancelHistoryAutosave();
@@ -134,7 +131,6 @@ public partial class EditTextWindow
     /// <summary>The window shows another document, which is not the history item.</summary>
     private void UnbindFromHistory()
     {
-        isSpreadsheetHistoryItem = false;
         historyBinding.Unbind();
         CancelHistoryAutosave();
         HideHistoryNotice();
@@ -149,11 +145,15 @@ public partial class EditTextWindow
         if (historyBinding.Base is null || historyBinding.HasChangedSinceBase)
             return;
 
-        // The Markdown editor can write the same document another way than it was saved.
-        string? text = editorMode == EtwEditorMode.Markdown && markdownOffsetMapSourceText is not null
-            ? MarkdownFlowDocumentUtilities.SerializeToMarkdown(MarkdownEditorControl.Document, preserveLiteralMarkdown: true)
-            : Session.Text;
-        historyBinding.SetEditorBaseline(HistoryContentHash.Of(text, editorMode, CodeLanguageToSave(), HistoryTableJson()));
+        // The Markdown editor and the spreadsheet can write the same document another way than it was saved.
+        string? text = editorMode switch
+        {
+            EtwEditorMode.Markdown when markdownOffsetMapSourceText is not null =>
+                MarkdownFlowDocumentUtilities.SerializeToMarkdown(MarkdownEditorControl.Document, preserveLiteralMarkdown: true),
+            EtwEditorMode.Spreadsheet when tableDocument is not null => tableDocument.SerializeToText(),
+            _ => Session.Text,
+        };
+        historyBinding.SetEditorBaseline(HistoryContentHash.Of(text, editorMode, CodeLanguageToSave()));
     }
 
     #endregion Lifetime
@@ -177,8 +177,7 @@ public partial class EditTextWindow
             return false;
 
         return historyBinding.Base is not null
-            ? editorMode != EtwEditorMode.Spreadsheet || !isSpreadsheetHistoryItem
-            : editorMode != EtwEditorMode.Spreadsheet && IsHistoryAutosaveOn;
+            || (editorMode != EtwEditorMode.Spreadsheet && IsHistoryAutosaveOn);
     }
 
     /// <summary>An edit is half made, or the document is half loaded, so it must not be saved or replaced.</summary>
@@ -186,8 +185,22 @@ public partial class EditTextWindow
         isComposingText
         || isLoadingOpenedFile
         || isApplyingMarkdownDocument
+        || (editorMode == EtwEditorMode.Spreadsheet && activeSpreadsheetCellEditor is not null)
         || LoadingStack.Visibility == Visibility.Visible
         || CodeEditorControl.Document.IsInUpdate;
+
+    /// <summary>
+    /// Copies the grid into the text. Changing a cell doesn't do that by itself, so until then the window
+    /// looks unedited. Ends the edit of a cell.
+    /// </summary>
+    private void CopySpreadsheetEditsIntoText()
+    {
+        if (editorMode != EtwEditorMode.Spreadsheet)
+            return;
+
+        CommitSpreadsheetEditsAndCapturePendingHistory();
+        SyncSpreadsheetDocumentFromTable();
+    }
 
     /// <summary>Called by the text box's TextChanged, in every mode.</summary>
     private void NoteHistoryTextChanged()
@@ -250,8 +263,7 @@ public partial class EditTextWindow
     private HistoryCheckpointAction? SaveHistoryCheckpoint()
     {
         CancelHistoryAutosave();
-        if (editorMode == EtwEditorMode.Spreadsheet)
-            SyncSpreadsheetDocumentFromTable();
+        CopySpreadsheetEditsIntoText();
 
         string itemId = historyBinding.Id;
         HistoryCheckpointAction? action = CurrentHistoryService.SaveCheckpoint(historyBinding, CreateHistoryItem());
@@ -267,9 +279,11 @@ public partial class EditTextWindow
     /// <summary>The closing window's save, when no file is open in it.</summary>
     private void SaveHistoryCheckpointOnClose()
     {
-        // A cleared window only clears its item when autosave is on, which would have done it already.
+        CopySpreadsheetEditsIntoText();
+
+        // A cleared window only clears its item when it autosaves, which would have done it already.
         // Otherwise closing it leaves the item alone, as it always has.
-        if (string.IsNullOrWhiteSpace(Session.Text) && (historyBinding.Base is null || !IsHistoryAutosaveOn))
+        if (string.IsNullOrWhiteSpace(Session.Text) && (historyBinding.Base is null || !CanAutosaveToHistory))
             return;
 
         if (SaveHistoryCheckpoint() == HistoryCheckpointAction.Unchanged)
@@ -277,10 +291,7 @@ public partial class EditTextWindow
     }
 
     private string GetHistoryContentHash() =>
-        HistoryContentHash.Of(Session.Text, editorMode, CodeLanguageToSave(), HistoryTableJson());
-
-    private string? HistoryTableJson() =>
-        editorMode == EtwEditorMode.Spreadsheet ? tableDocument?.SerializeToJson() : null;
+        HistoryContentHash.Of(Session.Text, editorMode, CodeLanguageToSave());
 
     private void History_TextInputStart(object sender, TextCompositionEventArgs e) => isComposingText = true;
 
@@ -341,7 +352,6 @@ public partial class EditTextWindow
         if (_isClosed || observedHistoryService is not HistoryService service
             || historyBinding.Base is null || historyBinding.IsDetached
             || !string.IsNullOrEmpty(OpenedFilePath)
-            || editorMode == EtwEditorMode.Spreadsheet
             || !DefaultSettings.UseHistory)
         {
             return;
@@ -362,6 +372,10 @@ public partial class EditTextWindow
         HistoryInfo? row = service.GetTextHistoryById(historyBinding.Id);
         HistoryInfo? copy = service.GetTextHistoryById(historyBinding.ReservedCopyId ?? string.Empty);
         string itemId = historyBinding.Id;
+
+        // Before the plan, or a cell the user changed would be replaced as if it weren't an edit.
+        if (row is not null && HistoryRowVersion.Of(row) != historyBinding.Base)
+            CopySpreadsheetEditsIntoText();
 
         switch (HistoryCheckpointPlanner.PlanRefresh(historyBinding, row, copy, GetHistoryContentHash))
         {
@@ -405,12 +419,20 @@ public partial class EditTextWindow
         isShowingHistoryVersion = true;
         try
         {
-            if (editorMode == EtwEditorMode.Markdown)
-                ReplaceMarkdownKeepingCaret(row.TextContent);
+            if (editorMode == EtwEditorMode.Spreadsheet)
+            {
+                ReplaceSpreadsheetKeepingSelection(row);
+            }
             else
-                ReplaceTextKeepingSelection(row.TextContent);
+            {
+                if (editorMode == EtwEditorMode.Markdown)
+                    ReplaceMarkdownKeepingCaret(row.TextContent);
+                else
+                    ReplaceTextKeepingSelection(row.TextContent);
 
-            tableDocument = EditTextTableDocument.TryDeserialize(row.EditTextTableDocumentJson);
+                tableDocument = EditTextTableDocument.TryDeserialize(row.EditTextTableDocumentJson);
+            }
+
             RestoreCodeLanguage(row);
             BindToHistoryItem(row);
         }
@@ -463,6 +485,28 @@ public partial class EditTextWindow
 
         string RenderedText() =>
             new TextRange(MarkdownEditorControl.Document.ContentStart, MarkdownEditorControl.Document.ContentEnd).Text;
+    }
+
+    /// <summary>
+    /// Shows the cells of <paramref name="row"/> as one undoable change. The column widths, row heights and
+    /// wrapping stay as this window has them, by position.
+    /// </summary>
+    private void ReplaceSpreadsheetKeepingSelection(HistoryInfo row)
+    {
+        SpreadsheetUndoState? before = CreateCurrentSpreadsheetUndoState();
+        EditTextTableDocument newer = EditTextTableDocument.TryDeserialize(row.EditTextTableDocumentJson)
+            ?? EditTextTableDocument.CreateFromText(row.TextContent);
+
+        // The grid never gets smaller, so what is selected is still there.
+        newer.MinimumRowCount = Math.Max(newer.MinimumRowCount, spreadsheetTable.Rows.Count);
+        newer.MinimumColumnCount = Math.Max(newer.MinimumColumnCount, spreadsheetTable.Columns.Count);
+        if (tableDocument is not null)
+            newer.ApplyViewMetricsFrom(tableDocument);
+
+        tableDocument = newer;
+        ShowSpreadsheetDocumentInPlace();
+        SessionImpl.SetTextFromEditor(EtwEditorMode.Spreadsheet, row.TextContent);
+        RecordSpreadsheetUndoChange(before, CreateCurrentSpreadsheetUndoState());
     }
 
     /// <summary>Where <paramref name="offset"/> is after <paramref name="edit"/>.</summary>
@@ -533,6 +577,7 @@ public partial class EditTextWindow
     {
         HistoryService service = CurrentHistoryService;
         string itemId = historyNoticeItemId;
+        CopySpreadsheetEditsIntoText();
 
         if (!string.IsNullOrWhiteSpace(Session.Text))
         {
@@ -557,6 +602,7 @@ public partial class EditTextWindow
     /// <summary>Puts the text of a deleted item back into history, as another item.</summary>
     internal void SaveAsNewHistoryItem()
     {
+        CopySpreadsheetEditsIntoText();
         if (string.IsNullOrWhiteSpace(Session.Text))
             return;
 

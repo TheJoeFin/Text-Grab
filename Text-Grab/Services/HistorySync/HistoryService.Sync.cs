@@ -77,7 +77,6 @@ public partial class HistoryService : IHistorySyncTarget
 
         item.ImageContent = null;
 
-        // Before the checkpoint marker is judged below: a spreadsheet's table is part of its content.
         MatchTableToText(item, existing);
         item.SyncDraft = list == HistorySyncList.Text ? HistoryCheckpointPlanner.DraftToKeep(item, existing) : null;
         HistoryFileUtilities.NormalizeHistoryCompatibilityData(item);
