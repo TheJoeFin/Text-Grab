@@ -393,17 +393,21 @@ public static class HistoryFileUtilities
 
     #region Word border sidecar files
 
+    /// <returns>Whether a successful sidecar migration changed what belongs in the index.</returns>
     internal static bool EnsureWordBorderSidecarFiles(IEnumerable<HistoryInfo> historyItems)
     {
-        bool migratedAnyWordBorderData = false;
+        bool indexChanged = false;
 
         foreach (HistoryInfo historyItem in historyItems)
         {
-            if (PersistWordBorderData(historyItem))
-                migratedAnyWordBorderData = true;
+            string? fileName = historyItem.WordBorderInfoFileName;
+            string? inlineJson = historyItem.WordBorderInfoJson;
+            if (PersistWordBorderData(historyItem)
+                && (fileName != historyItem.WordBorderInfoFileName || inlineJson != historyItem.WordBorderInfoJson))
+                indexChanged = true;
         }
 
-        return migratedAnyWordBorderData;
+        return indexChanged;
     }
 
     internal static void PersistWordBorderData(IEnumerable<HistoryInfo> historyItems)

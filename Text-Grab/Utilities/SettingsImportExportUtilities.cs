@@ -350,13 +350,15 @@ public static class SettingsImportExportUtilities
         // Copy history JSON files
         string textOnlySource = Path.Combine(tempDir, HistoryTextOnlyFileName);
         string withImageSource = Path.Combine(tempDir, HistoryWithImageFileName);
+        bool textReplacedOnDisk = File.Exists(textOnlySource);
+        bool imageReplacedOnDisk = File.Exists(withImageSource);
 
-        if (File.Exists(textOnlySource))
+        if (textReplacedOnDisk)
         {
             File.Copy(textOnlySource, Path.Combine(historyBasePath, HistoryTextOnlyFileName), true);
         }
 
-        if (File.Exists(withImageSource))
+        if (imageReplacedOnDisk)
         {
             File.Copy(withImageSource, Path.Combine(historyBasePath, HistoryWithImageFileName), true);
         }
@@ -375,7 +377,7 @@ public static class SettingsImportExportUtilities
         }
 
         // Reload history in the service
-        await Singleton<HistoryService>.Instance.LoadHistories();
+        await Singleton<HistoryService>.Instance.LoadHistories(textReplacedOnDisk, imageReplacedOnDisk);
     }
 
     private static string ConvertToPascalCase(string camelCase)

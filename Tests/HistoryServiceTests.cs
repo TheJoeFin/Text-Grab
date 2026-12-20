@@ -160,7 +160,7 @@ public partial class HistoryServiceTests
             service.RecordRecentFile(@"C:\documents\notes.txt", OpenContentKind.TextFile);
             service.RecordRecentFile(@"C:\documents\readme.md", OpenContentKind.TextFile);
             service.RecordRecentFile(@"C:\DOCUMENTS\NOTES.TXT", OpenContentKind.TextFile);
-            SetPrivateField(service, "_hasPendingWrite", true);
+            SetPrivateField(service, "_imageHistoryDirty", true);
             service.WriteHistory();
 
             List<HistoryInfo> recent = service.GetRecentFiles();
@@ -362,7 +362,13 @@ public partial class HistoryServiceTests
             string savedWordBorderJson = await FileUtilities.GetTextFileAsync(sidecarFileName, FileStorageKind.WithHistory);
             Assert.Equal(inlineWordBorderJson, savedWordBorderJson);
 
+            string historyPath = Path.Combine(profile.HistoryDirectory, historyFileName);
+            File.AppendAllText(historyPath, Environment.NewLine);
+            string beforeReload = File.ReadAllText(historyPath);
             HistoryInfo reloadedItem = Assert.Single(historyService.GetRecentGrabs());
+            historyService.FlushPendingWrites();
+            Assert.Equal(beforeReload, File.ReadAllText(historyPath));
+
             Assert.Equal([44d], reloadedItem.ManualTableColumnSeparators);
             Assert.Equal([18d], reloadedItem.ManualTableRowSeparators);
 
@@ -565,7 +571,7 @@ public partial class HistoryServiceTests
                 }
             });
             SetPrivateField(historyService, "_textHistoryLoaded", true);
-            SetPrivateField(historyService, "_hasPendingWrite", true);
+            SetPrivateField(historyService, "_textHistoryDirty", true);
 
             historyService.WriteHistory();
             historyService.ReleaseLoadedHistories();
@@ -712,7 +718,8 @@ public partial class HistoryServiceTests
         SetPrivateField(service, "_textHistoryLoaded", true);
         SetPrivateField(service, "HistoryWithImage", grabs);
         SetPrivateField(service, "_imageHistoryLoaded", true);
-        SetPrivateField(service, "_hasPendingWrite", true);
+        SetPrivateField(service, "_textHistoryDirty", true);
+        SetPrivateField(service, "_imageHistoryDirty", true);
 
         service.WriteHistory();
         service.ReleaseLoadedHistories();
@@ -813,7 +820,10 @@ public partial class HistoryServiceTests
         DateTimeOffset before = DateTimeOffset.UtcNow;
 
         using HistoryService service = new();
+        SaveLocalHistoryItem(service, HistorySyncList.Text, "pending text");
+        SaveLocalHistoryItem(service, HistorySyncList.Image, "pending grab");
         service.DeleteHistory();
+        service.FlushPendingWrites();
 
         Assert.False(Directory.Exists(profile.HistoryDirectory));
         Assert.Equal(Path.Combine(profile.DataDirectory, "HistorySyncJournal.json"), HistorySyncJournalUtilities.GetJournalPath());
@@ -821,6 +831,142 @@ public partial class HistoryServiceTests
         Assert.NotNull(journal.ClearedBefore);
         Assert.InRange(journal.ClearedBefore.Value, before, DateTimeOffset.UtcNow);
         Assert.Empty(journal.Deleted);
+    }
+
+    [WpfTheory]
+    [InlineData(HistorySyncList.Image, false)]
+    [InlineData(HistorySyncList.Text, false)]
+    [InlineData(HistorySyncList.Image, true)]
+    [InlineData(HistorySyncList.Text, true)]
+    public void WriteHistory_RetryDoesNotOverwriteTheOtherIndex(HistorySyncList lockedList, bool bothDirty)
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("retry-other-index");
+        const string emptyIndex = "[ ]";
+        string textPath = WriteHistoryFile(profile, "HistoryTextOnly.json", "[ ]"u8.ToArray());
+        string imagePath = WriteHistoryFile(profile, "HistoryWithImage.json", "[ ]"u8.ToArray());
+        bool textLocked = lockedList == HistorySyncList.Text;
+        string lockedPath = textLocked ? textPath : imagePath;
+        string unlockedPath = textLocked ? imagePath : textPath;
+        HistorySyncList unlockedList = textLocked ? HistorySyncList.Image : HistorySyncList.Text;
+
+        using HistoryService first = new();
+        Assert.Empty(first.GetEditWindows());
+        Assert.Empty(first.GetRecentGrabs());
+        first.FlushPendingWrites();
+        Assert.Equal(emptyIndex, File.ReadAllText(textPath));
+        Assert.Equal(emptyIndex, File.ReadAllText(imagePath));
+
+        List<long> textWrites = [];
+        first.TextHistoryWritten += textWrites.Add;
+        string beforeOtherSave;
+        using (new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            SaveLocalHistoryItem(first, lockedList, "pending in first instance");
+            if (bothDirty)
+                SaveLocalHistoryItem(first, unlockedList, "saved by first instance");
+
+            first.FlushPendingWrites();
+            beforeOtherSave = File.ReadAllText(unlockedPath);
+
+            using HistoryService second = new();
+            SaveLocalHistoryItem(second, unlockedList, "saved by second instance");
+            second.FlushPendingWrites();
+            Assert.Contains("saved by second instance", File.ReadAllText(unlockedPath));
+        }
+
+        first.FlushPendingWrites();
+
+        using HistoryService reopened = new();
+        List<HistoryInfo> lockedItems = textLocked ? reopened.GetEditWindows() : reopened.GetRecentGrabs();
+        List<HistoryInfo> unlockedItems = textLocked ? reopened.GetRecentGrabs() : reopened.GetEditWindows();
+        Assert.Equal("pending in first instance", Assert.Single(lockedItems).TextContent);
+        Assert.Contains(unlockedItems, item => item.TextContent == "saved by second instance");
+        if (bothDirty)
+        {
+            Assert.Contains("saved by first instance", beforeOtherSave);
+            Assert.Contains(unlockedItems, item => item.TextContent == "saved by first instance");
+        }
+        else
+        {
+            Assert.Equal(emptyIndex, beforeOtherSave);
+        }
+
+        Assert.Equal(textLocked || bothDirty ? 1 : 0, textWrites.Count);
+    }
+
+    [WpfFact]
+    public void ReleaseLoadedHistories_KeepsThePendingListWhenTheFlushFails()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("release-pending");
+        string path = WriteHistoryFile(profile, "HistoryTextOnly.json", "[]"u8.ToArray());
+        using HistoryService service = new();
+        SaveLocalHistoryItem(service, HistorySyncList.Text, "pending through cache release");
+
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            service.ReleaseLoadedHistories();
+
+        service.FlushPendingWrites();
+
+        using HistoryService reopened = new();
+        Assert.Equal("pending through cache release", reopened.GetLastTextHistory());
+    }
+
+    [WpfFact]
+    public async Task LoadHistories_OnlyRewritesTheImportedIndexThatNeedsNormalization()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("reload-index");
+        using HistoryService service = new();
+        SaveLocalHistoryItem(service, HistorySyncList.Image, "before import");
+        WriteHistoryFile(profile, "HistoryTextOnly.json", """[{"ID":"","TextContent":"imported text","SourceMode":"EditText"}]"""u8.ToArray());
+        string imagePath = WriteHistoryFile(profile, "HistoryWithImage.json", "[ ]"u8.ToArray());
+
+        await service.LoadHistories(textReplacedOnDisk: true, imageReplacedOnDisk: true);
+        service.FlushPendingWrites();
+
+        JsonElement text = Assert.Single(ReadHistoryFile(profile, "HistoryTextOnly.json"));
+        Assert.False(string.IsNullOrWhiteSpace(text.GetProperty("ID").GetString()));
+        Assert.Equal("imported text", text.GetProperty("TextContent").GetString());
+        Assert.Equal("[ ]", File.ReadAllText(imagePath));
+    }
+
+    [WpfFact]
+    public async Task LoadHistories_KeepsPendingChangesToAnIndexThatWasNotImported()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("reload-pending");
+        string imagePath = WriteHistoryFile(profile, "HistoryWithImage.json", "[]"u8.ToArray());
+        using HistoryService service = new();
+        SaveLocalHistoryItem(service, HistorySyncList.Image, "pending grab");
+        SaveLocalHistoryItem(service, HistorySyncList.Text, "replaced by import");
+
+        using (new FileStream(imagePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            service.FlushPendingWrites();
+            WriteHistoryFile(profile, "HistoryTextOnly.json", "[ ]"u8.ToArray());
+            await service.LoadHistories(textReplacedOnDisk: true);
+        }
+
+        service.FlushPendingWrites();
+        using HistoryService reopened = new();
+        Assert.Equal("pending grab", Assert.Single(reopened.GetRecentGrabs()).TextContent);
+        Assert.Empty(reopened.GetEditWindows());
+    }
+
+    private static void SaveLocalHistoryItem(HistoryService service, HistorySyncList list, string text)
+    {
+        if (list == HistorySyncList.Text)
+        {
+            EditTextWindow window = new();
+            window.Session.Text = text;
+            service.SaveToHistory(window);
+        }
+        else
+        {
+            using Bitmap bitmap = new(1, 1);
+            HistoryInfo item = ImageItem(Guid.NewGuid().ToString(), string.Empty);
+            item.TextContent = text;
+            item.ImageContent = bitmap;
+            service.SaveToHistory(item);
+        }
     }
 
     /// <summary>
@@ -838,19 +984,19 @@ public partial class HistoryServiceTests
         using HistoryService service = new();
         SetPrivateField(service, "HistoryTextOnly", new List<HistoryInfo> { TextItem("pending", "pending text") });
         SetPrivateField(service, "_textHistoryLoaded", true);
-        SetPrivateField(service, "_hasPendingWrite", true);
+        SetPrivateField(service, "_textHistoryDirty", true);
         DispatcherTimer saveTimer = GetPrivateField<DispatcherTimer>(service, "saveTimer");
 
         using (new FileStream(historyFile, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             service.WriteHistory();
 
-            Assert.True(GetPrivateField<bool>(service, "_hasPendingWrite"));
+            Assert.True(GetPrivateField<bool>(service, "_textHistoryDirty"));
             Assert.True(saveTimer.IsEnabled);
         }
 
         Assert.Equal("[]", File.ReadAllText(historyFile));
-        Assert.True(PumpDispatcherUntil(() => !GetPrivateField<bool>(service, "_hasPendingWrite"), TimeSpan.FromSeconds(10)));
+        Assert.True(PumpDispatcherUntil(() => !GetPrivateField<bool>(service, "_textHistoryDirty"), TimeSpan.FromSeconds(10)));
         Assert.Contains("pending text", File.ReadAllText(historyFile));
         Assert.Empty(Directory.GetFiles(profile.HistoryDirectory, "*.tmp"));
     }
@@ -866,7 +1012,7 @@ public partial class HistoryServiceTests
         using HistoryService service = new();
         SetPrivateField(service, "HistoryTextOnly", new List<HistoryInfo> { TextItem("pending", "pending text") });
         SetPrivateField(service, "_textHistoryLoaded", true);
-        SetPrivateField(service, "_hasPendingWrite", true);
+        SetPrivateField(service, "_textHistoryDirty", true);
         DispatcherTimer saveTimer = GetPrivateField<DispatcherTimer>(service, "saveTimer");
 
         using (new FileStream(historyFile, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -880,15 +1026,15 @@ public partial class HistoryServiceTests
 
             TickSaveTimer(service);
             Assert.False(saveTimer.IsEnabled);
-            Assert.True(GetPrivateField<bool>(service, "_hasPendingWrite"));
+            Assert.True(GetPrivateField<bool>(service, "_textHistoryDirty"));
         }
 
         // The next change starts the timer again, and a save that works clears the count.
-        service.RemoveTextHistoryItem(TextItem("not-in-history", "not in history"));
+        SaveLocalHistoryItem(service, HistorySyncList.Text, "another text");
         Assert.True(saveTimer.IsEnabled);
         service.WriteHistory();
 
-        Assert.False(GetPrivateField<bool>(service, "_hasPendingWrite"));
+        Assert.False(GetPrivateField<bool>(service, "_textHistoryDirty"));
         Assert.Equal(0, GetPrivateField<int>(service, "_consecutiveFailedWrites"));
         Assert.Contains("pending text", File.ReadAllText(historyFile));
     }

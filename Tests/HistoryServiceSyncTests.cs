@@ -303,7 +303,7 @@ public partial class HistoryServiceTests
         Assert.Equal(SyncId, saved.GetProperty("ID").GetString());
         Assert.Equal("1907", saved.GetProperty("SyncRevision").GetString());
         Assert.Equal("2026-12-16T21:41:07.5512345+00:00", saved.GetProperty("CaptureDateTime").GetString());
-        Assert.False(GetPrivateField<bool>(service, "_hasPendingWrite"));
+        Assert.False(GetPrivateField<bool>(service, "_textHistoryDirty"));
     }
 
     [WpfFact]
