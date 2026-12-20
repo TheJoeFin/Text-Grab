@@ -297,6 +297,52 @@ public partial class HistoryServiceTests
         Assert.Equal(2, editor.Rows.Count);
     }
 
+    [WpfTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OpeningAGrabWithATextCopy_KeepsTheGrabTextAndSavesUnderANewId(bool reuseWindow)
+    {
+        using OpenEditor editor = new("grab-with-text-copy", autosave: false);
+        HistoryInfo textCopy = editor.Add("edited copy");
+        HistoryInfo grab = ImageItem(textCopy.ID, "grab.bmp");
+        grab.TextContent = "original grab";
+        grab.BottomBarFileExtension = ".log";
+        Assert.True(editor.Service.ApplyExternalUpsert(grab, HistorySyncList.Image, null, grab.ImagePath).Ok);
+
+        EditTextWindow window;
+        if (reuseWindow)
+        {
+            window = editor.Open(textCopy);
+            textCopy = editor.PhoneEdits(textCopy, "latest text copy"); // Queue a refresh before changing documents.
+            window.ShowHistoryItem(grab);
+        }
+        else
+        {
+            window = editor.Open(grab);
+        }
+
+        DoEvents();
+        Assert.Equal("original grab", RawText(window));
+
+        RawTextBox(window).AppendText(" with a new edit");
+        window.SaveWindowTextToHistoryIfNeeded();
+        editor.Service.FlushPendingWrites();
+
+        using HistoryService reload = new();
+        AssertSameVersion(textCopy, Assert.IsType<HistoryInfo>(reload.GetTextHistoryById(textCopy.ID)));
+        HistoryInfo saved = Assert.Single(reload.GetEditWindows(), row => row.ID != grab.ID);
+        Assert.Equal("original grab with a new edit", saved.TextContent);
+        Assert.Equal(".log", saved.BottomBarFileExtension);
+        HistoryInfo reloadedGrab = Assert.IsType<HistoryInfo>(reload.GetImageHistoryById(grab.ID));
+        AssertSameVersion(grab, reloadedGrab);
+        Assert.Equal("grab.bmp", reloadedGrab.ImagePath);
+
+        EditTextWindow textWindow = editor.Open(textCopy);
+        HistoryInfo refreshed = editor.PhoneEdits(textCopy, "newer text copy");
+        DoEvents();
+        Assert.Equal(refreshed.TextContent, RawText(textWindow));
+    }
+
     /// <summary>Only the hub's word that it has the checkpoint lets a newer version replace saved work.</summary>
     [WpfTheory]
     [InlineData(true)]

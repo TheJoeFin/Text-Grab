@@ -119,9 +119,16 @@ public partial class EditTextWindow
         RemoveHandler(Keyboard.LostKeyboardFocusEvent, new KeyboardFocusChangedEventHandler(History_LostKeyboardFocus));
     }
 
-    /// <summary>The window now shows <paramref name="history"/>, as it is.</summary>
-    private void BindToHistoryItem(HistoryInfo history)
+    /// <summary>Bind only to Edit Text history; a grab supplies text for a new document.</summary>
+    private void SetHistoryOrigin(HistoryInfo history)
     {
+        if (history.SourceMode != TextGrabMode.EditText)
+        {
+            UnbindFromHistory();
+            RestartHistoryAutosave();
+            return;
+        }
+
         historyBinding.Bind(history, HistoryContentHash.Of(history));
         ResetHistoryEditorBaseline();
         CancelHistoryAutosave();
@@ -434,7 +441,7 @@ public partial class EditTextWindow
             }
 
             RestoreCodeLanguage(row);
-            BindToHistoryItem(row);
+            SetHistoryOrigin(row);
         }
         finally
         {

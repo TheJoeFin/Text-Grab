@@ -211,7 +211,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
         tableDocument = EditTextTableDocument.TryDeserialize(historyInfo.EditTextTableDocumentJson);
         RestoreCodeLanguage(historyInfo);
 
-        BindToHistoryItem(historyInfo);
+        SetHistoryOrigin(historyInfo);
         UseHistoryBottomBarPreference(historyInfo);
 
         if (historyInfo.PositionRect != System.Drawing.RectangleF.Empty)
