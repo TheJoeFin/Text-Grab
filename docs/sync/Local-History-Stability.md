@@ -12,9 +12,9 @@ The autosave switch defaults to off and is disabled in Settings at this revision
 | LH-02 | High | Retrying one history file can overwrite another instance's successful save to the other file | Verified | `414a957`; `WriteHistory_RetryDoesNotOverwriteTheOtherIndex` (both directions), `ReleaseLoadedHistories_KeepsThePendingListWhenTheFlushFails` |
 | LH-03 | Medium | Quick Lookup can open a grab and then show a different item's text | Verified | `65e66b5`; `OpeningAGrabWithATextCopy_KeepsTheGrabTextAndSavesUnderANewId` (new and reused windows) |
 | LH-04 | Medium | Encoding a 4K capture for packaged history allocates about 63 MiB of managed memory | Verified | `44607a2`; `ImageSave_WithAContendedLease_SurvivesImmediateDisposal`, `ImageSave_GivesTheSameBytesAsTheOldSave`, `ImageSave_OfADisposedBitmap_LeavesTheDestinationUntouched` |
-| LH-05 | Medium | Retrying a locked history file repeatedly blocks the WPF dispatcher | Open | Not landed |
+| LH-05 | Medium | Retrying a locked history file repeatedly blocks the WPF dispatcher | Verified | `8d1a279`; `SaveTimer_KeepsTheDispatcherResponsive_AndWritesTheNewerCheckpoint`, `WriteHistory_ExplicitFlushOrDispose_JoinsTheTimerAndWritesTheLatestEdit`, `DeleteHistory_DrainsTheTimerWithoutAcknowledgingOrResurrectingItsSnapshot` |
 
-Use the IDs in fix commits or PRs. Change a row to **In progress** when picked up and **Verified** only when its regression test passes against the fix; record the commit and test name in the last column. LH-05 is next. Build it on the per-file state from LH-02 so a responsiveness fix cannot reintroduce a stale write.
+Use the IDs in fix commits or PRs. Change a row to **In progress** when picked up and **Verified** only when its regression test passes against the fix; record the commit and test name in the last column. All five items have automated verification; the manual release checks below remain.
 
 ## LH-01: Recover a missing index before loading empty history
 
@@ -72,6 +72,8 @@ Use the IDs in fix commits or PRs. Change a row to **In progress** when picked u
 
 **Regression coverage.** In `Tests\HistoryServiceTests.cs`, hold the index open, trigger the production timer path, and use a controllable retry or write barrier. Assert a posted dispatcher callback runs **while the writer is still waiting**, not just after the file unlocks. Make another edit during that interval, release the lock, and reload to verify the newest edit survived. Keep the bounded-retry and explicit-flush tests. Prefer the ordering assertion over a CI timing cutoff of 428 ms.
 
+**Fix in `8d1a279`.** The timer snapshots only dirty indexes on the dispatcher. A worker serializes and publishes the snapshots, including the atomic writer's retry delays. Completion clears only matching per-index generations and acknowledges only the checkpoints in the published text snapshot. Explicit flush and exit join the worker before saving newer edits; settings import joins it before replacing files, and Clear History drains it without acknowledging the discarded snapshot.
+
 ## Verification before merge
 
 At the review baseline, **230 WPF/service tests and 83 Core.Windows tests passed** on Windows ARM64. Five additional isolated checks reproduced the findings above; those checks were temporary and are **not** in the existing suite. Each fix needs permanent coverage. Use a unique temporary automation profile in a nonparallel history collection; never lock, age, or delete files in a user's real history folder.
@@ -92,3 +94,5 @@ For release sign-off, repeat the local scenarios **with no companion installed a
 **LH-03 verification (2026-12-19):** Fix at `65e66b5`, Windows ARM64, .NET SDK 11.0.101. With autosave off, both regression cases displayed the wrong text before the fix and passed afterward. The test reloads both indexes after the close-save and also checks that the text row still refreshes in its own editor. All 306 focused WPF/service and OCR tests and 90 focused Core.Windows tests passed, and the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
 
 **LH-04 verification (2026-12-19):** Fix at `44607a2`, Windows ARM64, .NET SDK 11.0.101. Both contended-writer cases failed when the private copy was disabled and passed with it restored. The 4K BMP remained **33,177,654 bytes**. Across three warmed runs, process-wide managed allocations (median) were **66,358,368 bytes** for buffered encoding, **9,528 bytes** for direct encoding and publication, and **11,568 bytes** when a busy lease deferred encoding. The last figure excludes native bitmap storage. All 95 focused Core.Windows tests and 274 focused WPF/service, file I/O, and OCR tests passed (one existing OCR skip); the ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
+
+**LH-05 verification (2026-12-19):** Fix at `8d1a279`, Windows ARM64, .NET SDK 11.0.101. The dispatcher-ordering regression failed when the timer waited synchronously and, separately, when an older successful save was allowed to clear a newer edit. It passed with both protections in place. The flush, shutdown, Clear History, retry-limit, and checkpoint tests passed, along with the rest of the 256 focused WPF/service and OCR tests and 99 focused Core.Windows tests. The ARM64 Release build succeeded. Manual packaged and unpackaged app checks were not run.
