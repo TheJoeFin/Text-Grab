@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -296,25 +297,53 @@ public static class HistoryFileUtilities
     /// <returns>Whether the file was saved. A failed save leaves the previous file whole.</returns>
     internal static bool WriteHistoryFiles(List<HistoryInfo> history, string fileName, int maxNumberToSave)
     {
-        string historyAsJson = JsonSerializer
-            .Serialize(history
-                .OrderBy(x => x.CaptureDateTime)
-                .TakeLast(maxNumberToSave),
-            HistoryJsonOptions);
+        HistoryInfo[] snapshot = SnapshotHistoryForWrite(history, maxNumberToSave);
+        return Task.Run(() => WriteHistorySnapshotAsync(snapshot, fileName)).GetAwaiter().GetResult() is not null;
+    }
 
+    internal static HistoryInfo[] SnapshotHistoryForWrite(List<HistoryInfo> history, int maxNumberToSave) =>
+        history.OrderBy(item => item.CaptureDateTime).TakeLast(maxNumberToSave).Select(item =>
+        {
+            HistoryInfo copy = item.ShallowCopy();
+            copy.ClearTransientImage();
+            copy.ManualTableColumnSeparators = item.ManualTableColumnSeparators?.ToList();
+            copy.ManualTableRowSeparators = item.ManualTableRowSeparators?.ToList();
+            return copy;
+        }).ToArray();
+
+    /// <returns>The published snapshot's stamp, or null if it could not be saved.</returns>
+    internal static async Task<HistoryFileStamp?> WriteHistorySnapshotAsync(HistoryInfo[] snapshot, string fileName)
+    {
+        string indexName = $"{fileName}.json";
         try
         {
-            if (SaveHistoryTextFileBlocking(historyAsJson, $"{fileName}.json"))
-                return true;
+            string folder = await FileUtilities.GetPathToHistory().ConfigureAwait(false);
+            HistoryFileStamp stamp = default;
+            bool published = await SafeFileWriter.WriteAsync(folder, indexName, path =>
+            {
+                using (FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    JsonSerializer.Serialize(stream, snapshot, HistoryJsonOptions);
+                    stream.Flush(flushToDisk: true);
+                }
 
-            Debug.WriteLine($"Failed to save history json file '{fileName}.json'.");
+                // Stamp our file, not a version another process could publish after the lease ends.
+                FileInfo temp = new(path);
+                stamp = new HistoryFileStamp(temp.LastWriteTimeUtc, temp.Length);
+                return Task.CompletedTask;
+            }).ConfigureAwait(false);
+
+            if (published)
+                return stamp;
+
+            Debug.WriteLine($"Failed to save history json file '{indexName}'.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException)
         {
-            Debug.WriteLine($"Failed to save history json file. {ex.Message}");
+            Debug.WriteLine($"Failed to save history json file '{indexName}'. {ex}");
         }
 
-        return false;
+        return null;
     }
 
     /// <summary>

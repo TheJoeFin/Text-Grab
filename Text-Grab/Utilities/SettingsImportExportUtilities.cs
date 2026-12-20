@@ -353,6 +353,9 @@ public static class SettingsImportExportUtilities
         bool textReplacedOnDisk = File.Exists(textOnlySource);
         bool imageReplacedOnDisk = File.Exists(withImageSource);
 
+        HistoryService history = Singleton<HistoryService>.Instance;
+        history.FinishInFlightHistoryWrite();
+
         if (textReplacedOnDisk)
         {
             File.Copy(textOnlySource, Path.Combine(historyBasePath, HistoryTextOnlyFileName), true);
@@ -377,7 +380,7 @@ public static class SettingsImportExportUtilities
         }
 
         // Reload history in the service
-        await Singleton<HistoryService>.Instance.LoadHistories(textReplacedOnDisk, imageReplacedOnDisk);
+        await history.LoadHistories(textReplacedOnDisk, imageReplacedOnDisk);
     }
 
     private static string ConvertToPascalCase(string camelCase)
