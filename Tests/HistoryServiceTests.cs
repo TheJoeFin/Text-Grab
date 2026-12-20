@@ -1166,14 +1166,14 @@ public partial class HistoryServiceTests
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<HistoryFileStamp?> FirstPublication { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task<HistoryFileStamp?> WriteAsync(HistoryInfo[] snapshot, string fileName)
+        public async Task<HistoryFileStamp?> WriteAsync(HistoryInfo[] snapshot, string fileName, HistoryFileStamp? expectedStamp)
         {
             if (!Entered.TrySetResult())
-                return await HistoryFileUtilities.WriteHistorySnapshotAsync(snapshot, fileName).ConfigureAwait(false);
+                return await HistoryFileUtilities.WriteHistorySnapshotAsync(snapshot, fileName, expectedStamp).ConfigureAwait(false);
 
             // Bound the barrier so a dispatcher that blocks on the worker fails the test instead of hanging.
             HistoryFileStamp? stamp = await Task.WhenAny(Release.Task, Task.Delay(Timeout)).ConfigureAwait(false) == Release.Task
-                ? await HistoryFileUtilities.WriteHistorySnapshotAsync(snapshot, fileName).ConfigureAwait(false)
+                ? await HistoryFileUtilities.WriteHistorySnapshotAsync(snapshot, fileName, expectedStamp).ConfigureAwait(false)
                 : null;
             FirstPublication.SetResult(stamp);
             return stamp;

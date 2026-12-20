@@ -15,9 +15,6 @@ public partial class HistoryService
     // Numbers each checkpoint, so a finished write can say which ones it holds.
     private long _lastCheckpointSubmission;
 
-    // The text history file as last read or written here; null when unknown.
-    private HistoryFileStamp? _textFileStamp;
-
     /// <summary>
     /// Whether this is the only Text Grab process using the history folder. Each process keeps its own
     /// copy of the list, so a checked save can only be trusted with one. False until the app sets it.
@@ -53,8 +50,10 @@ public partial class HistoryService
         if (_disposed || !DefaultSettings.UseHistory)
             return null;
 
-        ReloadTextHistoryIfFileChanged();
         EnsureTextHistoryLoaded();
+        if (!TryRefreshHistoryForWrite(HistorySyncList.Text))
+            return null;
+
         TouchHistoryCache();
 
         string contentHash = HistoryContentHash.Of(snapshot);
@@ -182,21 +181,5 @@ public partial class HistoryService
             Debug.WriteLine($"Could not read the history sync journal. {ex.GetType().Name}");
             return false;
         }
-    }
-
-    /// <summary>
-    /// Reads the text list again when the file isn't the one last read or written here. An open window
-    /// keeps the list loaded for as long as someone types, and another Text Grab process that came and
-    /// went meanwhile may have added to the file.
-    /// </summary>
-    private void ReloadTextHistoryIfFileChanged()
-    {
-        if (!_textHistoryLoaded || _textHistoryDirty || _textFileStamp is not HistoryFileStamp stamp
-            || stamp == HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly)))
-        {
-            return;
-        }
-
-        ReleaseTextHistory();
     }
 }

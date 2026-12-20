@@ -43,6 +43,40 @@ public partial class HistoryServiceTests
         Assert.Same(saved, Assert.Single(editor.Rows));
     }
 
+    [WpfFact]
+    public void TurningOnAutosave_SchedulesEditorsThatAreAlreadyDirty()
+    {
+        using OpenEditor editor = new("autosave-enabled-while-dirty", autosave: false);
+        EditTextWindow untitled = editor.OpenNew();
+        EditTextWindow bound = editor.Open(editor.Add("A"));
+        RawTextBox(untitled).Text = "untitled draft";
+        RawTextBox(bound).Clear();
+        editor.Advance(6);
+        Assert.Equal("A", Assert.Single(editor.Rows).TextContent);
+
+        AppUtilities.TextGrabSettings.EtwAutosaveToHistory = true;
+        editor.Advance(4.9);
+        Assert.Equal("A", Assert.Single(editor.Rows).TextContent);
+
+        editor.Advance(0.1);
+        Assert.Equal(new[] { "", "untitled draft" }, editor.Rows.Select(row => row.TextContent).Order());
+    }
+
+    [WpfFact]
+    public void TurningOffAutosave_CancelsThePendingTimer()
+    {
+        using OpenEditor editor = new("autosave-disabled-while-pending");
+        EditTextWindow window = editor.OpenNew();
+        RawTextBox(window).Text = "draft";
+        editor.Advance(3);
+        Assert.NotNull(GetPrivateField<ITimer?>(window, "historyAutosaveTimer"));
+
+        AppUtilities.TextGrabSettings.EtwAutosaveToHistory = false;
+        Assert.Null(GetPrivateField<ITimer?>(window, "historyAutosaveTimer"));
+        editor.Advance(6);
+        Assert.Empty(editor.Rows);
+    }
+
     /// <summary>Paste, undo and redo are edits. Moving the caret and loading an item are not.</summary>
     [WpfFact]
     public void Autosave_CountsEveryEdit_AndOnlyEdits()
@@ -268,11 +302,18 @@ public partial class HistoryServiceTests
         HistoryInfo copy = editor.Row(window.HistoryBinding.Id)!;
         Assert.Equal("C", copy.TextContent);
         Assert.Equal(item.ID, copy.SyncDraft!.ConflictOf);
+        EditTextWindow opened = Assert.IsType<EditTextWindow>(window.CreateHistoryNoticeWindow());
+        Assert.Equal(copy.ID, opened.HistoryBinding.Id);
+        Assert.Equal("C", RawText(opened));
 
         RawTextBox(window).Text = "C2";
         window.SaveWindowTextToHistoryIfNeeded();
         Assert.Equal("C2", editor.Row(copy.ID)!.TextContent);
         Assert.Equal(2, editor.Rows.Count);
+
+        Click(window, "HistoryNoticeUseButton");
+        Assert.Equal(item.ID, window.HistoryBinding.Id);
+        Assert.Equal("B", RawText(window));
     }
 
     /// <summary>Autosave being off doesn't let closing a stale window write over the phone's edit.</summary>
@@ -390,6 +431,9 @@ public partial class HistoryServiceTests
         Assert.Equal("C2", RawText(window));
         Assert.Equal(checkpoint.SyncDraft!.Id, window.HistoryBinding.Id);
         Assert.Contains("separate history item", NoticeText(window));
+        EditTextWindow opened = Assert.IsType<EditTextWindow>(window.CreateHistoryNoticeWindow());
+        Assert.Equal(checkpoint.SyncDraft.Id, opened.HistoryBinding.Id);
+        Assert.Equal("C", RawText(opened));
 
         editor.Advance(6);
         Assert.Equal("B", editor.Row(item.ID)!.TextContent);
@@ -399,13 +443,16 @@ public partial class HistoryServiceTests
         Assert.Equal(2, editor.Rows.Count);
     }
 
-    [WpfFact]
-    public void UsingTheNewerVersion_SavesTheDraftFirst()
+    [WpfTheory]
+    [InlineData("C")]
+    [InlineData("")]
+    [InlineData(" \t ")]
+    public void UsingTheNewerVersion_SavesTheDraftFirst(string draft)
     {
         using OpenEditor editor = new("use-newer", autosave: false);
         HistoryInfo item = editor.Add("A");
         EditTextWindow window = editor.Open(item);
-        RawTextBox(window).Text = "C";
+        RawTextBox(window).Text = draft;
         editor.PhoneEdits(item, "B");
         DoEvents();
 
@@ -414,16 +461,19 @@ public partial class HistoryServiceTests
         Assert.Equal("B", RawText(window));
         Assert.Equal(item.ID, window.HistoryBinding.Id);
         Assert.Equal(Visibility.Collapsed, Notice(window).Visibility);
-        Assert.Equal(["B", "C"], editor.TextsOnDisk());
+        Assert.Equal(new[] { "B", draft }.Order(), editor.TextsOnDisk());
     }
 
-    [WpfFact]
-    public void UsingTheNewerVersion_ReplacesNothing_WhenTheDraftCannotBeSaved()
+    [WpfTheory]
+    [InlineData("C")]
+    [InlineData("")]
+    [InlineData(" \t ")]
+    public void UsingTheNewerVersion_ReplacesNothing_WhenTheDraftCannotBeSaved(string draft)
     {
         using OpenEditor editor = new("use-newer-fails", autosave: false);
         HistoryInfo item = editor.Add("A");
         EditTextWindow window = editor.Open(item);
-        RawTextBox(window).Text = "C";
+        RawTextBox(window).Text = draft;
         editor.PhoneEdits(item, "B");
         DoEvents();
         editor.Service.FlushPendingWrites();
@@ -431,13 +481,14 @@ public partial class HistoryServiceTests
         using (new FileStream(editor.TextFile, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             Click(window, "HistoryNoticeUseButton");
-            Assert.Equal("C", RawText(window));
+            Assert.Equal(draft, RawText(window));
             Assert.Contains("couldn't be saved", NoticeText(window));
+            Assert.Equal(["B"], editor.TextsOnDisk());
         }
 
         Click(window, "HistoryNoticeUseButton");
         Assert.Equal("B", RawText(window));
-        Assert.Equal(["B", "C"], editor.TextsOnDisk());
+        Assert.Equal(new[] { "B", draft }.Order(), editor.TextsOnDisk());
     }
 
     /// <summary>The Markdown editor can't take new text without losing its undo history, so it asks.</summary>

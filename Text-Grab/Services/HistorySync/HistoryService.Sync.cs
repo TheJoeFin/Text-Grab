@@ -39,7 +39,7 @@ public partial class HistoryService : IHistorySyncTarget
         }
 
         string id = guid.ToString();
-        List<HistoryInfo> history = LoadedList(list);
+        List<HistoryInfo> history = LoadedList(list, out bool canMutate);
         HistoryInfo? existing = history.FirstOrDefault(h => string.Equals(h.ID, id, StringComparison.Ordinal));
 
         // A null ifUnchangedSince creates: the item must not exist yet.
@@ -49,6 +49,9 @@ public partial class HistoryService : IHistorySyncTarget
         {
             return HistorySyncResult.ChangedSince(existing?.CaptureDateTime);
         }
+
+        if (!canMutate)
+            return HistorySyncResult.Failure(HistorySyncErrors.Failed);
 
         // An image comes only with a new image item, as a bare file name the pipe chose.
         bool isNew = existing is null;
@@ -110,7 +113,7 @@ public partial class HistoryService : IHistorySyncTarget
             return HistorySyncResult.Failure(HistorySyncErrors.Invalid);
 
         string normalizedId = id.ToLowerInvariant();
-        HistoryInfo? existing = LoadedList(list)
+        HistoryInfo? existing = LoadedList(list, out bool canMutate)
             .FirstOrDefault(h => string.Equals(h.ID, normalizedId, StringComparison.Ordinal));
 
         if (existing is null)
@@ -123,11 +126,14 @@ public partial class HistoryService : IHistorySyncTarget
         if (ifUnchangedSince is DateTimeOffset since && !existing.CaptureDateTime.Equals(since))
             return HistorySyncResult.ChangedSince(existing.CaptureDateTime);
 
+        if (!canMutate)
+            return HistorySyncResult.Failure(HistorySyncErrors.Failed);
+
         // The user's own delete path: it removes the files and journals the deletion.
         if (list == HistorySyncList.Text)
             RemoveTextHistoryItem(existing);
         else
-            RemoveImageHistoryItem(existing);
+            RemoveImageHistoryItem(existing, deferArtifactDeletion: true);
 
         return HistorySyncResult.Success(found: true);
     }
@@ -167,7 +173,7 @@ public partial class HistoryService : IHistorySyncTarget
         item.EditTextTableDocumentJson = rebuilt.SerializeToJson();
     }
 
-    private List<HistoryInfo> LoadedList(HistorySyncList list)
+    private List<HistoryInfo> LoadedList(HistorySyncList list, out bool canMutate)
     {
         if (list == HistorySyncList.Text)
             EnsureTextHistoryLoaded();
@@ -175,7 +181,8 @@ public partial class HistoryService : IHistorySyncTarget
             EnsureImageHistoryLoaded();
 
         TouchHistoryCache();
-        return list == HistorySyncList.Text ? HistoryTextOnly : HistoryWithImage;
+        canMutate = TryRefreshHistoryIndex(list, out List<HistoryInfo> items);
+        return items;
     }
 
     private static bool SourceModeFits(TextGrabMode mode, HistorySyncList list) => list switch

@@ -206,6 +206,139 @@ public partial class HistoryServiceTests
         Assert.Equal("same instant", Assert.Single(service.GetEditWindows()).TextContent);
     }
 
+    [WpfTheory]
+    [InlineData(HistorySyncList.Text, false)]
+    [InlineData(HistorySyncList.Text, true)]
+    [InlineData(HistorySyncList.Image, false)]
+    [InlineData(HistorySyncList.Image, true)]
+    public void ExternalMutation_RejectsAStaleVersion_AndKeepsBothProcessesChanges(HistorySyncList list, bool delete)
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("sync-stale-cache");
+        HistoryInfo original = list == HistorySyncList.Text
+            ? SyncTextItem(SyncId, "original")
+            : SyncImageItem(SyncId, "original");
+        original.ImagePath = list == HistorySyncList.Image ? "shared.bmp" : string.Empty;
+        string? image = list == HistorySyncList.Image ? WriteHistoryFile(profile, original.ImagePath, [0x42, 0x4D]) : null;
+        string indexName = list == HistorySyncList.Text ? "HistoryTextOnly" : "HistoryWithImage";
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles([original], indexName, 10));
+
+        using HistoryService first = new();
+        List<HistoryInfo> Rows(HistoryService service) =>
+            list == HistorySyncList.Text ? service.GetEditWindows() : service.GetRecentGrabs();
+
+        Assert.Equal("original", Assert.Single(Rows(first)).TextContent);
+        SaveLocalHistoryItem(first, list, "pending local capture");
+
+        HistoryInfo newer = original.ShallowCopy();
+        newer.TextContent = "newer on disk";
+        newer.CaptureDateTime = original.CaptureDateTime.AddTicks(1);
+        using (HistoryService second = new())
+        {
+            Assert.True(second.ApplyExternalUpsert(newer, list, original.CaptureDateTime, null).Ok);
+            SaveLocalHistoryItem(second, list, "unrelated newer capture");
+            second.FlushPendingWrites();
+        }
+
+        HistoryInfo stale = original.ShallowCopy();
+        stale.TextContent = "stale request";
+        HistorySyncResult result = delete
+            ? first.ApplyExternalDelete(original.ID, list, original.CaptureDateTime)
+            : first.ApplyExternalUpsert(stale, list, original.CaptureDateTime, null);
+        Assert.Equal(HistorySyncResult.ChangedSince(newer.CaptureDateTime), result);
+        Assert.Equal("newer on disk", Rows(first).Single(row => row.ID == original.ID).TextContent);
+        Assert.Empty(HistorySyncJournalUtilities.Load().Deleted);
+        if (image is not null)
+            Assert.True(File.Exists(image));
+
+        first.FlushPendingWrites();
+        using HistoryService reopened = new();
+        Assert.Equal(new[] { "newer on disk", "pending local capture", "unrelated newer capture" },
+            Rows(reopened).Select(row => row.TextContent).Order());
+    }
+
+    [WpfTheory]
+    [InlineData(HistorySyncList.Text)]
+    [InlineData(HistorySyncList.Image)]
+    public void ExternalMutation_UsesTheRefreshedListForAValidVersion(HistorySyncList list)
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("sync-refresh-clean");
+        HistoryInfo original = list == HistorySyncList.Text ? SyncTextItem(SyncId, "original") : SyncImageItem(SyncId, "original");
+        string indexName = list == HistorySyncList.Text ? "HistoryTextOnly" : "HistoryWithImage";
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles([original], indexName, 10));
+
+        using HistoryService first = new();
+        Assert.Single(list == HistorySyncList.Text ? first.GetEditWindows() : first.GetRecentGrabs());
+
+        HistoryInfo newer = original.ShallowCopy();
+        newer.TextContent = "newer on disk";
+        newer.CaptureDateTime = original.CaptureDateTime.AddTicks(1);
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles([newer], indexName, 10));
+
+        HistoryInfo accepted = newer.ShallowCopy();
+        accepted.TextContent = "accepted";
+        accepted.CaptureDateTime = newer.CaptureDateTime.AddTicks(1);
+        Assert.True(first.ApplyExternalUpsert(accepted, list, newer.CaptureDateTime, null).Ok);
+        first.FlushPendingWrites();
+
+        Assert.Equal("accepted", Assert.Single(ReadHistoryFile(profile, $"{indexName}.json")).GetProperty("TextContent").GetString());
+    }
+
+    [WpfTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExternalMutation_AConcurrentPublicationDoesNotOverwriteDisk(bool sameItem)
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("sync-publication-race");
+        HistoryInfo original = SyncTextItem(SyncId, "original");
+        Assert.True(HistoryFileUtilities.WriteHistoryFiles([original], "HistoryTextOnly", 10));
+        HistoryWriteBarrier barrier = new();
+        using HistoryService first = new(barrier.WriteAsync);
+        using HistoryService second = new();
+
+        HistoryInfo queued = SyncTextItem(SyncId, "queued in the first process");
+        queued.CaptureDateTime = original.CaptureDateTime.AddTicks(1);
+        Assert.True(first.ApplyExternalUpsert(queued, HistorySyncList.Text, original.CaptureDateTime, null).Ok);
+
+        try
+        {
+            Assert.True(PumpDispatcherUntil(() => barrier.Entered.Task.IsCompleted, HistoryWriteBarrier.Timeout));
+            HistoryInfo racing = SyncTextItem(sameItem ? SyncId : Guid.NewGuid().ToString(), "published by the second process");
+            racing.CaptureDateTime = queued.CaptureDateTime.AddTicks(1);
+            Assert.True(second.ApplyExternalUpsert(racing, HistorySyncList.Text, sameItem ? original.CaptureDateTime : null, null).Ok);
+            second.FlushPendingWrites();
+            if (sameItem)
+            {
+                Assert.Equal(HistorySyncResult.ChangedSince(racing.CaptureDateTime),
+                    first.ApplyExternalDelete(SyncId, HistorySyncList.Text, original.CaptureDateTime));
+            }
+        }
+        finally
+        {
+            barrier.Release.TrySetResult();
+        }
+
+        Assert.True(PumpDispatcherUntil(() => barrier.FirstPublication.Task.IsCompleted, HistoryWriteBarrier.Timeout));
+        Assert.Null(barrier.FirstPublication.Task.GetAwaiter().GetResult());
+        SaveLocalHistoryItem(first, HistorySyncList.Image, "independent grab");
+        first.FlushPendingWrites();
+
+        using HistoryService reopened = new();
+        Assert.Equal("independent grab", Assert.Single(reopened.GetRecentGrabs()).TextContent);
+        if (sameItem)
+        {
+            DateTimeOffset current = queued.CaptureDateTime.AddTicks(1);
+            Assert.Equal(HistorySyncResult.ChangedSince(current),
+                first.ApplyExternalDelete(SyncId, HistorySyncList.Text, original.CaptureDateTime));
+            Assert.Equal("queued in the first process", Assert.Single(first.GetEditWindows()).TextContent);
+            Assert.Equal("published by the second process", Assert.Single(reopened.GetEditWindows()).TextContent);
+        }
+        else
+        {
+            Assert.Equal(new[] { "published by the second process", "queued in the first process" },
+                reopened.GetEditWindows().Select(row => row.TextContent).Order());
+        }
+    }
+
     [WpfFact]
     public void ExternalUpsert_RejectsWhatItMayNotStore()
     {
@@ -265,6 +398,8 @@ public partial class HistoryServiceTests
 
         Assert.Equal(HistorySyncResult.Success(found: true), result);
         Assert.Empty(service.GetRecentGrabs());
+        Assert.True(File.Exists(image)); // Keep artifacts while a published index can still refer to them.
+        service.FlushPendingWrites();
         Assert.False(File.Exists(image));
         HistoryDeletion deletion = Assert.Single(HistorySyncJournalUtilities.Load().Deleted);
         Assert.Equal(SyncImageId, deletion.Id);

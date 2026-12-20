@@ -78,14 +78,15 @@ public static class HistoryFileUtilities
 
     #region Loading and writing
 
-    internal static async Task<(List<HistoryInfo> HistoryItems, bool NeedsRewrite)> LoadHistoryAsync(string fileName)
+    internal static async Task<(List<HistoryInfo> HistoryItems, bool NeedsRewrite)> LoadHistoryAsync(
+        string fileName, bool waitForRecoveryLease = true)
     {
         if (Interlocked.Exchange(ref _staleTempFilesChecked, 1) == 0)
             DeleteStaleTempFiles();
 
         string indexName = $"{fileName}.json";
         string? rawText = IsHistoryIndex(indexName)
-            ? await ReadOrRecoverHistoryIndexAsync(indexName).ConfigureAwait(false)
+            ? await ReadOrRecoverHistoryIndexAsync(indexName, waitForRecoveryLease).ConfigureAwait(false)
             : await FileUtilities.GetTextFileAsync(indexName, FileStorageKind.WithHistory).ConfigureAwait(false);
 
         if (string.IsNullOrWhiteSpace(rawText))
@@ -112,16 +113,17 @@ public static class HistoryFileUtilities
         return ([], false);
     }
 
-    internal static (List<HistoryInfo> HistoryItems, bool NeedsRewrite) LoadHistoryBlocking(string fileName)
+    internal static (List<HistoryInfo> HistoryItems, bool NeedsRewrite) LoadHistoryBlocking(
+        string fileName, bool waitForRecoveryLease = true)
     {
-        return Task.Run(() => LoadHistoryAsync(fileName)).GetAwaiter().GetResult();
+        return Task.Run(() => LoadHistoryAsync(fileName, waitForRecoveryLease)).GetAwaiter().GetResult();
     }
 
     private static bool IsHistoryIndex(string fileName) =>
         string.Equals(fileName, TextHistoryIndex, StringComparison.OrdinalIgnoreCase)
         || string.Equals(fileName, ImageHistoryIndex, StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<string?> ReadOrRecoverHistoryIndexAsync(string indexName)
+    private static async Task<string?> ReadOrRecoverHistoryIndexAsync(string indexName, bool waitForRecoveryLease)
     {
         try
         {
@@ -131,8 +133,10 @@ public static class HistoryFileUtilities
             if (contents is not null)
                 return contents;
 
-            using Mutex lease = await SafeFileWriter.AcquireDestinationLeaseAsync(destination).ConfigureAwait(false)
-                ?? throw new IOException($"Timed out waiting to recover history index '{destination}'.");
+            using Mutex lease = (waitForRecoveryLease
+                ? await SafeFileWriter.AcquireDestinationLeaseAsync(destination).ConfigureAwait(false)
+                : SafeFileWriter.TryAcquireDestinationLease(destination))
+                ?? throw new IOException($"Could not acquire the lease to recover history index '{destination}'.");
 
             // A writer may have published the index since the first open missed it.
             return await ReadHistoryIndexAsync(destination).ConfigureAwait(false)
@@ -312,7 +316,8 @@ public static class HistoryFileUtilities
         }).ToArray();
 
     /// <returns>The published snapshot's stamp, or null if it could not be saved.</returns>
-    internal static async Task<HistoryFileStamp?> WriteHistorySnapshotAsync(HistoryInfo[] snapshot, string fileName)
+    internal static async Task<HistoryFileStamp?> WriteHistorySnapshotAsync(
+        HistoryInfo[] snapshot, string fileName, HistoryFileStamp? expectedStamp = null)
     {
         string indexName = $"{fileName}.json";
         try
@@ -321,6 +326,10 @@ public static class HistoryFileUtilities
             HistoryFileStamp stamp = default;
             bool published = await SafeFileWriter.WriteAsync(folder, indexName, path =>
             {
+                // The publication lease is held here. Another writer may have won since we read the index.
+                if (expectedStamp is HistoryFileStamp expected && expected != GetFileStamp(Path.Combine(folder, indexName)))
+                    throw new IOException($"History index '{indexName}' changed before publication.");
+
                 using (FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     JsonSerializer.Serialize(stream, snapshot, HistoryJsonOptions);
@@ -350,9 +359,12 @@ public static class HistoryFileUtilities
     /// Which version of a history file is on disk, to notice one that another process wrote. A missing
     /// file has a stamp of its own.
     /// </summary>
-    internal static HistoryFileStamp GetHistoryFileStamp(string fileName)
+    internal static HistoryFileStamp GetHistoryFileStamp(string fileName) =>
+        GetFileStamp(Path.Combine(GetHistoryPathBlocking(), $"{fileName}.json"));
+
+    private static HistoryFileStamp GetFileStamp(string path)
     {
-        FileInfo file = new(Path.Combine(GetHistoryPathBlocking(), $"{fileName}.json"));
+        FileInfo file = new(path);
         return file.Exists ? new HistoryFileStamp(file.LastWriteTimeUtc, file.Length) : default;
     }
 
