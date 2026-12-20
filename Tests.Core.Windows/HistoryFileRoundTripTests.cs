@@ -434,7 +434,7 @@ public sealed class HistoryFileRoundTripTests : IDisposable
     [InlineData("png", false)]
     [InlineData("jpeg", true)]
     [InlineData("jpeg", false)]
-    public void ImageEncoder_GivesTheSameBytesAsTheOldSave(string source, bool packaged)
+    public async Task ImageSave_GivesTheSameBytesAsTheOldSave(string source, bool packaged)
     {
         using MemoryStream encoded = new();
         using Bitmap image = source switch
@@ -451,7 +451,8 @@ public sealed class HistoryFileRoundTripTests : IDisposable
         else
             image.Save(oldPath);
 
-        Assert.Equal(File.ReadAllBytes(oldPath), FileUtilities.EncodeHistoryImage(image, packaged));
+        Assert.True(await SaveHistoryImage(image, $"{source}.bmp", packaged));
+        Assert.Equal(File.ReadAllBytes(oldPath), File.ReadAllBytes(Path.Combine(HistoryFolder, $"{source}.bmp")));
     }
 
     [Fact]
@@ -473,15 +474,66 @@ public sealed class HistoryFileRoundTripTests : IDisposable
         Assert.Empty(Directory.GetFiles(HistoryFolder, "*.tmp"));
     }
 
-    [Fact]
-    public async Task ImageSave_OfADisposedBitmap_ReturnsFalse_AndWritesNothing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImageSave_WithAContendedLease_SurvivesImmediateDisposal(bool packaged)
     {
-        Bitmap screen = ScreenStyleBitmap();
-        screen.Dispose();
+        const string fileName = "contended.bmp";
+        string destination = HistoryFile(fileName);
+        Task<bool> save;
+        Color expected;
 
-        Assert.False(await FileUtilities.SaveImageFile(screen, "disposed.bmp", FileStorageKind.WithHistory));
-        Assert.False(File.Exists(Path.Combine(HistoryFolder, "disposed.bmp")));
+        using (Mutex? lease = SafeFileWriter.TryAcquireDestinationLease(destination))
+        {
+            Assert.NotNull(lease);
+            using Bitmap screen = ScreenStyleBitmap();
+            expected = screen.GetPixel(3, 4);
+            save = SaveHistoryImage(screen, fileName, packaged);
+            Assert.False(save.IsCompleted);
+        }
+
+        Assert.True(await save);
+        using Bitmap? loaded = await FileUtilities.GetImageFileAsync(fileName, FileStorageKind.WithHistory);
+        Assert.NotNull(loaded);
+        Assert.Equal((packaged ? ImageFormat.Bmp : ImageFormat.Png).Guid, loaded.RawFormat.Guid);
+        Assert.Equal(expected.ToArgb(), loaded.GetPixel(3, 4).ToArgb());
+        Assert.Empty(Directory.GetFiles(HistoryFolder, "*.tmp"));
     }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ImageSave_OfADisposedBitmap_LeavesTheDestinationUntouched(bool packaged, bool existing)
+    {
+        const string fileName = "disposed.bmp";
+        string destination = HistoryFile(fileName);
+        byte[]? previous = null;
+        if (existing)
+        {
+            using Bitmap screen = ScreenStyleBitmap();
+            Assert.True(await SaveHistoryImage(screen, fileName, packaged));
+            previous = File.ReadAllBytes(destination);
+        }
+
+        Bitmap disposed = ScreenStyleBitmap();
+        disposed.Dispose();
+        Assert.False(await SaveHistoryImage(disposed, fileName, packaged));
+
+        if (previous is null)
+            Assert.False(File.Exists(destination));
+        else
+            Assert.Equal(previous, File.ReadAllBytes(destination));
+
+        Assert.Empty(Directory.GetFiles(HistoryFolder, "*.tmp"));
+    }
+
+    private Task<bool> SaveHistoryImage(Bitmap image, string fileName, bool packaged) =>
+        packaged
+            ? FileUtilities.SaveHistoryImageFile(image, fileName, HistoryFolder, packaged: true)
+            : FileUtilities.SaveImageFile(image, fileName, FileStorageKind.WithHistory);
 
     [Fact]
     public void StaleTempFiles_WhoseDestinationExists_AreDeleted_OthersStay()

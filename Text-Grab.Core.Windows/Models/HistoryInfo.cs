@@ -171,11 +171,8 @@ public class HistoryInfo : IEquatable<HistoryInfo>
 
     public void ClearTransientImage()
     {
-        // Do not Dispose() here — the bitmap may still be in use by a
-        // fire-and-forget SaveImageFile task (the packaged path is async).
-        // Nulling the reference lets the GC collect once all consumers finish.
-        // The HistoryService.DisposeCachedBitmap() path handles deterministic
-        // cleanup of the captured fullscreen bitmap via its GDI handle.
+        // The bitmap may be shared, e.g. with the fullscreen capture cache.
+        // Drop this reference without disposing the owner's bitmap.
         ImageContent = null;
     }
 
