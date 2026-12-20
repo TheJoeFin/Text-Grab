@@ -9,6 +9,8 @@
 | Unblocks | [H2](H2-History-Sync-Pipe.md); the sync hub reading history |
 | Branch | `sync/h1-history-files` |
 
+**Release follow-up:** The [local history stability review](Local-History-Stability.md) tracks regressions in the file writer and retry paths. LH-01 fixed missing-index recovery as described below. LH-02, LH-04, and LH-05 remain open.
+
 > **Where this file lives.** It is written in the `text-sync-service` repo, the sync app's repo. Copy it to `docs/sync/` in the Text Grab repo before handing it to an agent. The relative links below assume that location.
 
 Read [`../v5/README.md`](../v5/README.md) first. Its *Rules for every phase*, *Build and test gates* and *Reporting* sections are binding here. This phase is not in the v5 phase index; do not add it there. For why this phase exists, see `D:\source\text-sync-service\DESIGN.md` §6.
@@ -115,13 +117,13 @@ internal static Task<bool> WriteAsync(
    - **The destination is missing:** a replace stopped halfway. Restore it first. If `tempPath` exists, move it to `destination`; that completes the save, so return `true` from `WriteAsync`. Otherwise move `backupPath` to `destination`, which puts the old contents back. Then delete whichever is left.
    - **Never delete the temp or the backup while the destination is missing.** Between them they hold the only copy.
 
-   Return `false` when the last retry fails. The destination is then never missing and never partial.
+   Return `false` when the last retry fails. If recovery was blocked and the destination is still missing, keep any remaining copies for the next load.
 
 **Text.** `SaveTextFile` with `WithHistory`:
 - resolves the folder with `GetPathToHistory()`;
 - writes `Encoding.UTF8.GetBytes(textContent)` through `SafeFileWriter`, in every mode. That's UTF-8 with no BOM.
 
-That's what both saves already wrote (see *Current state*; an earlier version of this plan said unpackaged files had a BOM). A file written by another tool may still have one, and both readers accept either form: `GetTextFilePackaged` uses a `StreamReader`, and `GetTextFileUnpackaged` uses `File.ReadAllTextAsync`. Add a test that a file with a BOM still loads.
+That's what both saves already wrote (see *Current state*; an earlier version of this plan said unpackaged files had a BOM). The history index reader uses `StreamReader` in both packaged and unpackaged builds, so it also accepts files with a BOM.
 
 **Images.** `SaveImageFile` with `WithHistory`:
 
@@ -142,18 +144,13 @@ This is a behavior change for the packaged path's timing; name it in your report
   - after 10 failures in a row, stop restarting it, and `Debug.WriteLine` once. The next change, or exit, tries again.
 - A success resets the count. This is a behavior change; name it in your report.
 
-**Leftover temp files.** Add `HistoryFileUtilities.DeleteStaleTempFiles()`. It looks at:
+**Leftover temp files.** `HistoryFileUtilities.DeleteStaleTempFiles()` runs once per process on the first history load. It looks at:
 - `*.tmp` files more than 1 hour old in the history folder;
 - `HistorySyncJournal.json.*.tmp` files more than 1 hour old in the journal's folder. Nothing else there, because the exe folder of an unpackaged install isn't ours alone.
 
-For each one, work out its destination by removing the `.{id}.tmp` or `.{id}.bak.tmp` ending. Then:
-- **the destination exists:** delete the leftover;
-- **the destination is missing** (the app stopped halfway through a replace): restore before deleting anything.
-  1. If a `.bak.tmp` for that destination exists, move the newest one into place. It was the whole destination file before the replace.
-  2. Otherwise, if the destination is a `.json` file and a `.tmp` for it parses as JSON, move the newest such `.tmp` into place.
-  3. Otherwise delete the leftovers. They are an interrupted first write, which may be partial; an image, for example, is written once under a new name and never replaced.
+The sweep strips the `.{id}.tmp` or `.{id}.bak.tmp` suffix to identify the destination. It skips active writers and logs cleanup errors without failing the load. When the destination exists, it deletes only stale leftovers. When a text or image index is missing, it leaves the copies for the loader. For other missing destinations, the sweep still restores the newest stale backup or parseable JSON temp before cleaning up; if neither qualifies, it deletes the stale leftovers.
 
-Call it once per process, from the first `HistoryFileUtilities.LoadHistoryAsync`, guarded by a static flag. Swallow and `Debug.WriteLine` any I/O error.
+**Missing history indexes (LH-01).** `SafeFileWriter` holds a named lease per destination from temp creation through publication, including retries. The loader takes the same lease after a missing-file read and checks whether a writer has already published the index. If it is still missing, the loader examines matching leftovers regardless of age: it prefers the newest complete backup, then the newest temp that deserializes as a complete history list. It excludes leftovers that predate the Clear History journal timestamp. If it cannot acquire the lease or recover a blocked backup, the load fails without discarding the copies, and a later load can retry. Once the loader has restored the index or determined that no leftover is recoverable, it removes only abandoned leftovers older than one hour.
 
 ### 2. The journal
 
@@ -252,11 +249,11 @@ Commit after each step that passes the gates.
    - a history file held open with only `FileShare.Read` makes `WriteHistory` fail, leaves `_hasPendingWrite` true, and the retry writes it once the file is released.
 
    Run the gates.
-4. **`DeleteStaleTempFiles`, with tests:**
+4. **`DeleteStaleTempFiles` and missing-index recovery, with tests:**
    - old `.tmp` files whose destination exists are removed; new ones, and files that aren't `.tmp`, stay;
-   - destination missing, an old `.bak.tmp` present: it's moved into place;
-   - destination missing, an old `.tmp` that parses as JSON: it's moved into place;
-   - destination missing, an old `.tmp` that doesn't parse: it's deleted, and no destination appears.
+   - a missing text or image index is recovered on load even if the backup is fresh; both the recovered item and the next capture survive a reload;
+   - a live writer's temp is left alone, a locked backup can be retried, and Clear History does not restore old leftovers;
+   - for other missing destinations, a stale backup or parseable JSON temp is restored; stale untrustworthy temps are removed.
 5. **The journal model and utilities, plus `GetHistoryPathHash`.** Tests:
    - the exact JSON shape;
    - pruning by age and count;
@@ -305,7 +302,7 @@ Commit after each step that passes the gates.
 - **This is user data.** If anything about loading, recovery or deletion looks ambiguous, stop and ask rather than guess.
 - **The temp file must be in the same folder** as its destination. `File.Replace` works only within one volume.
 - **`File.Replace`, never `File.Move(..., overwrite: true)`,** over an existing file (step 4 explains why).
-- **`File.Replace` always gets a backup name,** and nothing deletes a `.tmp` or `.bak.tmp` while its destination is missing (steps 4 and 5, and `DeleteStaleTempFiles`). With a null backup, one documented failure leaves the only copy of the history at the temp path, and the old step 5 would then have deleted it.
+- **`File.Replace` always gets a backup name.** If a history index is missing, don't delete potentially recoverable leftovers before the loader can inspect them. With a null backup, one documented replace failure leaves the only copy of the history at the temp path.
 - **`TryDeleteHistoryDirectory` is `async void`** and not awaited. That's why the journal lives outside `history`, and why `RecordCleared` runs before it. Don't "fix" it here.
 - **Don't change `SaveTextFile` for other storage kinds.** Settings and other files keep their current behavior.
 - **Image encoders must not change.** Pin the format signature (the first bytes) of the old and new output with a test.
