@@ -314,10 +314,13 @@ public sealed class HistoryFileRoundTripTests : IDisposable
     }
 
     [Fact]
-    public async Task HistorySave_WritesUtf8WithoutABom_AndLeavesNoTempFiles()
+    public async Task HistorySave_WritesUtf8WithoutABom_AndReturnsThePublishedStamp()
     {
-        HistoryFileUtilities.WriteHistoryFiles([Item("no-bom", day: 1)], TextHistory, HistoryFileUtilities.MaxHistoryTextOnly);
-        HistoryFileUtilities.WriteHistoryFiles([Item("no-bom", day: 2)], TextHistory, HistoryFileUtilities.MaxHistoryTextOnly);
+        foreach (int day in new[] { 1, 2 })
+        {
+            HistoryFileStamp? stamp = await HistoryFileUtilities.WriteHistorySnapshotAsync([Item("no-bom", day)], TextHistory);
+            Assert.Equal(HistoryFileUtilities.GetHistoryFileStamp(TextHistory), stamp);
+        }
 
         byte[] saved = await File.ReadAllBytesAsync(Path.Combine(HistoryFolder, $"{TextHistory}.json"), TestContext.Current.CancellationToken);
         Assert.Equal((byte)'[', saved[0]);

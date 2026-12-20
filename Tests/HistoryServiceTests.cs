@@ -1002,6 +1002,110 @@ public partial class HistoryServiceTests
     }
 
     [WpfFact]
+    public async Task SaveTimer_KeepsTheDispatcherResponsive_AndWritesTheNewerCheckpoint()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("timer-in-flight");
+        const string index = "HistoryTextOnly.json";
+        string path = WriteHistoryFile(profile, index, "[]"u8.ToArray());
+        HistoryWriteBarrier barrier = new();
+        using HistoryService service = new(barrier.WriteAsync);
+        EditorHistoryBinding binding = new();
+        List<(long Submission, bool LastCheckpointWritten, string? Text)> acknowledgements = [];
+        service.TextHistoryWritten += submission =>
+        {
+            binding.HistoryWritten(submission);
+            acknowledgements.Add((submission, binding.IsLastCheckpointWritten,
+                Assert.Single(ReadHistoryFile(profile, index)).GetProperty("TextContent").GetString()));
+        };
+
+        try
+        {
+            using FileStream lockedIndex = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            SaveEdit(service, binding, "older checkpoint");
+            await barrier.Entered.Task.WaitAsync(HistoryWriteBarrier.Timeout);
+            await Dispatcher.CurrentDispatcher.InvokeAsync(() =>
+            {
+                Assert.False(barrier.FirstPublication.Task.IsCompleted);
+                Assert.Empty(acknowledgements);
+                Assert.Equal("[]", ReadShared(path));
+                SaveEdit(service, binding, "newer checkpoint");
+            });
+        }
+        finally
+        {
+            barrier.Release.TrySetResult();
+        }
+
+        Assert.True(PumpDispatcherUntil(() => acknowledgements.Count == 2, HistoryWriteBarrier.Timeout));
+        Assert.Equal([(1, false, "older checkpoint"), (2, true, "newer checkpoint")], acknowledgements);
+        using HistoryService reopened = new();
+        Assert.Equal("newer checkpoint", Assert.Single(reopened.GetEditWindows()).TextContent);
+    }
+
+    [WpfTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteHistory_ExplicitFlushOrDispose_JoinsTheTimerAndWritesTheLatestEdit(bool dispose)
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("timer-drain");
+        HistoryWriteBarrier barrier = new();
+        using HistoryService service = new(barrier.WriteAsync);
+        EditorHistoryBinding binding = new();
+        List<long> acknowledgements = [];
+        service.TextHistoryWritten += acknowledgements.Add;
+
+        try
+        {
+            SaveEdit(service, binding, "in-flight checkpoint");
+            await barrier.Entered.Task.WaitAsync(HistoryWriteBarrier.Timeout);
+            SaveEdit(service, binding, "latest before drain");
+        }
+        finally
+        {
+            barrier.Release.TrySetResult();
+        }
+
+        if (dispose)
+            service.Dispose();
+        else
+            service.FlushPendingWrites();
+
+        using HistoryService reopened = new();
+        Assert.Equal("latest before drain", Assert.Single(reopened.GetEditWindows()).TextContent);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert.Equal([1L, 2L], acknowledgements);
+    }
+
+    [WpfFact]
+    public async Task DeleteHistory_DrainsTheTimerWithoutAcknowledgingOrResurrectingItsSnapshot()
+    {
+        using TemporaryProfile profile = TemporaryProfile.Create("clear-in-flight");
+        HistoryWriteBarrier barrier = new();
+        using HistoryService service = new(barrier.WriteAsync);
+        List<long> acknowledgements = [];
+        service.TextHistoryWritten += acknowledgements.Add;
+
+        try
+        {
+            SaveEdit(service, new EditorHistoryBinding(), "cleared checkpoint");
+            await barrier.Entered.Task.WaitAsync(HistoryWriteBarrier.Timeout);
+        }
+        finally
+        {
+            barrier.Release.TrySetResult();
+        }
+
+        service.DeleteHistory();
+
+        Assert.True(barrier.FirstPublication.Task.IsCompletedSuccessfully);
+        Assert.NotNull(await barrier.FirstPublication.Task);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert.Empty(acknowledgements);
+        using HistoryService reopened = new();
+        Assert.Empty(reopened.GetEditWindows());
+    }
+
+    [WpfFact]
     public void WriteHistory_StopsRetryingAfterTenFailuresInARow_UntilTheNextChange()
     {
         using TemporaryProfile profile = TemporaryProfile.Create("retry-limit");
@@ -1014,17 +1118,13 @@ public partial class HistoryServiceTests
         SetPrivateField(service, "_textHistoryLoaded", true);
         SetPrivateField(service, "_textHistoryDirty", true);
         DispatcherTimer saveTimer = GetPrivateField<DispatcherTimer>(service, "saveTimer");
+        saveTimer.Interval = TimeSpan.FromMilliseconds(10);
 
         using (new FileStream(historyFile, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            // Each retry is a tick of the save timer, which stops the timer before it writes.
-            for (int failure = 1; failure < 10; failure++)
-            {
-                TickSaveTimer(service);
-                Assert.True(saveTimer.IsEnabled, $"The timer stopped after failure {failure}.");
-            }
-
-            TickSaveTimer(service);
+            saveTimer.Start();
+            Assert.True(PumpDispatcherUntil(() => GetPrivateField<int>(service, "_consecutiveFailedWrites") == 10,
+                HistoryWriteBarrier.Timeout));
             Assert.False(saveTimer.IsEnabled);
             Assert.True(GetPrivateField<bool>(service, "_textHistoryDirty"));
         }
@@ -1059,12 +1159,25 @@ public partial class HistoryServiceTests
         return true;
     }
 
-    private static void TickSaveTimer(HistoryService service)
+    private sealed class HistoryWriteBarrier
     {
-        MethodInfo tick = typeof(HistoryService).GetMethod("SaveTimer_Tick", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("SaveTimer_Tick was not found.");
+        public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<HistoryFileStamp?> FirstPublication { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        tick.Invoke(service, [null, EventArgs.Empty]);
+        public async Task<HistoryFileStamp?> WriteAsync(HistoryInfo[] snapshot, string fileName)
+        {
+            if (!Entered.TrySetResult())
+                return await HistoryFileUtilities.WriteHistorySnapshotAsync(snapshot, fileName).ConfigureAwait(false);
+
+            // Bound the barrier so a dispatcher that blocks on the worker fails the test instead of hanging.
+            HistoryFileStamp? stamp = await Task.WhenAny(Release.Task, Task.Delay(Timeout)).ConfigureAwait(false) == Release.Task
+                ? await HistoryFileUtilities.WriteHistorySnapshotAsync(snapshot, fileName).ConfigureAwait(false)
+                : null;
+            FirstPublication.SetResult(stamp);
+            return stamp;
+        }
     }
 
     private static T GetPrivateField<T>(object target, string fieldName)
