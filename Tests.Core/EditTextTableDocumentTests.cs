@@ -166,6 +166,32 @@ public class EditTextTableDocumentTests
     }
 
     [Fact]
+    public void HasSameViewFormatting_ComparesWidthsHeightsAndWrapping_AsTheyAreShown()
+    {
+        EditTextTableDocument saved = EditTextTableDocument.CreateFromText("a\tb");
+        EditTextTableDocument shown = EditTextTableDocument.CreateFromText("c", minimumRowCount: 40, minimumColumnCount: 12);
+
+        // What an open window makes of it: every column has a width, and the cells and the grid's size don't count.
+        for (int column = 0; column < 12; column++)
+            shown.SetColumnWidth(column, EditTextTableDocument.DefaultColumnWidth);
+        Assert.True(saved.HasSameViewFormatting(shown));
+        Assert.True(shown.HasSameViewFormatting(saved));
+
+        shown.SetColumnWidth(11, 200);
+        Assert.False(saved.HasSameViewFormatting(shown));
+        shown.SetColumnWidth(11, null);
+
+        shown.SetRowHeight(3, 48);
+        Assert.False(saved.HasSameViewFormatting(shown));
+        shown.SetRowHeight(3, null);
+
+        shown.SetCellWrap(1, 1, true);
+        Assert.False(saved.HasSameViewFormatting(shown));
+        saved.SetCellWrap(1, 1, true);
+        Assert.True(saved.HasSameViewFormatting(shown));
+    }
+
+    [Fact]
     public void ApplyViewMetricsFrom_PreservesExistingSizing()
     {
         EditTextTableDocument source = EditTextTableDocument.CreateFromText("A\tB\r\nC\tD");

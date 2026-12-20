@@ -32,6 +32,9 @@ public sealed class EditTextTableDocument
     public const int DefaultMinimumRowCount = 25;
     public const int DefaultMinimumColumnCount = 8;
 
+    /// <summary>How wide a column with no width of its own is shown. No column is shown narrower.</summary>
+    public const double DefaultColumnWidth = 120;
+
     public EtwStructuredTextFormat Format { get; set; } = EtwStructuredTextFormat.PlainText;
 
     public string NewLineSequence { get; set; } = Environment.NewLine;
@@ -389,6 +392,24 @@ public sealed class EditTextTableDocument
 
         WrappedCells = [.. source.WrappedCells];
         NormalizeWrappedCells();
+    }
+
+    /// <summary>
+    /// Whether <paramref name="other"/> looks the same: column widths, row heights and wrapped cells. An
+    /// open window gives every column a width, so no width and the default one are the same.
+    /// </summary>
+    public bool HasSameViewFormatting(EditTextTableDocument other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+
+        return WrappedCells.ToHashSet().SetEquals(other.WrappedCells)
+            && Enumerable.Range(0, Math.Max(ColumnWidths.Count, other.ColumnWidths.Count))
+                .All(column => ShownWidth(ColumnWidths, column) == ShownWidth(other.ColumnWidths, column))
+            && Enumerable.Range(0, Math.Max(RowHeights.Count, other.RowHeights.Count))
+                .All(row => RowHeights.ElementAtOrDefault(row) == other.RowHeights.ElementAtOrDefault(row));
+
+        static double ShownWidth(List<double?> widths, int column) =>
+            Math.Max(DefaultColumnWidth, widths.ElementAtOrDefault(column) ?? DefaultColumnWidth);
     }
 
     public void SetColumnWidth(int columnIndex, double? width)
