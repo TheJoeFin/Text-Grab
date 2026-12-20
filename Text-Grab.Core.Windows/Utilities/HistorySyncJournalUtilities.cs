@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -47,9 +48,15 @@ internal static class HistorySyncJournalUtilities
 
     /// <summary>Records that the user deleted a history item from <paramref name="list"/>.</summary>
     internal static bool RecordDeletion(string id, string list) =>
-        Update(
-            journal => journal with { Deleted = [.. journal.Deleted, new HistoryDeletion(id, DateTimeOffset.UtcNow, list)] },
-            "record a deletion");
+        RecordDeletions([new HistoryDeletion(id, DateTimeOffset.UtcNow, list)]);
+
+    internal static bool RecordDeletions(IReadOnlyCollection<HistoryDeletion> deletions) =>
+        deletions.Count == 0 || Update(
+            journal => journal with
+            {
+                Deleted = [.. journal.Deleted, .. deletions.Where(deletion => journal.ClearedBefore is not DateTimeOffset cleared || deletion.At > cleared)],
+            },
+            "record deletions");
 
     /// <summary>
     /// Records a Clear History: <c>clearedBefore</c> becomes now, and the deletions it covers are

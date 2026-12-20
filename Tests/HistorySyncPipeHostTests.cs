@@ -58,7 +58,37 @@ public class HistorySyncPipeHostTests
 
         JsonElement delete = await client.SendAsync($$"""{"v":1,"rid":"5","op":"delete","list":"text","id":"{{id}}","ifUnchangedSince":"2026-12-16T21:30:00.1234567+00:00"}""");
         Assert.Equal("""{"found":true}""", delete.GetProperty("result").GetRawText());
+        Assert.True((await client.SendAsync("""{"v":1,"rid":"6","op":"flush"}""")).GetProperty("ok").GetBoolean());
         Assert.Equal(id, Assert.Single(HistorySyncJournalUtilities.Load().Deleted).Id);
+    }
+
+    [WpfFact]
+    public async Task Flush_ReportsFailedUntilThePendingIndexCanBeWritten()
+    {
+        using HistoryProfile profile = HistoryProfile.Create("pipe-flush-lock");
+        Directory.CreateDirectory(profile.HistoryDirectory);
+        string textPath = Path.Combine(profile.HistoryDirectory, "HistoryTextOnly.json");
+        File.WriteAllText(textPath, "[]");
+        using HistoryService service = new();
+        Dispatcher ui = Dispatcher.CurrentDispatcher;
+        string pipeName = $"TextGrab.HistorySync.Test.{Guid.NewGuid():N}";
+        using HistorySyncPipeHost host = new(pipeName, service, f => ui.InvokeAsync(f).Task, Hello("test"));
+        host.Start();
+        await using PipeClient client = await PipeClient.ConnectAsync(pipeName);
+        string id = Guid.NewGuid().ToString();
+
+        using (FileStream lockedIndex = File.Open(textPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.True((await client.SendAsync($$$"""{"v":1,"rid":"1","op":"upsert","list":"text","ifUnchangedSince":null,"item":{"ID":"{{{id}}}","TextContent":"pending text","SourceMode":"EditText"}}"""))
+                .GetProperty("ok").GetBoolean());
+            JsonElement failed = await client.SendAsync("""{"v":1,"rid":"2","op":"flush"}""");
+            Assert.Equal("""{"v":1,"rid":"2","ok":false,"error":"failed"}""", failed.GetRawText());
+            Assert.Equal("[]", File.ReadAllText(textPath));
+        }
+
+        Assert.True((await client.SendAsync("""{"v":1,"rid":"3","op":"flush"}""")).GetProperty("ok").GetBoolean());
+        using HistoryService reopened = new();
+        Assert.Equal("pending text", reopened.GetTextHistoryById(id)?.TextContent);
     }
 
     [Fact]
@@ -224,9 +254,7 @@ public class HistorySyncPipeHostTests
         public HistorySyncResult ApplyExternalDelete(string id, HistorySyncList list, DateTimeOffset? ifUnchangedSince) =>
             HistorySyncResult.Success(found: false);
 
-        public void FlushPendingWrites()
-        {
-        }
+        public bool FlushPendingWrites() => true;
     }
 
     /// <summary>A client like the hub's: UTF-8 with no BOM, one line per request.</summary>

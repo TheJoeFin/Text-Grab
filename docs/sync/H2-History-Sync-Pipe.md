@@ -182,11 +182,10 @@ public void FlushPendingWrites();
 - Lowercase the ID, ensure the list is loaded, and find the item.
 - If it's missing: return `Ok` with `Found = false`. If `ifUnchangedSince` was given, return `changed` with `Current = null` instead.
 - Check `ifUnchangedSince`.
-- Then call the existing `RemoveTextHistoryItem` or `RemoveImageHistoryItem`. That deletes the artifacts and journals the deletion (H1); the hub ignores the echo.
+- Then call the existing `RemoveTextHistoryItem` or `RemoveImageHistoryItem`. Artifacts and journal entries are handled after the index publishes; the hub ignores the echo.
 - Allowed even when `UseHistory` is off.
 
-**`FlushPendingWrites`:** `if (_hasPendingWrite) { saveTimer.Stop(); WriteHistory(); }`. Don't dispose the cached bitmap: its lifetime belongs to `SaveTimer_Tick` (F6 traps).
-- It returns `void`, so `flush` answers `ok` even when the write failed. H1 keeps a failed write pending and retries it, but the hub can't tell from the response.
+**`FlushPendingWrites`:** Stops the save timer and attempts to write both pending indexes without disposing the cached bitmap. `flush` returns `failed` if an index is still pending or a stale deletion was rejected since the previous flush. Pending writes keep the existing retry behavior.
 
 **Added while building:** after the service is disposed (app exit), both `ApplyExternal*` methods return `failed`. Nothing would write the change, so `ok` would be a lie. A delete with an empty ID is `invalid`.
 

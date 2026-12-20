@@ -28,6 +28,6 @@ public interface IHistorySyncTarget
     /// <summary>Deletes the item with <paramref name="id"/>, as if the user had deleted it.</summary>
     HistorySyncResult ApplyExternalDelete(string id, HistorySyncList list, DateTimeOffset? ifUnchangedSince);
 
-    /// <summary>Writes pending history changes now, instead of when the save timer fires.</summary>
-    void FlushPendingWrites();
+    /// <summary>Writes pending history changes now. False if anything is still unwritten or a stale deletion was rejected.</summary>
+    bool FlushPendingWrites();
 }

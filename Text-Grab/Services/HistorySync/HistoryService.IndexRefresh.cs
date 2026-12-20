@@ -24,8 +24,6 @@ public partial class HistoryService
         }
     }
 
-    // On a same-row conflict, leave the pending generation intact. Give the caller the disk rows so
-    // a stale conditional request still sees the correct version, but do not allow a mutation.
     private bool TryRefreshHistoryIndex(HistorySyncList list, out List<HistoryInfo> items)
     {
         bool text = list == HistorySyncList.Text;
@@ -40,12 +38,11 @@ public partial class HistoryService
             return true;
 
         bool publicationInFlight = false;
-        if (_historyWrite is HistoryWrite write && (text ? write.TextGeneration : write.ImageGeneration) is not null)
+        if (_historyWrite is HistoryWrite write)
         {
-            publicationInFlight = !write.Publication.IsCompleted;
+            publicationInFlight = !TryAccountForIndexWrite(write, list);
             if (!publicationInFlight)
             {
-                FinishInFlightHistoryWrite();
                 items = text ? HistoryTextOnly : HistoryWithImage;
                 baseline = text ? _textIndexBaseline : _imageIndexBaseline;
                 if (stamp == baseline?.Stamp)
@@ -76,13 +73,14 @@ public partial class HistoryService
                 List<HistoryInfo> disk = loaded.HistoryItems;
                 HistoryFileUtilities.NormalizeHistoryIds(disk);
                 HistoryFileUtilities.NormalizeHistoryCompatibilityData(disk);
-                if (baseline is null || !TryRebaseHistory(baseline.Rows, items, disk, out List<HistoryInfo> merged))
+                if (baseline is null)
                 {
-                    Debug.WriteLine($"Pending changes to '{fileName}.json' overlap newer disk changes. Leaving both intact.");
+                    Debug.WriteLine($"Could not rebase pending changes to '{fileName}.json' without a baseline.");
                     items = disk;
                     return false;
                 }
 
+                List<HistoryInfo> merged = RebaseHistory(list, baseline.Rows, items, disk);
                 if (text)
                 {
                     _textIndexBaseline = new(stamp, [.. disk]);
@@ -108,13 +106,16 @@ public partial class HistoryService
         throw new IOException($"The {fileName} history index kept changing while it was being loaded.");
     }
 
-    private static bool TryRebaseHistory(HistoryInfo[] baseline, List<HistoryInfo> pending, List<HistoryInfo> disk,
-        out List<HistoryInfo> merged)
+    private List<HistoryInfo> RebaseHistory(HistorySyncList list, HistoryInfo[] baseline,
+        List<HistoryInfo> pending, List<HistoryInfo> disk)
     {
         Dictionary<string, HistoryInfo> original = baseline.DistinctBy(row => row.ID).ToDictionary(row => row.ID);
         Dictionary<string, HistoryInfo> local = pending.DistinctBy(row => row.ID).ToDictionary(row => row.ID);
         Dictionary<string, HistoryInfo> published = disk.ToDictionary(row => row.ID);
         HashSet<string> changedIds = [];
+        HashSet<string> usedIds = new(local.Keys.Concat(published.Keys), StringComparer.OrdinalIgnoreCase);
+        Lazy<HashSet<string>?>? deletedTextIds = list == HistorySyncList.Text ? new(LoadDeletedTextIds) : null;
+        List<HistoryInfo> copies = [];
         foreach (string id in original.Keys.Union(local.Keys))
         {
             HistoryInfo? before = original.GetValueOrDefault(id);
@@ -128,15 +129,61 @@ public partial class HistoryService
 
             if (!SamePersistedRow(before, onDisk))
             {
-                merged = [];
-                return false;
+                if (after is not null)
+                    copies.Add(CreateRebasedConflictCopy(list, after, usedIds, deletedTextIds));
+                else
+                    RejectHistoryDeletion(list, id);
+                continue;
             }
 
             changedIds.Add(id);
         }
 
-        merged = [.. disk.Where(row => !changedIds.Contains(row.ID)), .. pending.Where(row => changedIds.Contains(row.ID))];
-        return true;
+        return [.. disk.Where(row => !changedIds.Contains(row.ID)),
+            .. pending.Where(row => changedIds.Contains(row.ID)), .. copies];
+    }
+
+    private static HistoryInfo CreateRebasedConflictCopy(HistorySyncList list, HistoryInfo local, HashSet<string> usedIds,
+        Lazy<HashSet<string>?>? deletedTextIds)
+    {
+        HistoryInfo copy = local.ShallowCopy();
+        copy.SyncRevision = null;
+        copy.SyncDraft = null;
+        copy.CaptureDateTime = DateTimeOffset.Now;
+
+        if (local.SyncDraft is { ConflictOf: null } draft
+            && Guid.TryParse(local.ID, out Guid originalId) && originalId.ToString() == local.ID
+            && !usedIds.Contains(draft.Id) && deletedTextIds?.Value is { } deleted && !deleted.Contains(draft.Id))
+        {
+            // An open editor already knows how to continue in its branch's reserved copy.
+            copy.ID = draft.Id;
+            usedIds.Add(copy.ID);
+            copy.SyncDraft = draft with { ConflictOf = local.ID };
+        }
+        else
+        {
+            do { copy.ID = Guid.NewGuid().ToString(); }
+            while (!usedIds.Add(copy.ID));
+        }
+
+        Debug.WriteLine($"Preserved a conflicting {list} history edit to '{local.ID}' as '{copy.ID}'.");
+        return copy;
+    }
+
+    private HashSet<string>? LoadDeletedTextIds()
+    {
+        try
+        {
+            return HistorySyncJournalUtilities.Load().Deleted.Concat(_pendingHistoryDeletes.Select(deletion => deletion.Entry))
+                .Where(entry => entry.List == HistorySyncJournalUtilities.TextList)
+                .Select(entry => entry.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException)
+        {
+            Debug.WriteLine($"Could not read deleted text history IDs. Using fresh IDs for conflict copies. {ex}");
+            return null;
+        }
     }
 
     private static bool SamePersistedRow(HistoryInfo? left, HistoryInfo? right) =>

@@ -2299,7 +2299,11 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
 
-        SaveWindowTextToHistoryIfNeeded();
+        if (!SaveWindowTextToHistoryIfNeeded())
+        {
+            e.Cancel = true;
+            return;
+        }
 
         // After the save, which can be what finds out that the item was deleted.
         if (!wasAsked && HasUnsavedDeletedHistoryItem)
