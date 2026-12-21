@@ -42,12 +42,14 @@ public class GrabFrameDiscardEditsMessageTests
         Assert.StartsWith("This Grab Frame has table adjustments (1 divider added). Continuing will discard them", message);
     }
 
-    [Fact]
-    public void DividerEditsNotCounted_UseTheGenericPrompt()
+    [Theory]
+    [InlineData(false, false, true, false)]
+    [InlineData(true, false, false, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(false, true, false, false)] // unfreezing keeps the dividers: nothing to warn about
+    [InlineData(true, true, false, true)]
+    public void PromptsOnlyWhenSomethingWouldBeLost(bool hasWordEdits, bool hasDividerEdits, bool discardsTableAdjustments, bool expected)
     {
-        // Unfreezing keeps the dividers, so a divider-only edit there gets the plain prompt.
-        string message = GrabFrame.BuildDiscardEditsMessage(hasWordEdits: false, addedDividers: 0, removedDividers: 0, isRefresh: false);
-
-        Assert.StartsWith("This Grab Frame has edits that haven't been saved. Continuing will discard them", message);
+        Assert.Equal(expected, GrabFrame.WouldDiscardEdits(hasWordEdits, hasDividerEdits, discardsTableAdjustments));
     }
 }

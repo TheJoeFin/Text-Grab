@@ -351,6 +351,12 @@
                             IsChecked="{Binding IsChecked, ElementName=TableToggleButton, Mode=TwoWay}" />
                         <MenuItem x:Name="EditTableMenuItem" Header="Table">
                             <MenuItem
+                                x:Name="CopyTableMenuItem"
+                                Click="CopyTableMenuItem_Click"
+                                Header="Copy Table"
+                                ToolTip="Copy the table's cells, to paste as a table" />
+                            <Separator />
+                            <MenuItem
                                 x:Name="AddTableRowMenuItem"
                                 Click="AddTableRowMenuItem_Click"
                                 Header="Add Row" />
@@ -1265,6 +1271,11 @@
                             ToolTip="(T) Analyze content as tables">
                             <ToggleButton.ContextMenu>
                                 <ContextMenu>
+                                    <MenuItem
+                                        x:Name="TableToggleCopyTableMenuItem"
+                                        Click="CopyTableMenuItem_Click"
+                                        Header="Copy Table" />
+                                    <Separator />
                                     <MenuItem
                                         x:Name="TableToggleAddRowMenuItem"
                                         Click="AddTableRowMenuItem_Click"

@@ -303,7 +303,7 @@ public static class ResultTableRenderer
             MinWidth = 0,
             MinHeight = 0,
             Padding = new Thickness(0),
-            Focusable = false,
+            FocusVisualStyle = BuildCopyButtonFocusStyle(scale),
             Background = background,
             Cursor = Cursors.Hand,
             Opacity = CopyButtonRestingOpacity,
@@ -317,14 +317,41 @@ public static class ResultTableRenderer
             },
         };
 
-        button.MouseEnter += (_, _) => button.Opacity = 1;
-        button.MouseLeave += (_, _) => button.Opacity = CopyButtonRestingOpacity;
+        void UpdateOpacity() =>
+            button.Opacity = button.IsMouseOver || button.IsKeyboardFocused ? 1 : CopyButtonRestingOpacity;
+
+        button.MouseEnter += (_, _) => UpdateOpacity();
+        button.MouseLeave += (_, _) => UpdateOpacity();
+        button.IsKeyboardFocusedChanged += (_, _) => UpdateOpacity();
 
         AutomationProperties.SetName(button, label);
         AutomationProperties.SetAutomationId(
             button,
             target.IsRow ? $"GrabFrame.TableCopyRow.{target.Index}" : $"GrabFrame.TableCopyColumn.{target.Index}");
         return button;
+    }
+
+    /// <summary>
+    /// The ring around a copy button reached with the keyboard: dark with a light edge, to show on
+    /// whatever the table is drawn over.
+    /// </summary>
+    private static Style BuildCopyButtonFocusStyle(double scale)
+    {
+        FrameworkElementFactory outerRing = new(typeof(Border));
+        outerRing.SetValue(FrameworkElement.MarginProperty, new Thickness(-3 * scale));
+        outerRing.SetValue(Border.BorderBrushProperty, Brushes.White);
+        outerRing.SetValue(Border.BorderThicknessProperty, new Thickness(1 * scale));
+        outerRing.SetValue(Border.CornerRadiusProperty, new CornerRadius(5 * scale));
+
+        FrameworkElementFactory innerRing = new(typeof(Border));
+        innerRing.SetValue(Border.BorderBrushProperty, Brushes.Black);
+        innerRing.SetValue(Border.BorderThicknessProperty, new Thickness(2 * scale));
+        innerRing.SetValue(Border.CornerRadiusProperty, new CornerRadius(4 * scale));
+        outerRing.AppendChild(innerRing);
+
+        Style style = new(typeof(Control));
+        style.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(Control)) { VisualTree = outerRing }));
+        return style;
     }
 
     private static ControlTemplate BuildCopyButtonTemplate(double cornerRadius)

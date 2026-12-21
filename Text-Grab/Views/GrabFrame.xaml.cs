@@ -841,6 +841,8 @@ public partial class GrabFrame : Window
         bool canEditTable = TableToggleButton.IsChecked is true && wordBorders.Count > 0;
 
         EditTableMenuItem.IsEnabled = canEditTable;
+        CopyTableMenuItem.IsEnabled = canEditTable;
+        TableToggleCopyTableMenuItem.IsEnabled = canEditTable;
         AddTableRowMenuItem.IsEnabled = canEditTable;
         AddTableColumnMenuItem.IsEnabled = canEditTable;
         CancelTablePlacementMenuItem.IsEnabled = tableEditState.IsPlacementActive;
@@ -4865,13 +4867,12 @@ public partial class GrabFrame : Window
     /// <summary>
     /// Gate for refresh paths (the Refresh button, middle-mouse window move, etc.) that would
     /// otherwise silently discard word borders or table dividers the user has tweaked. Returns
-    /// true immediately, with no prompt, when there are none. With
-    /// <paramref name="discardsTableAdjustments"/> (the path also drops the dividers placed or
-    /// removed) the prompt counts them.
+    /// true immediately, with no prompt, when nothing would be lost. Dividers placed or removed
+    /// only count with <paramref name="discardsTableAdjustments"/>: the other paths keep them.
     /// </summary>
     private async Task<bool> ConfirmDiscardWordEditsAsync(bool discardsTableAdjustments = false, bool isRefresh = false)
     {
-        if (!hasUnsavedWordEdits && !tableEditState.HasSeparatorEdits)
+        if (!WouldDiscardEdits(hasUnsavedWordEdits, tableEditState.HasSeparatorEdits, discardsTableAdjustments))
             return true;
 
         int addedDividers = discardsTableAdjustments ? tableEditState.AddedSeparatorCount : 0;
@@ -4887,6 +4888,9 @@ public partial class GrabFrame : Window
 
         return result == Wpf.Ui.Controls.MessageBoxResult.Primary;
     }
+
+    internal static bool WouldDiscardEdits(bool hasWordEdits, bool hasDividerEdits, bool discardsTableAdjustments) =>
+        hasWordEdits || (discardsTableAdjustments && hasDividerEdits);
 
     /// <summary>The discard-edits prompt: what the frame has that would be lost, and what loses it.</summary>
     internal static string BuildDiscardEditsMessage(bool hasWordEdits, int addedDividers, int removedDividers, bool isRefresh)
