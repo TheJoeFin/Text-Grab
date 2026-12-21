@@ -58,13 +58,16 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
     private readonly DispatcherTimer debounceTimer = new();
     private bool isSyncingTextProperties;
     /// <summary>
-    /// Snapshot of <see cref="Word"/> taken when the edit textbox gains focus, so
+    /// Snapshot of <see cref="DisplayText"/> taken when the edit textbox gains focus, so
     /// <see cref="EditWordTextBox_LostFocus"/> can tell whether the user actually changed
     /// anything and, if so, record it as an undoable edit. The live TwoWay binding on the
     /// textbox updates <see cref="Word"/>/<see cref="DisplayText"/> on every keystroke with no
     /// other commit point, so without this the GrabFrame never learns an edit happened.
     /// </summary>
     private string? textEditStartValue;
+
+    /// <summary>The owner to go back to if the box is put on the canvas again.</summary>
+    private WeakReference<GrabFrame>? ownerWhenUnloaded;
     private double left = 0;
     private SolidColorBrush matchingBackground = new(Colors.Black);
     private double top = 0;
@@ -205,7 +208,10 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
             if (IsReadOnly)
                 throw new ElementNotEnabledException();
 
+            // Assistive technology and automation edit on the person's behalf: an edit like typing.
+            string oldDisplayText = WordBorder.DisplayText;
             WordBorder.DisplayText = value;
+            WordBorder.RecordTextChange(oldDisplayText);
         }
 
         internal void RaiseValueChanged(string oldValue, string newValue) =>
@@ -361,6 +367,21 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
     {
         Rect wbRect = new(Left, Top, Width, Height);
         return rectToCheck.IntersectsWith(wbRect);
+    }
+
+    /// <summary>Moves and sizes the box, and the text in it, along with a canvas that was scaled.</summary>
+    public void ScalePosition(double widthScale, double heightScale)
+    {
+        Left *= widthScale;
+        Top *= heightScale;
+        Width *= widthScale;
+        Height *= heightScale;
+
+        if (DisplayLineHeight > 0)
+            DisplayLineHeight *= heightScale;
+
+        if (DisplayFontSize > 0)
+            DisplayFontSize *= heightScale;
     }
 
     public void Select()
@@ -544,7 +565,7 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
     private void EditWordTextBox_GotFocus(object sender, RoutedEventArgs e)
     {
         Select();
-        textEditStartValue = Word;
+        textEditStartValue = DisplayText;
 
         // The user focusing a word's edit box is a strong signal they are about to correct
         // recognized text, so freeze the frame to keep it from resetting while they edit.
@@ -556,15 +577,32 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
         // The textbox binds Text to DisplayText/Word live (UpdateSourceTrigger=PropertyChanged),
         // so typing alone never tells the GrabFrame an edit happened. Losing focus is the only
         // commit point, so diff against the value captured on focus and record it here.
-        if (textEditStartValue is not string oldWord)
+        if (textEditStartValue is not string oldDisplayText)
             return;
 
         textEditStartValue = null;
 
-        if (oldWord == Word)
+        if (oldDisplayText == DisplayText)
             return;
 
-        OwnerGrabFrame?.UndoableWordChange(this, oldWord, true);
+        OwnerGrabFrame?.UndoableWordChange(this, oldDisplayText, true);
+    }
+
+    /// <summary>
+    /// Records a change made in code on the person's behalf as an undo step. While the text box is
+    /// being edited, the step also covers what was typed so far, and leaving the box doesn't record
+    /// it again.
+    /// </summary>
+    private void RecordTextChange(string oldDisplayText)
+    {
+        if (textEditStartValue is string editStart)
+        {
+            oldDisplayText = editStart;
+            textEditStartValue = DisplayText;
+        }
+
+        if (oldDisplayText != DisplayText)
+            OwnerGrabFrame?.UndoableWordChange(this, oldDisplayText, true);
     }
 
     private void EditWordTextBox_MouseDown(object sender, MouseButtonEventArgs e)
@@ -622,32 +660,33 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
 
     private void TryToAlphaMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        string oldWord = Word;
+        string oldDisplayText = DisplayText;
         if (EditWordTextBox.SelectedText != string.Empty)
             EditWordTextBox.SelectedText = EditWordTextBox.SelectedText.TryFixToLetters();
         else
             Word = Word.TryFixToLetters();
 
-        OwnerGrabFrame?.UndoableWordChange(this, oldWord, true);
+        RecordTextChange(oldDisplayText);
     }
 
     private void TryToNumberMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        string oldWord = Word;
+        string oldDisplayText = DisplayText;
         if (EditWordTextBox.SelectedText != string.Empty)
             EditWordTextBox.SelectedText = EditWordTextBox.SelectedText.TryFixToNumbers();
         else
             Word = Word.TryFixToNumbers();
 
-        OwnerGrabFrame?.UndoableWordChange(this, oldWord, true);
+        RecordTextChange(oldDisplayText);
     }
 
     private void MakeSingleLineMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        string oldWord = Word;
-        Word = Word.MakeStringSingleLine();
+        // From the displayed text: a box with single-line output already has a single-line Word.
+        string oldDisplayText = DisplayText;
+        DisplayText = DisplayText.MakeStringSingleLine();
 
-        OwnerGrabFrame?.UndoableWordChange(this, oldWord, true);
+        RecordTextChange(oldDisplayText);
     }
 
     private void WordBorder_MouseEnter(object sender, RoutedEventArgs e)
@@ -692,21 +731,40 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
         else
             Select();
     }
+
+    /// <summary>
+    /// Lets go of what the box holds while it is off the canvas. It may come back (an undo of its
+    /// removal), so <see cref="WordBorder_Loaded"/> takes it all up again.
+    /// </summary>
     private void WordBorderControl_Unloaded(object sender, RoutedEventArgs e)
     {
-        this.MouseDoubleClick -= WordBorderControl_MouseDoubleClick;
-        this.MouseDown -= WordBorderControl_MouseDown;
-        this.Unloaded -= WordBorderControl_Unloaded;
-        Loaded -= WordBorder_Loaded;
+        MouseDoubleClick -= WordBorderControl_MouseDoubleClick;
         SizeChanged -= WordBorder_SizeChanged;
 
         debounceTimer.Stop();
         debounceTimer.Tick -= DebounceTimer_Tick;
 
+        if (OwnerGrabFrame is GrabFrame owner)
+            ownerWhenUnloaded = new WeakReference<GrabFrame>(owner);
         OwnerGrabFrame = null;
     }
 
-    private void WordBorder_Loaded(object sender, RoutedEventArgs e) => ApplyTextLayout();
+    private void WordBorder_Loaded(object sender, RoutedEventArgs e)
+    {
+        // Removed first, so the first load doesn't attach them twice.
+        MouseDoubleClick -= WordBorderControl_MouseDoubleClick;
+        MouseDoubleClick += WordBorderControl_MouseDoubleClick;
+        SizeChanged -= WordBorder_SizeChanged;
+        SizeChanged += WordBorder_SizeChanged;
+        debounceTimer.Tick -= DebounceTimer_Tick;
+        debounceTimer.Tick += DebounceTimer_Tick;
+
+        if (OwnerGrabFrame is null && ownerWhenUnloaded?.TryGetTarget(out GrabFrame? owner) is true)
+            OwnerGrabFrame = owner;
+        ownerWhenUnloaded = null;
+
+        ApplyTextLayout();
+    }
 
     private void WordBorder_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyTextLayout();
 
@@ -754,10 +812,10 @@ public partial class WordBorder : UserControl, INotifyPropertyChanged
             // Update the word with translation
             if (!string.IsNullOrWhiteSpace(translatedText) && translatedText != originalWord)
             {
-                // Notify the owner GrabFrame of the change for undo support
-                OwnerGrabFrame?.UndoableWordChange(this, originalWord, true);
-
+                // Record it after the change: the step keeps the box's text as its new text.
+                string oldDisplayText = DisplayText;
                 Word = translatedText;
+                RecordTextChange(oldDisplayText);
             }
         }
         catch (Exception ex)

@@ -52,8 +52,14 @@ public partial class GrabFrame
     private TableGridLayout? pdfCellBordersLayout;
     private double pdfCellBordersContentScale = 1;
 
-    /// <summary>Each generated cell box and the text it was made with, to tell whether the user changed any.</summary>
-    private readonly Dictionary<WordBorder, string> pdfGeneratedCellText = [];
+    /// <summary>
+    /// What a cell box was generated with: its text, and where it was, with the zoom's scaling
+    /// (<see cref="tableOverlayScaleX"/>, <see cref="tableOverlayScaleY"/>) taken out.
+    /// </summary>
+    private readonly record struct GeneratedPdfCell(string Text, Rect UnscaledBounds);
+
+    /// <summary>Each generated cell box and what it was made with, to tell whether the user changed any.</summary>
+    private readonly Dictionary<WordBorder, GeneratedPdfCell> pdfGeneratedCells = [];
 
     /// <summary>While a table edit is being recorded (<see cref="RecordTableEdit"/>): rebuilt cell boxes join its undo step.</summary>
     private bool isRecordingTableEdit;
@@ -82,7 +88,7 @@ public partial class GrabFrame
         currentPdfTableLayout = null;
         currentPdfTableRows = [];
         pdfCellBordersLayout = null;
-        pdfGeneratedCellText.Clear();
+        pdfGeneratedCells.Clear();
     }
 
     /// <summary>
@@ -208,7 +214,7 @@ public partial class GrabFrame
     /// </summary>
     private List<WordBorder> CreatePdfCellBorders(TableGridLayout? layout, DpiScale dpi, System.Drawing.Bitmap bmp)
     {
-        pdfGeneratedCellText.Clear();
+        pdfGeneratedCells.Clear();
         pdfCellBordersLayout = layout;
         pdfCellBordersContentScale = CurrentContentScale;
 
@@ -329,7 +335,7 @@ public partial class GrabFrame
                 wordBorder.ResultColumnID = column;
             }
 
-            pdfGeneratedCellText[wordBorder] = wordBorder.DisplayText;
+            pdfGeneratedCells[wordBorder] = new GeneratedPdfCell(wordBorder.DisplayText, GetUnscaledBounds(wordBorder));
             borders.Add(wordBorder);
         }
 
@@ -473,10 +479,24 @@ public partial class GrabFrame
     private bool ArePdfCellBordersUnedited()
     {
         List<WordBorder> textBorders = [.. wordBorders.Where(wordBorder => !wordBorder.IsBarcode)];
-        return textBorders.Count == pdfGeneratedCellText.Count
-            && textBorders.All(wordBorder => pdfGeneratedCellText.TryGetValue(wordBorder, out string? generatedText)
-                && wordBorder.DisplayText == generatedText);
+        return textBorders.Count == pdfGeneratedCells.Count
+            && textBorders.All(wordBorder => pdfGeneratedCells.TryGetValue(wordBorder, out GeneratedPdfCell generated)
+                && wordBorder.DisplayText == generated.Text
+                && IsSamePlace(GetUnscaledBounds(wordBorder), generated.UnscaledBounds));
+
+        // Moving or resizing a box is an edit too. The tolerance is for rounding as the zoom changes.
+        static bool IsSamePlace(Rect a, Rect b) =>
+            Math.Abs(a.X - b.X) < 0.5
+            && Math.Abs(a.Y - b.Y) < 0.5
+            && Math.Abs(a.Width - b.Width) < 0.5
+            && Math.Abs(a.Height - b.Height) < 0.5;
     }
+
+    private Rect GetUnscaledBounds(WordBorder wordBorder) => new(
+        wordBorder.Left / tableOverlayScaleX,
+        wordBorder.Top / tableOverlayScaleY,
+        wordBorder.Width / tableOverlayScaleX,
+        wordBorder.Height / tableOverlayScaleY);
 
     /// <summary>
     /// Replaces the cell boxes with ones for <paramref name="layout"/>. Only called while the boxes
@@ -1031,7 +1051,7 @@ public partial class GrabFrame
         double OverlayScaleY,
         TableGridLayout? PdfCellBordersLayout,
         double PdfCellBordersContentScale,
-        IReadOnlyDictionary<WordBorder, string> PdfGeneratedCellText)
+        IReadOnlyDictionary<WordBorder, GeneratedPdfCell> PdfGeneratedCells)
     {
         /// <summary>Whether <paramref name="other"/> leaves the table as this one does.</summary>
         public bool IsSameTable(TableEditSnapshot other) =>
@@ -1051,7 +1071,7 @@ public partial class GrabFrame
         tableOverlayScaleY,
         pdfCellBordersLayout,
         pdfCellBordersContentScale,
-        new Dictionary<WordBorder, string>(pdfGeneratedCellText));
+        new Dictionary<WordBorder, GeneratedPdfCell>(pdfGeneratedCells));
 
     /// <summary>
     /// Puts the table back as <paramref name="snapshot"/> had it. Runs in the middle of an undo or
@@ -1082,9 +1102,9 @@ public partial class GrabFrame
 
         pdfCellBordersLayout = snapshot.PdfCellBordersLayout;
         pdfCellBordersContentScale = snapshot.PdfCellBordersContentScale;
-        pdfGeneratedCellText.Clear();
-        foreach ((WordBorder cellBorder, string generatedText) in snapshot.PdfGeneratedCellText)
-            pdfGeneratedCellText[cellBorder] = generatedText;
+        pdfGeneratedCells.Clear();
+        foreach ((WordBorder cellBorder, GeneratedPdfCell generated) in snapshot.PdfGeneratedCells)
+            pdfGeneratedCells[cellBorder] = generated;
     }
 
     /// <summary>

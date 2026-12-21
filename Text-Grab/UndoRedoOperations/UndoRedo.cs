@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
+using Text_Grab.Controls;
 
 namespace Text_Grab.UndoRedoOperations;
 
@@ -38,6 +40,27 @@ internal class UndoRedo
         TransactionId = 0;
         HighestUsedTransactionId = 0;
         ActiveTransactionIdCount = 0;
+    }
+
+    /// <summary>
+    /// Keeps the history in step with a canvas that was scaled: scales the word boxes only the
+    /// history still holds and the positions its operations remember, so an undo or redo puts them
+    /// where they belong at the new scale.
+    /// </summary>
+    /// <param name="liveWordBorders">The boxes on the canvas, which the caller scales.</param>
+    public void ScaleHistory(double widthScale, double heightScale, IEnumerable<WordBorder> liveWordBorders)
+    {
+        HashSet<WordBorder> scaledWordBorders = [.. liveWordBorders];
+        foreach (IUndoRedoOperation operation in UndoStack.Concat(RedoStack))
+        {
+            operation.ScaleStoredPositions(widthScale, heightScale);
+
+            foreach (WordBorder wordBorder in operation.GetWordBorders())
+            {
+                if (scaledWordBorders.Add(wordBorder))
+                    wordBorder.ScalePosition(widthScale, heightScale);
+            }
+        }
     }
 
     internal void AddOperationToUndoStack(IUndoRedoOperation operation)
@@ -120,7 +143,7 @@ internal class UndoRedo
     }
 
     private void InsertChangeWordOperation(GrabFrameOperationArgs args) => AddOperationToUndoStack(
-        new ChangeWord(TransactionId, args.WordBorder, args.OldWord, args.NewWord));
+        new ChangeWord(TransactionId, args.WordBorder, args.OldDisplayText, args.NewDisplayText));
 
     private void InsertAddWordBorderOperation(GrabFrameOperationArgs args) => AddOperationToUndoStack(
         new AddWordBorder(TransactionId, args.WordBorder, args.GrabFrameCanvas, args.WordBorders));

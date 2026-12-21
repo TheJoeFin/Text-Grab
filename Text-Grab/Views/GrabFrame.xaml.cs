@@ -1404,18 +1404,9 @@ public partial class GrabFrame : Window
         }
 
         foreach (WordBorder wordBorder in wordBorders)
-        {
-            wordBorder.Left *= widthScale;
-            wordBorder.Top *= heightScale;
-            wordBorder.Width *= widthScale;
-            wordBorder.Height *= heightScale;
+            wordBorder.ScalePosition(widthScale, heightScale);
 
-            if (wordBorder.DisplayLineHeight > 0)
-                wordBorder.DisplayLineHeight *= heightScale;
-
-            if (wordBorder.DisplayFontSize > 0)
-                wordBorder.DisplayFontSize *= heightScale;
-        }
+        UndoRedo.ScaleHistory(widthScale, heightScale, wordBorders);
 
         foreach (PdfTextLineOverlay pdfTextLine in pdfTextLineOverlays)
         {
@@ -1960,8 +1951,16 @@ public partial class GrabFrame : Window
         }
     }
 
-    public void UndoableWordChange(WordBorder wordBorder, string oldWord, bool isSingleTransaction)
+    /// <summary>
+    /// Records a change already made to <paramref name="wordBorder"/>'s text as an undo step, and
+    /// has the search and the frame's text catch up with it.
+    /// </summary>
+    /// <param name="oldDisplayText">The box's <see cref="WordBorder.DisplayText"/> before the change.</param>
+    public void UndoableWordChange(WordBorder wordBorder, string oldDisplayText, bool isSingleTransaction)
     {
+        reSearchTimer.Stop();
+        reSearchTimer.Start();
+
         ShouldSaveOnClose = true;
         hasUnsavedWordEdits = true;
         if (isSingleTransaction)
@@ -1970,8 +1969,8 @@ public partial class GrabFrame : Window
         UndoRedo.InsertUndoRedoOperation(UndoRedoOperation.ChangeWord, new GrabFrameOperationArgs()
         {
             WordBorder = wordBorder,
-            OldWord = oldWord,
-            NewWord = wordBorder.Word
+            OldDisplayText = oldDisplayText,
+            NewDisplayText = wordBorder.DisplayText
         });
 
         if (isSingleTransaction)
@@ -5462,9 +5461,9 @@ public partial class GrabFrame : Window
         UndoRedo.StartTransaction();
         foreach (WordBorder wb in wbToEdit)
         {
-            string oldWord = wb.Word;
+            string oldDisplayText = wb.DisplayText;
             wb.Word = wb.Word.TryFixToLetters();
-            UndoableWordChange(wb, oldWord, false);
+            UndoableWordChange(wb, oldDisplayText, false);
         }
         UndoRedo.EndTransaction();
     }
@@ -5479,9 +5478,9 @@ public partial class GrabFrame : Window
         UndoRedo.StartTransaction();
         foreach (WordBorder wb in wbToEdit)
         {
-            string oldWord = wb.Word;
+            string oldDisplayText = wb.DisplayText;
             wb.Word = wb.Word.TryFixToNumbers();
-            UndoableWordChange(wb, oldWord, false);
+            UndoableWordChange(wb, oldDisplayText, false);
         }
         UndoRedo.EndTransaction();
     }
