@@ -35,11 +35,42 @@ public class ZoomBorderGestureTests
         Assert.True(zoomBorder.CanPan);
     }
 
+    [WpfFact]
+    public void CenteredContentNeverLeavesAGapOnceItFillsTheFrame()
+    {
+        Border content = new() { Width = 100, Height = 100, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        ZoomBorder zoomBorder = new() { Width = 400, Height = 300, Child = content };
+        zoomBorder.Measure(new Size(400, 300));
+        zoomBorder.Arrange(new Rect(0, 0, 400, 300));
+
+        // Around a spot off its middle, so keeping that spot still would leave a gap on the left.
+        zoomBorder.ZoomAt(new Point(160, 110), 4);
+        AssertCovers();
+
+        zoomBorder.PanBy(new Vector(1000, 1000));
+        AssertCovers();
+
+        zoomBorder.ZoomAt(new Point(200, 150), 1.5);
+        zoomBorder.PanBy(new Vector(-5000, 5000));
+        AssertCovers();
+        Assert.Equal(400, content.TranslatePoint(new Point(100, 0), zoomBorder).X, 6);
+        Assert.Equal(0, content.TranslatePoint(new Point(0, 0), zoomBorder).Y, 6);
+
+        void AssertCovers()
+        {
+            Point topLeft = content.TranslatePoint(new Point(0, 0), zoomBorder);
+            Point bottomRight = content.TranslatePoint(new Point(100, 100), zoomBorder);
+            Assert.True(topLeft.X <= 1e-6 && topLeft.Y <= 1e-6, $"Gap at the top left: {topLeft}");
+            Assert.True(bottomRight.X >= 400 - 1e-6 && bottomRight.Y >= 300 - 1e-6, $"Gap at the bottom right: {bottomRight}");
+        }
+    }
+
     [WpfTheory]
-    [InlineData(2)]
-    [InlineData(1.25)]
-    [InlineData(1.5)]
-    public void PinchKeepsTheSpotUnderTheFingersWhenTheContentIsCentered(double factor)
+    [InlineData(1.1, 180, 160)]
+    [InlineData(1.25, 180, 160)]
+    [InlineData(1.5, 200, 150)]  // larger: any spot but the middle meets the frame's edges on the way
+    [InlineData(2, 200, 150)]
+    public void PinchKeepsTheSpotUnderTheFingersWhenTheContentIsCentered(double factor, double anchorX, double anchorY)
     {
         // An opened image of another shape than the frame: the content is smaller than the border and centered,
         // so it doesn't start at the border's corner.
@@ -47,7 +78,7 @@ public class ZoomBorderGestureTests
         ZoomBorder zoomBorder = new() { Width = 400, Height = 300, Child = content };
         zoomBorder.Measure(new Size(400, 300));
         zoomBorder.Arrange(new Rect(0, 0, 400, 300));
-        Point anchor = new(180, 160);
+        Point anchor = new(anchorX, anchorY);
         Point underFingers = zoomBorder.TranslatePoint(anchor, content);
 
         // Several small steps, as a real pinch arrives.

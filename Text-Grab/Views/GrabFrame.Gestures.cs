@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
+using System.Windows.Threading;
 using Text_Grab.Controls;
 using Text_Grab.Utilities;
 
@@ -67,6 +68,15 @@ public partial class GrabFrame
 
     /// <summary>Two fingers are panning and pinching right now.</summary>
     private bool isTouchNavigating;
+
+    /// <summary>One or both of those fingers moved and the view hasn't followed yet.</summary>
+    private bool isTouchNavigationMovePending;
+
+    /// <summary>
+    /// A finger went down to place a table divider, which happens when it lifts: until then a second finger can
+    /// still turn it into a pinch.
+    /// </summary>
+    private bool isTouchPlacementPending;
 
     /// <summary>
     /// From a second finger landing until the touch is over: the first finger's input, which WPF also sends
@@ -395,10 +405,33 @@ public partial class GrabFrame
             return;
         }
 
-        (Vector pan, double zoom) = twoFingerTracker.Update(
-            contentTouches[firstNavigationTouch],
-            contentTouches[secondNavigationTouch],
-            out Point anchor);
+        // Each finger's move is an event of its own. One finger's new position with the other's old one looks
+        // like a pinch, so wait until the moves that arrived together are all in: they come at Input priority.
+        if (isTouchNavigationMovePending)
+            return;
+
+        isTouchNavigationMovePending = true;
+        _ = Dispatcher.BeginInvoke(ApplyPendingTouchNavigationMove, DispatcherPriority.Background);
+    }
+
+    /// <summary>Pans and zooms to where the two fingers are now, if they moved since the last time.</summary>
+    private void ApplyPendingTouchNavigationMove()
+    {
+        if (!isTouchNavigationMovePending)
+            return;
+
+        isTouchNavigationMovePending = false;
+
+        if (!isTouchNavigating
+            || firstNavigationTouch is null
+            || secondNavigationTouch is null
+            || !contentTouches.TryGetValue(firstNavigationTouch, out Point firstPosition)
+            || !contentTouches.TryGetValue(secondNavigationTouch, out Point secondPosition))
+        {
+            return;
+        }
+
+        (Vector pan, double zoom) = twoFingerTracker.Update(firstPosition, secondPosition, out Point anchor);
 
         if (pan != default)
             MainZoomBorder.PanBy(pan);
@@ -409,6 +442,9 @@ public partial class GrabFrame
 
     private void Window_PreviewTouchUp(object? sender, TouchEventArgs e)
     {
+        // While both fingers' positions are still known.
+        ApplyPendingTouchNavigationMove();
+
         if (!contentTouches.Remove(e.TouchDevice))
             return;
 
@@ -435,6 +471,7 @@ public partial class GrabFrame
         (TouchDevice first, Point firstPosition) = contentTouches.First();
         (TouchDevice second, Point secondPosition) = contentTouches.Last();
 
+        isTouchNavigationMovePending = false;
         isTouchNavigating = true;
         isTouchNavigationSession = true;
         firstNavigationTouch = first;
@@ -453,6 +490,8 @@ public partial class GrabFrame
     {
         if (!isTouchNavigating)
             return;
+
+        ApplyPendingTouchNavigationMove();
 
         // Cleared first, so the LostTouchCapture that releasing raises is ignored.
         isTouchNavigating = false;
@@ -478,6 +517,8 @@ public partial class GrabFrame
         isSelecting = false;
         isMiddleDown = false;
         pendingTableDividerClick = null;
+        isTouchPlacementPending = false;
+        ClearTablePlacementPreview();
         CursorClipper.UnClipCursor();
 
         try { RectanglesCanvas.Children.Remove(selectBorder); } catch (Exception) { }

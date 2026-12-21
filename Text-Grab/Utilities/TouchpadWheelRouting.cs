@@ -41,7 +41,8 @@ internal sealed class TouchpadWheelRouting
 {
     /// <summary>
     /// A trackpad slide ends with a tail of momentum messages, which Windows may not label as the touchpad's.
-    /// Any wheel message this soon after one from the touchpad belongs to the same gesture.
+    /// Any wheel message this soon after the gesture's last one belongs to it, up to
+    /// <see cref="MomentumMilliseconds"/>.
     /// </summary>
     public const int GestureGapMilliseconds = 300;
 
@@ -52,6 +53,14 @@ internal sealed class TouchpadWheelRouting
     /// </summary>
     public const int ContactSilenceMilliseconds = 500;
 
+    /// <summary>
+    /// How long after the last message known to be the touchpad's its momentum can go on. A mouse wheel turned
+    /// right after a slide is taken for momentum, so without a limit scrolling on would keep panning.
+    /// </summary>
+    public const int MomentumMilliseconds = 1500;
+
+    // The last message taken as part of the gesture, and the last one known to be the touchpad's.
+    private long lastGestureTime;
     private long lastTouchpadTime;
     private bool hasTouchpadTime;
 
@@ -96,16 +105,24 @@ internal sealed class TouchpadWheelRouting
     /// </summary>
     public bool IsTouchpad(WheelInputSource source, long time)
     {
-        bool isTouchpad = source == WheelInputSource.Touchpad
-            || (hasTouchpadTime && time - lastTouchpadTime is >= 0 and <= GestureGapMilliseconds);
-
-        if (isTouchpad)
+        if (source == WheelInputSource.Touchpad)
         {
+            lastGestureTime = time;
             lastTouchpadTime = time;
             hasTouchpadTime = true;
+            return true;
         }
 
-        return isTouchpad;
+        bool isMomentum = hasTouchpadTime
+            && time - lastGestureTime is >= 0 and <= GestureGapMilliseconds
+            && time - lastTouchpadTime <= MomentumMilliseconds;
+
+        if (isMomentum)
+            lastGestureTime = time;
+        else
+            hasTouchpadTime = false;
+
+        return isMomentum;
     }
 
     public static GrabFrameWheelAction Classify(bool isTouchpad, bool isHorizontal, bool isCtrlDown)

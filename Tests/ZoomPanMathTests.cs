@@ -10,7 +10,21 @@ public class ZoomPanMathTests
     [InlineData(400, 0.5, 0, 200)]
     public void TranslationRangeKeepsContentCoveringOrInsideTheFrame(double extent, double scale, double min, double max)
     {
-        (double actualMin, double actualMax) = ZoomPanMath.GetTranslationRange(extent, scale);
+        (double actualMin, double actualMax) = ZoomPanMath.GetTranslationRange(extent, scale, viewport: extent, offset: 0);
+
+        Assert.Equal(min, actualMin, 6);
+        Assert.Equal(max, actualMax, 6);
+    }
+
+    [Theory]
+    [InlineData(1.0, 0, 0)]        // at its place
+    [InlineData(1.5, -50, 0)]      // still well inside the frame: covers its place
+    [InlineData(3.0, -150, -50)]   // nearly the frame's size: also stays inside the frame
+    [InlineData(4.0, -150, -150)]  // exactly fills the frame
+    [InlineData(6.0, -350, -150)]  // larger: either edge reaches the frame's, never further
+    public void TranslationRangeAccountsForCenteredContent(double scale, double min, double max)
+    {
+        (double actualMin, double actualMax) = ZoomPanMath.GetTranslationRange(100, scale, viewport: 400, offset: 150);
 
         Assert.Equal(min, actualMin, 6);
         Assert.Equal(max, actualMax, 6);
@@ -68,8 +82,8 @@ public class ZoomPanMathTests
         double clamped = ZoomPanMath.ClampZoomTranslation(
             zoomed,
             previous,
-            ZoomPanMath.GetTranslationRange(400, 2),
-            ZoomPanMath.GetTranslationRange(400, 1.5));
+            ZoomPanMath.GetTranslationRange(400, 2, 400, 0),
+            ZoomPanMath.GetTranslationRange(400, 1.5, 400, 0));
 
         Assert.Equal(-200, clamped, 6);
     }
@@ -83,8 +97,8 @@ public class ZoomPanMathTests
         double clamped = ZoomPanMath.ClampZoomTranslation(
             zoomed,
             previous,
-            ZoomPanMath.GetTranslationRange(400, 2),
-            ZoomPanMath.GetTranslationRange(400, 2.5));
+            ZoomPanMath.GetTranslationRange(400, 2, 400, 0),
+            ZoomPanMath.GetTranslationRange(400, 2.5, 400, 0));
 
         Assert.Equal(zoomed, clamped, 6);
     }

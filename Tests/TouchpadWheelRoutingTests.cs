@@ -44,6 +44,23 @@ public class TouchpadWheelRoutingTests
     }
 
     [Fact]
+    public void AMouseWheelTurnedRightAfterASlideDoesNotPanForever()
+    {
+        TouchpadWheelRouting routing = new();
+        Assert.True(routing.IsTouchpad(WheelInputSource.Touchpad, 1000));
+
+        long limit = 1000 + TouchpadWheelRouting.MomentumMilliseconds;
+        for (long time = 1100; time <= limit; time += 100)
+            Assert.True(routing.IsTouchpad(WheelInputSource.Mouse, time));
+
+        // No pause between the ticks, but nothing more from the touchpad either: it is the mouse, and stays it.
+        for (long time = limit + 100; time <= limit + 1000; time += 100)
+            Assert.False(routing.IsTouchpad(WheelInputSource.Mouse, time));
+
+        Assert.True(routing.IsTouchpad(WheelInputSource.Touchpad, limit + 1100));
+    }
+
+    [Fact]
     public void TouchpadFingersCountWhileTheyAreDown()
     {
         TouchpadWheelRouting routing = new();

@@ -4142,6 +4142,16 @@ public partial class GrabFrame : Window
 
             if (e.ChangedButton == MouseButton.Left)
             {
+                if (IsFromTouch(e))
+                {
+                    // The start of a tap or of a pinch; RectanglesCanvas_MouseUp places the divider for a tap.
+                    isTouchPlacementPending = true;
+                    interactionSurface.CaptureMouse();
+                    UpdateTablePlacementPreview(e.GetPosition(RectanglesCanvas));
+                    e.Handled = true;
+                    return;
+                }
+
                 e.Handled = TryCommitTablePlacement(e.GetPosition(RectanglesCanvas));
                 return;
             }
@@ -4306,7 +4316,19 @@ public partial class GrabFrame : Window
         CursorClipper.UnClipCursor();
         Mouse.Captured?.ReleaseMouseCapture();
 
+        bool isTouchPlacement = isTouchPlacementPending;
+        isTouchPlacementPending = false;
+
         if (tableEditState.IsPlacementActive)
+        {
+            if (isTouchPlacement)
+                e.Handled = TryCommitTablePlacement(e.GetPosition(RectanglesCanvas));
+
+            return;
+        }
+
+        // The placement was canceled with the finger still down: its lifting is not a click of its own.
+        if (isTouchPlacement)
             return;
 
         if (e.ChangedButton == MouseButton.Middle && scrollBehavior != ScrollBehavior.Zoom)

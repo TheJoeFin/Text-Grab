@@ -149,10 +149,8 @@ public class ZoomBorder : Border
 
         ScaleTransform st = GetScaleTransform(child);
         TranslateTransform tt = GetTranslateTransform(child);
-        Size extent = GetChildExtent();
 
-        (double minX, double maxX) = ZoomPanMath.GetTranslationRange(extent.Width, st.ScaleX);
-        (double minY, double maxY) = ZoomPanMath.GetTranslationRange(extent.Height, st.ScaleY);
+        ((double minX, double maxX), (double minY, double maxY)) = GetTranslationRanges(st.ScaleX, st.ScaleY);
         double x = ZoomPanMath.ClampWithoutJump(tt.X + delta.X, tt.X, minX, maxX);
         double y = ZoomPanMath.ClampWithoutJump(tt.Y + delta.Y, tt.Y, minY, maxY);
 
@@ -191,17 +189,18 @@ public class ZoomBorder : Border
         double anchorX = tt.X + (oldScale * local.X);
         double anchorY = tt.Y + (oldScale * local.Y);
 
-        Size extent = GetChildExtent();
+        ((double Min, double Max) oldRangeX, (double Min, double Max) oldRangeY) = GetTranslationRanges(oldScale, oldScale);
+        ((double Min, double Max) newRangeX, (double Min, double Max) newRangeY) = GetTranslationRanges(newScale, newScale);
         double x = ZoomPanMath.ClampZoomTranslation(
             ZoomPanMath.GetZoomTranslation(tt.X, anchorX, oldScale, newScale),
             tt.X,
-            ZoomPanMath.GetTranslationRange(extent.Width, oldScale),
-            ZoomPanMath.GetTranslationRange(extent.Width, newScale));
+            oldRangeX,
+            newRangeX);
         double y = ZoomPanMath.ClampZoomTranslation(
             ZoomPanMath.GetZoomTranslation(tt.Y, anchorY, oldScale, newScale),
             tt.Y,
-            ZoomPanMath.GetTranslationRange(extent.Height, oldScale),
-            ZoomPanMath.GetTranslationRange(extent.Height, newScale));
+            oldRangeY,
+            newRangeY);
 
         st.ScaleX = newScale;
         st.ScaleY = newScale;
@@ -212,14 +211,21 @@ public class ZoomBorder : Border
         CanPan = newScale != 1.0;
     }
 
-    private Size GetChildExtent()
+    /// <summary>How far the child may be moved, across and down, at the given scale.</summary>
+    private ((double Min, double Max) X, (double Min, double Max) Y) GetTranslationRanges(double scaleX, double scaleY)
     {
         if (child is null)
-            return Size.Empty;
+            return default;
 
         double width = child.RenderSize.Width > 0 ? child.RenderSize.Width : ActualWidth;
         double height = child.RenderSize.Height > 0 ? child.RenderSize.Height : ActualHeight;
-        return new Size(width, height);
+
+        // Where layout put the child, without its scale and translation.
+        Vector offset = VisualTreeHelper.GetOffset(child);
+
+        return (
+            ZoomPanMath.GetTranslationRange(width, scaleX, ActualWidth, offset.X),
+            ZoomPanMath.GetTranslationRange(height, scaleY, ActualHeight, offset.Y));
     }
 
     private bool IsPanGestureActive() =>

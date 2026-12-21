@@ -8,8 +8,9 @@ namespace Text_Grab.Utilities;
 /// Pure, so it tests without a window or an input device.
 /// </summary>
 /// <remarks>
-/// The content is the zoom border's child, laid out at the border's size with a scale then a translation
-/// applied from its top-left corner, so along one axis it covers [translation, translation + extent * scale].
+/// The content is the zoom border's child, with a scale then a translation applied from its top-left corner, so
+/// along one axis it covers [offset + translation, offset + translation + extent * scale], where offset is where
+/// layout put it: 0 when it fills the border, more when it is smaller and centered.
 /// </remarks>
 internal static class ZoomPanMath
 {
@@ -30,16 +31,37 @@ internal static class ZoomPanMath
     private const int DefaultWheelScrollLines = 3;
 
     /// <summary>
-    /// The translations along one axis that keep zoomed-in content covering the frame, or zoomed-out content
-    /// inside it.
+    /// The translations along one axis that keep content larger than the frame covering it, and smaller
+    /// content inside it, over the place layout gave it.
     /// </summary>
-    public static (double Min, double Max) GetTranslationRange(double extent, double scale)
+    /// <param name="extent">The content's unscaled size.</param>
+    /// <param name="viewport">The frame's size.</param>
+    /// <param name="offset">Where layout put the content in the frame: past 0 when it is smaller and centered.</param>
+    public static (double Min, double Max) GetTranslationRange(double extent, double scale, double viewport, double offset)
     {
-        if (!double.IsFinite(extent) || extent <= 0 || !double.IsFinite(scale) || scale <= 0)
+        if (!double.IsFinite(extent) || extent <= 0
+            || !double.IsFinite(scale) || scale <= 0
+            || !double.IsFinite(viewport) || !double.IsFinite(offset)
+            || scale == 1)
+        {
             return (0, 0);
+        }
 
-        double spare = extent - (extent * scale);
-        return spare <= 0 ? (spare, 0) : (0, spare);
+        double scaledExtent = extent * scale;
+
+        // The translations that line the content's edges up with the frame's.
+        double toStart = -offset;
+        double toEnd = viewport - offset - scaledExtent;
+        if (scaledExtent >= viewport)
+            return (toEnd, toStart);
+
+        double spare = extent - scaledExtent;
+        if (spare > 0)
+            return (0, spare);
+
+        // Bigger than its place but smaller than the frame: keep covering the place, without leaving the frame.
+        double min = Math.Max(spare, toStart);
+        return (min, Math.Max(min, Math.Min(0, toEnd)));
     }
 
     /// <summary>
