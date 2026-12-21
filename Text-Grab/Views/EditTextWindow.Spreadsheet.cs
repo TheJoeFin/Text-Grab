@@ -49,7 +49,43 @@ public partial class EditTextWindow
         }
     }
 
-    internal void EnterSpreadsheetMode() => SetEditorMode(EtwEditorMode.Spreadsheet);
+    /// <param name="isTextATable">The window's text is all one tab-separated table (a table grab), so it is
+    /// read as one even when it has a single column.</param>
+    internal void EnterSpreadsheetMode(bool isTextATable = false)
+    {
+        if (isTextATable)
+        {
+            tableDocument = EditTextTableDocument.CreateFromTabSeparatedText(Session.Text);
+            if (IsSpreadsheetMode)
+            {
+                ApplyPendingSpreadsheetAutoFit();
+                RebuildSpreadsheetTable();
+            }
+        }
+
+        SetEditorMode(EtwEditorMode.Spreadsheet);
+    }
+
+    /// <summary>
+    /// Reads the window's text into a table document. Text with one column looks like plain lines, so when it
+    /// came from a table (a grab waiting to be fitted, or a one-column table already shown) its quoted cells
+    /// are read as cells.
+    /// </summary>
+    private EditTextTableDocument CreateSpreadsheetDocumentFromText(string text, EditTextTableDocument? previousDocument = null)
+    {
+        int minimumRowCount = previousDocument?.MinimumRowCount ?? EditTextTableDocument.DefaultMinimumRowCount;
+        int minimumColumnCount = previousDocument?.MinimumColumnCount ?? EditTextTableDocument.DefaultMinimumColumnCount;
+        EditTextTableDocument document = EditTextTableDocument.CreateFromText(text, minimumRowCount, minimumColumnCount);
+
+        bool mayBeOneColumnTable = isSpreadsheetAutoFitPending
+            || previousDocument is { Format: EtwStructuredTextFormat.Tsv, ColumnCount: <= 1 };
+        if (!mayBeOneColumnTable || document.Format != EtwStructuredTextFormat.PlainText)
+            return document;
+
+        EditTextTableDocument tableText = EditTextTableDocument.CreateFromTabSeparatedText(text, minimumRowCount, minimumColumnCount);
+        bool hasMultiLineCells = tableText.Rows.Any(row => row.Any(cell => cell.IndexOfAny(['\r', '\n']) >= 0));
+        return hasMultiLineCells ? tableText : document;
+    }
 
     /// <summary>
     /// The widest a column grows when auto-fitted; longer text wraps within it instead.
@@ -60,9 +96,6 @@ public partial class EditTextWindow
     private const double SpreadsheetAutoFitCellPadding = 16;
 
     private bool isSpreadsheetAutoFitPending;
-
-    /// <summary>The width auto-fit last gave each column, to tell those from widths the user set.</summary>
-    private readonly Dictionary<int, double> spreadsheetAutoFitColumnWidths = [];
 
     /// <summary>
     /// Asks the spreadsheet to size its columns to its content the next time it loads text from a
@@ -75,16 +108,16 @@ public partial class EditTextWindow
     }
 
     /// <summary>
-    /// Applies a pending <see cref="RequestSpreadsheetAutoFit"/> to <see cref="tableDocument"/>.
-    /// Returns true when it changed the document, so the caller rebuilds the grid.
+    /// Applies a pending <see cref="RequestSpreadsheetAutoFit"/> to <see cref="tableDocument"/>. The
+    /// caller rebuilds the grid.
     /// </summary>
-    private bool ApplyPendingSpreadsheetAutoFit()
+    private void ApplyPendingSpreadsheetAutoFit()
     {
         if (!isSpreadsheetAutoFitPending || tableDocument is null)
-            return false;
+            return;
 
         isSpreadsheetAutoFitPending = false;
-        return AutoFitSpreadsheetDocument(keepManualWidths: true);
+        AutoFitSpreadsheetDocument(tableDocument, keepManualWidths: true);
     }
 
     private void AutoFitSpreadsheetColumnsMenuItem_Click(object sender, RoutedEventArgs e)
@@ -92,33 +125,19 @@ public partial class EditTextWindow
         if (editorMode != EtwEditorMode.Spreadsheet)
             return;
 
-        CommitSpreadsheetEditsAndCapturePendingHistory();
-        SyncSpreadsheetDocumentFromTable(writeText: false);
-        if (AutoFitSpreadsheetDocument(keepManualWidths: false))
-            RebuildSpreadsheetTable();
+        ApplySpreadsheetDocumentChange(
+            document => AutoFitSpreadsheetDocument(document, keepManualWidths: false),
+            Math.Max(0, GetSpreadsheetCurrentRowIndex() ?? 0),
+            Math.Max(0, GetSpreadsheetCurrentColumnIndex() ?? 0),
+            beginEdit: false);
     }
 
-    private bool AutoFitSpreadsheetDocument(bool keepManualWidths)
+    /// <param name="keepManualWidths">Leave the widths the user set as they are; long cells there still wrap.</param>
+    private void AutoFitSpreadsheetDocument(EditTextTableDocument document, bool keepManualWidths)
     {
-        if (tableDocument is null)
-            return false;
-
-        HashSet<int> columnsToSkip = [];
-        if (keepManualWidths)
-        {
-            for (int columnIndex = 0; columnIndex < tableDocument.ColumnWidths.Count; columnIndex++)
-            {
-                if (tableDocument.ColumnWidths[columnIndex] is not double width)
-                    continue;
-
-                bool isDefaultWidth = Math.Abs(width - SpreadsheetDefaultColumnWidth) <= 1;
-                bool isAutoFitWidth = spreadsheetAutoFitColumnWidths.TryGetValue(columnIndex, out double autoFitWidth)
-                    && Math.Abs(width - autoFitWidth) <= 1;
-
-                if (!isDefaultWidth && !isAutoFitWidth)
-                    columnsToSkip.Add(columnIndex);
-            }
-        }
+        HashSet<int> columnsToKeep = keepManualWidths
+            ? document.GetManuallySizedColumns(SpreadsheetDefaultColumnWidth)
+            : [];
 
         Typeface typeface = new(
             SpreadsheetDataGrid.FontFamily,
@@ -137,20 +156,12 @@ public partial class EditTextWindow
             Brushes.Black,
             pixelsPerDip).WidthIncludingTrailingWhitespace;
 
-        List<int> fittedColumns = tableDocument.AutoFitColumns(
+        _ = document.AutoFitColumns(
             MeasureTextWidth,
             SpreadsheetDefaultColumnWidth,
             SpreadsheetAutoFitMaximumColumnWidth,
             SpreadsheetAutoFitCellPadding,
-            columnsToSkip);
-
-        foreach (int columnIndex in fittedColumns)
-        {
-            if (tableDocument.ColumnWidths[columnIndex] is double width)
-                spreadsheetAutoFitColumnWidths[columnIndex] = width;
-        }
-
-        return fittedColumns.Count > 0;
+            columnsToKeep);
     }
 
     /// <summary>
@@ -494,7 +505,7 @@ public partial class EditTextWindow
             return;
         }
 
-        tableDocument = EditTextTableDocument.CreateFromText(Session.Text);
+        tableDocument = CreateSpreadsheetDocumentFromText(Session.Text);
     }
 
     private void FocusSpreadsheetCell(int rowIndex, int columnIndex, bool beginEdit = true)
@@ -629,10 +640,7 @@ public partial class EditTextWindow
     private void RefreshSpreadsheetFromText(string text)
     {
         EditTextTableDocument? existingDocument = tableDocument;
-        tableDocument = EditTextTableDocument.CreateFromText(
-            text,
-            existingDocument?.MinimumRowCount ?? EditTextTableDocument.DefaultMinimumRowCount,
-            existingDocument?.MinimumColumnCount ?? EditTextTableDocument.DefaultMinimumColumnCount);
+        tableDocument = CreateSpreadsheetDocumentFromText(text, existingDocument);
 
         if (existingDocument is not null)
             tableDocument.ApplyViewMetricsFrom(existingDocument);
@@ -925,31 +933,7 @@ public partial class EditTextWindow
         EditTextTableDocument document,
         List<string[]> gridRows,
         int startRow,
-        int startCol)
-    {
-        int maxGridCols = gridRows.Max(row => row.Length);
-
-        // Expand the document to fit the incoming data if necessary
-        int requiredRows = startRow + gridRows.Count;
-        int requiredCols = startCol + maxGridCols;
-        document.RowCount = Math.Max(document.RowCount, requiredRows);
-        document.ColumnCount = Math.Max(document.ColumnCount, requiredCols);
-        document.MinimumRowCount = Math.Max(document.MinimumRowCount, requiredRows);
-        document.MinimumColumnCount = Math.Max(document.MinimumColumnCount, requiredCols);
-        document.EnsureMinimumSize();
-
-        // Write values into the target cells
-        for (int r = 0; r < gridRows.Count; r++)
-        {
-            int targetRow = startRow + r;
-            for (int c = 0; c < gridRows[r].Length; c++)
-            {
-                int targetCol = startCol + c;
-                if (targetRow < document.Rows.Count && targetCol < document.Rows[targetRow].Count)
-                    document.Rows[targetRow][targetCol] = gridRows[r][c];
-            }
-        }
-    }
+        int startCol) => document.WriteGrid(gridRows, startRow, startCol);
 
     internal static void WriteAggregateResultIntoSpreadsheetDocument(
         EditTextTableDocument document,
@@ -987,20 +971,63 @@ public partial class EditTextWindow
             int targetRow = Math.Max(0, GetSpreadsheetCurrentRowIndex() ?? 0);
             int targetColumn = Math.Max(0, GetSpreadsheetCurrentColumnIndex() ?? 0);
 
-            ApplySpreadsheetDocumentChange(document =>
-                WriteGridIntoSpreadsheetDocument(document, parsedRows, targetRow, targetColumn));
+            InsertRows(_ => targetRow, targetColumn);
+            return true;
+        }
 
+        InsertRows(document => document.GetFirstFullyEmptyRowIndex(), 0);
+        return true;
+
+        void InsertRows(Func<EditTextTableDocument, int> getStartRow, int startColumn) =>
+            ApplySpreadsheetDocumentChange(document =>
+            {
+                document.WriteGrid(parsedRows, getStartRow(document), startColumn);
+                if (autoFitColumns)
+                    AutoFitSpreadsheetDocument(document, keepManualWidths: true);
+            });
+    }
+
+    /// <summary>
+    /// Shows the text of a Grab Frame linked to this window in the spreadsheet, in place of what
+    /// <paramref name="block"/> showed before. Returns false outside spreadsheet mode.
+    /// </summary>
+    /// <param name="previousText">What the frame last mirrored into the window's text, if it did so
+    /// before the window switched to its spreadsheet: those rows are the ones to replace.</param>
+    internal bool UpdateLiveGrabInSpreadsheet(SpreadsheetLiveBlock block, string text, string? previousText, bool autoFitColumns)
+    {
+        if (editorMode != EtwEditorMode.Spreadsheet)
+            return false;
+
+        if (block.IsShowing(text))
+            return true;
+
+        if (string.IsNullOrEmpty(text) && !block.HasLiveRows && string.IsNullOrEmpty(previousText))
+        {
+            // The frame was emptied after a grab: the same text coming back is a new one.
+            block.Reset();
             return true;
         }
 
         ApplySpreadsheetDocumentChange(document =>
         {
-            WriteGridIntoSpreadsheetDocument(document, parsedRows, document.GetFirstFullyEmptyRowIndex(), 0);
+            if (!string.IsNullOrEmpty(previousText) && !block.HasLiveRows)
+                block.TryAdopt(document, previousText);
+
+            block.Write(document, text);
             if (autoFitColumns)
-                AutoFitSpreadsheetDocument(keepManualWidths: true);
+                AutoFitSpreadsheetDocument(document, keepManualWidths: true);
         });
 
         return true;
+    }
+
+    /// <summary>Takes the rows <paramref name="block"/> is showing back out of the spreadsheet.</summary>
+    internal void RemoveLiveGrabFromSpreadsheet(SpreadsheetLiveBlock block)
+    {
+        if (editorMode == EtwEditorMode.Spreadsheet && block.HasLiveRows)
+            ApplySpreadsheetDocumentChange(document => block.Clear(document));
+
+        block.Reset();
     }
 
     internal static string BuildSpreadsheetSelectionText(

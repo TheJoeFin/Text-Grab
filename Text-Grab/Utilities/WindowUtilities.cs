@@ -463,11 +463,14 @@ public static partial class WindowUtilities
     /// </summary>
     /// <param name="layoutId">The layout to open in (v5 E4a), or null for the window's default.</param>
     /// <param name="autoFitSpreadsheet">Size the spreadsheet's columns to the text (a table grab).</param>
+    /// <param name="isTextATable">The text is one tab-separated table, whatever it looks like (it can have a
+    /// single column).</param>
     internal static EditTextWindow? OpenTextInNewEditTextWindow(
         string text,
         bool enterSpreadsheetMode = false,
         string? layoutId = null,
-        bool autoFitSpreadsheet = false)
+        bool autoFitSpreadsheet = false,
+        bool isTextATable = false)
     {
         EditTextWindow newWindow = new(text, isEncoded: false, layoutId);
 
@@ -479,7 +482,7 @@ public static partial class WindowUtilities
             // Switch modes before Show(): the mode switch only touches XAML elements that
             // InitializeComponent() already wired up, and the text is parsed into cells on entry.
             if (enterSpreadsheetMode)
-                newWindow.EnterSpreadsheetMode();
+                newWindow.EnterSpreadsheetMode(isTextATable);
 
             newWindow.Show();
             return newWindow;

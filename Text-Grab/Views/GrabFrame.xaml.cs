@@ -70,6 +70,15 @@ public partial class GrabFrame : Window
     private Point clickedPoint;
     private ILanguage? currentLanguage;
     private TextBox? destinationTextBox;
+
+    /// <summary>The rows this frame is showing live in the linked window's spreadsheet.</summary>
+    private readonly SpreadsheetLiveBlock liveSpreadsheetBlock = new();
+
+    /// <summary>
+    /// The text this frame last mirrored into the linked window's text box and hasn't committed, so
+    /// those rows can be found if the window switches to its spreadsheet.
+    /// </summary>
+    private string? mirroredDestinationText;
     private ImageSource? frameContentImageSource;
     private HistoryInfo? historyItem;
     private readonly GrabTemplate? _editingTemplate;
@@ -1005,7 +1014,7 @@ public partial class GrabFrame : Window
             return;
 
         isGrabbingMultiplePages = true;
-        StringBuilder combinedText = new();
+        List<string> pageTexts = [];
         Dictionary<int, (IOcrLinesWords Result, double Scale)> ocrResultsByPage = [];
 
         try
@@ -1050,14 +1059,7 @@ public partial class GrabFrame : Window
                 }
 
                 UpdateFrameText();
-                string pageText = await ResolveGrabOutputTextAsync();
-                if (string.IsNullOrWhiteSpace(pageText))
-                    continue;
-
-                if (combinedText.Length > 0 && insertBlankLineBetweenPages)
-                    combinedText.AppendLine();
-
-                combinedText.AppendLine(pageText.TrimEnd());
+                pageTexts.Add(await ResolveGrabOutputTextAsync());
             }
         }
         finally
@@ -1067,7 +1069,9 @@ public partial class GrabFrame : Window
 
         HideFrameMessage();
 
-        string outputText = combinedText.ToString().TrimEnd();
+        // A Grab Template writes its own text, table mode or not.
+        bool arePagesTables = TableToggleButton.IsChecked is true && _activeGrabTemplate is null;
+        string outputText = TableTextBuilder.JoinPages(pageTexts, arePagesTables, insertBlankLineBetweenPages);
         if (string.IsNullOrWhiteSpace(outputText))
         {
             ShowFrameMessage("No text was found on the selected pages.");
@@ -1080,7 +1084,8 @@ public partial class GrabFrame : Window
         EditTextWindow? resultWindow = WindowUtilities.OpenTextInNewEditTextWindow(
             outputText,
             enterSpreadsheetMode: TableToggleButton.IsChecked is true,
-            autoFitSpreadsheet: TableToggleButton.IsChecked is true);
+            autoFitSpreadsheet: TableToggleButton.IsChecked is true,
+            isTextATable: arePagesTables);
 
         if (resultWindow is null)
             return;
@@ -1311,6 +1316,8 @@ public partial class GrabFrame : Window
         set
         {
             destinationTextBox = value;
+            liveSpreadsheetBlock.Reset();
+            mirroredDestinationText = null;
             if (destinationTextBox is not null)
             {
                 EditTextToggleButton.IsChecked = true;
@@ -3011,7 +3018,15 @@ public partial class GrabFrame : Window
             && toggleButton.IsChecked is false
             && destinationTextBox is not null)
         {
-            destinationTextBox.SelectedText = "";
+            // Takes the text shown live back out. A spreadsheet's hidden text box has a selection of
+            // its own that has nothing to do with it.
+            if (GetLinkedSpreadsheetWindow() is EditTextWindow spreadsheetWindow)
+                spreadsheetWindow.RemoveLiveGrabFromSpreadsheet(liveSpreadsheetBlock);
+            else
+                destinationTextBox.SelectedText = "";
+
+            liveSpreadsheetBlock.Reset();
+            mirroredDestinationText = null;
             destinationTextBox = null;
             return;
         }
@@ -5483,7 +5498,14 @@ public partial class GrabFrame : Window
             return [];
         }
 
-        List<WordBorderInfo> wbInfos = [.. wordBorders.Select(wb => WordBorderInfoFactory.Create(wb))];
+        // A box that shows several lines (merged words) reads as one cell's text, its list items
+        // still on their own lines; its Word has them all run together.
+        List<WordBorderInfo> wbInfos = [.. wordBorders.Select(wb =>
+        {
+            WordBorderInfo info = WordBorderInfoFactory.Create(wb);
+            info.Word = GetTableCellText(wb);
+            return info;
+        })];
         if (wbInfos.Count == 0)
         {
             AnalyzedResultTable = null;
@@ -5987,11 +6009,14 @@ public partial class GrabFrame : Window
             && !(preserveLinkedSpreadsheetSelection && isDestinationSpreadsheetMode);
     }
 
-    private bool IsLinkedEditTextWindowInSpreadsheetMode()
-    {
-        return destinationTextBox is not null
-            && Window.GetWindow(destinationTextBox) is EditTextWindow { IsSpreadsheetMode: true };
-    }
+    private bool IsLinkedEditTextWindowInSpreadsheetMode() => GetLinkedSpreadsheetWindow() is not null;
+
+    /// <summary>The linked Edit Text Window while it shows its spreadsheet; null otherwise.</summary>
+    private EditTextWindow? GetLinkedSpreadsheetWindow() =>
+        destinationTextBox is not null
+        && Window.GetWindow(destinationTextBox) is EditTextWindow { IsSpreadsheetMode: true } spreadsheetWindow
+            ? spreadsheetWindow
+            : null;
 
     private void UpdateFrameText(bool preserveLinkedSpreadsheetSelection = false)
     {
@@ -6062,14 +6087,34 @@ public partial class GrabFrame : Window
         {
             // A table lands in the spreadsheet with its columns sized to it and long cells wrapped:
             // now, or when a window in another mode next switches to spreadsheet mode.
-            if (isTableText && Window.GetWindow(destinationTextBox) is EditTextWindow linkedWindow)
-                linkedWindow.RequestSpreadsheetAutoFit();
+            if (GetLinkedSpreadsheetWindow() is EditTextWindow spreadsheetWindow)
+            {
+                ShowFrameTextInSpreadsheet(spreadsheetWindow, isTableText);
+            }
+            else
+            {
+                if (isTableText && Window.GetWindow(destinationTextBox) is EditTextWindow linkedWindow)
+                    linkedWindow.RequestSpreadsheetAutoFit();
 
-            destinationTextBox.SelectedText = FrameText;
+                destinationTextBox.SelectedText = FrameText;
+                liveSpreadsheetBlock.Reset();
+                mirroredDestinationText = FrameText;
+            }
         }
 
         UpdateTableEditingUiState();
         UpdateTemplateRegionOverlay();
+    }
+
+    /// <summary>
+    /// Shows <see cref="FrameText"/> in the linked spreadsheet's cells, replacing what the frame showed
+    /// there before. (Its text box is hidden and its selection stale, so text written there would land in
+    /// whatever row it points at.)
+    /// </summary>
+    private void ShowFrameTextInSpreadsheet(EditTextWindow spreadsheetWindow, bool isTableText)
+    {
+        _ = spreadsheetWindow.UpdateLiveGrabInSpreadsheet(liveSpreadsheetBlock, FrameText, mirroredDestinationText, isTableText);
+        mirroredDestinationText = null;
     }
 
     private void AppendWordBordersForMode(StringBuilder sb)
@@ -6380,11 +6425,21 @@ public partial class GrabFrame : Window
     {
         if (destinationTextBox is not null)
         {
+            if (GetLinkedSpreadsheetWindow() is EditTextWindow spreadsheetWindow)
+            {
+                DeliverToSpreadsheet(spreadsheetWindow, outputText, replaceDestinationSelection);
+
+                if (CloseOnGrabMenuItem.IsChecked)
+                    Close();
+                return;
+            }
+
             if (replaceDestinationSelection)
                 destinationTextBox.SelectedText = outputText;
 
             destinationTextBox.Select(destinationTextBox.SelectionStart + destinationTextBox.SelectionLength, 0);
             destinationTextBox.AppendText(Environment.NewLine);
+            mirroredDestinationText = null;
             UpdateFrameText();
 
             if (CloseOnGrabMenuItem.IsChecked)
@@ -6407,30 +6462,27 @@ public partial class GrabFrame : Window
         if (string.IsNullOrWhiteSpace(FrameText))
             return;
 
-        string trimmedSingleLineFrameText = FrameText.MakeStringSingleLine();
+        DeliverGrabbedText(FrameText.MakeStringSingleLine(), replaceDestinationSelection: AlwaysUpdateEtwCheckBox.IsChecked is false);
+    }
 
-        if (destinationTextBox is not null)
+    /// <summary>
+    /// A grab into a linked spreadsheet: the rows already shown live become its own, or, when the frame
+    /// isn't mirrored (<paramref name="insertText"/>), <paramref name="outputText"/> is added as cells.
+    /// </summary>
+    private void DeliverToSpreadsheet(EditTextWindow spreadsheetWindow, string outputText, bool insertText)
+    {
+        bool isTableText = TableToggleButton.IsChecked is true && wordBorders.Count > 0 && _activeGrabTemplate is null;
+
+        if (insertText)
         {
-            if (AlwaysUpdateEtwCheckBox.IsChecked is false)
-                destinationTextBox.SelectedText = trimmedSingleLineFrameText;
-
-            destinationTextBox.Select(destinationTextBox.SelectionStart + destinationTextBox.SelectionLength, 0);
-            destinationTextBox.AppendText(Environment.NewLine);
-            UpdateFrameText();
-
-            if (CloseOnGrabMenuItem.IsChecked)
-                Close();
-            return;
+            spreadsheetWindow.RemoveLiveGrabFromSpreadsheet(liveSpreadsheetBlock);
+            _ = spreadsheetWindow.TryInsertGrabbedTextIntoSpreadsheet(outputText, autoFitColumns: isTableText);
         }
-
-        if (!DefaultSettings.NeverAutoUseClipboard)
-            try { Clipboard.SetDataObject(trimmedSingleLineFrameText, true); } catch { }
-
-        if (DefaultSettings.ShowToast)
-            NotificationUtilities.ShowToast(trimmedSingleLineFrameText);
-
-        if (CloseOnGrabMenuItem.IsChecked)
-            Close();
+        else
+        {
+            ShowFrameTextInSpreadsheet(spreadsheetWindow, isTableText);
+            liveSpreadsheetBlock.Commit();
+        }
     }
 
     private void ScrollBehaviorMenuItem_Click(object sender, RoutedEventArgs e)

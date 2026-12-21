@@ -43,6 +43,119 @@ public class EditTextWindowSpreadsheetAutoFitTests
     }
 
     [WpfFact]
+    public void OneColumnTableGrab_KeepsItsCells()
+    {
+        string text = TableTextBuilder.ToTabSeparatedText([["Steps"], ["1. First, then\n2. Second"], ["\"Quoted\""]]);
+        EditTextWindow window = CreateWindow(text);
+
+        window.RequestSpreadsheetAutoFit();
+        window.EnterSpreadsheetMode(isTextATable: true);
+        DoEvents();
+
+        EditTextTableDocument document = TableDocument(window);
+        Assert.Equal(3, document.RowCount);
+        Assert.Equal("1. First, then\n2. Second", document.Rows[1][0]);
+        Assert.Equal("\"Quoted\"", document.Rows[2][0]);
+        Assert.True(document.IsCellWrapped(1, 0));
+    }
+
+    [WpfFact]
+    public void OneColumnTableGrabIntoATextModeWindow_KeepsItsCellsInTheSpreadsheet()
+    {
+        EditTextWindow window = CreateWindow(string.Empty);
+
+        OutputUtilities.HandleTextFromOcr("Steps\r\n\"1. First\n2. Second\"", isSingleLine: false, isTable: true, RawTextBox(window));
+        DoEvents();
+        SwitchMode(window, EtwEditorMode.Spreadsheet);
+
+        Assert.Equal("1. First\n2. Second", TableDocument(window).Rows[1][0]);
+    }
+
+    [WpfFact]
+    public void AutoFitMenuItem_IsAnUndoStep()
+    {
+        EditTextWindow window = CreateWindow(TableText);
+        SwitchMode(window, EtwEditorMode.Spreadsheet);
+        double? widthBefore = TableDocument(window).ColumnWidths[1];
+
+        Invoke(window, "AutoFitSpreadsheetColumnsMenuItem_Click", window, new System.Windows.RoutedEventArgs());
+        DoEvents();
+        Assert.True(TableDocument(window).ColumnWidths[1] > DefaultColumnWidth);
+
+        System.Windows.Input.ExecutedRoutedEventArgs undoArgs = (System.Windows.Input.ExecutedRoutedEventArgs)Activator.CreateInstance(
+            typeof(System.Windows.Input.ExecutedRoutedEventArgs),
+            BindingFlags.NonPublic | BindingFlags.Instance,
+            binder: null,
+            [System.Windows.Input.ApplicationCommands.Undo, null],
+            culture: null)!;
+        undoArgs.RoutedEvent = System.Windows.Input.CommandManager.ExecutedEvent;
+        Invoke(window, "SpreadsheetUndoExecuted", window, undoArgs);
+        DoEvents();
+
+        double? widthAfterUndo = TableDocument(window).ColumnWidths[1];
+        Assert.Equal(widthBefore ?? DefaultColumnWidth, widthAfterUndo ?? DefaultColumnWidth, 1.0);
+        Assert.False(TableDocument(window).IsCellWrapped(1, 1));
+    }
+
+    [WpfFact]
+    public void OneCellTableGrab_IsFittedToo()
+    {
+        EditTextWindow window = CreateWindow(string.Empty);
+        SwitchMode(window, EtwEditorMode.Spreadsheet);
+
+        Assert.True(window.TryInsertGrabbedTextIntoSpreadsheet("\"A first line that is long enough\nA second line\"", autoFitColumns: true));
+        DoEvents();
+
+        EditTextTableDocument document = TableDocument(window);
+        Assert.Equal("A first line that is long enough\nA second line", document.Rows[0][0]);
+        Assert.True(document.ColumnWidths[0] > DefaultColumnWidth);
+        Assert.True(document.IsCellWrapped(0, 0));
+    }
+
+    [WpfFact]
+    public void LiveGrab_ReplacesItsOwnRowsInTheSpreadsheet()
+    {
+        EditTextWindow window = CreateWindow("Name\tAge\r\nJoe\t42");
+        SwitchMode(window, EtwEditorMode.Spreadsheet);
+        SpreadsheetLiveBlock block = new();
+
+        Assert.True(window.UpdateLiveGrabInSpreadsheet(block, "a\tb\r\nc\td", null, autoFitColumns: true));
+        Assert.True(window.UpdateLiveGrabInSpreadsheet(block, "x\ty", null, autoFitColumns: true));
+        DoEvents();
+        Assert.Equal("Name\tAge\r\nJoe\t42\r\nx\ty", RawTextBox(window).Text.TrimEnd());
+
+        window.RemoveLiveGrabFromSpreadsheet(block);
+        DoEvents();
+        Assert.Equal("Name\tAge\r\nJoe\t42", RawTextBox(window).Text.TrimEnd());
+    }
+
+    [WpfFact]
+    public void LiveGrab_TakesOverTheRowsItMirroredAsText()
+    {
+        EditTextWindow window = CreateWindow("Name\tAge\r\na\tb");
+        SwitchMode(window, EtwEditorMode.Spreadsheet);
+
+        window.UpdateLiveGrabInSpreadsheet(new SpreadsheetLiveBlock(), "x\ty", previousText: "a\tb", autoFitColumns: false);
+        DoEvents();
+
+        Assert.Equal("Name\tAge\r\nx\ty", RawTextBox(window).Text.TrimEnd());
+    }
+
+    [WpfFact]
+    public void LiveGrab_OutsideSpreadsheetModeIsNotHandled()
+    {
+        EditTextWindow window = CreateWindow("Text");
+
+        Assert.False(window.UpdateLiveGrabInSpreadsheet(new SpreadsheetLiveBlock(), "x\ty", null, autoFitColumns: false));
+        Assert.Equal("Text", RawTextBox(window).Text);
+    }
+
+    private static void Invoke(EditTextWindow window, string methodName, params object?[] arguments)
+        => typeof(EditTextWindow)
+            .GetMethod(methodName, BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(window, arguments);
+
+    [WpfFact]
     public void PlainGrabIntoATextModeWindow_KeepsDefaultColumnWidths()
     {
         EditTextWindow window = CreateWindow(string.Empty);
