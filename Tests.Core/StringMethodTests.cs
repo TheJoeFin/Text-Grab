@@ -389,14 +389,14 @@ may";
         Assert.Equal(expected, inputString.RemoveAllInstancesOf(remove));
     }
 
+    // الحالات الإنجليزية من issue #730: لوحة مفاتيح عربية تشغّل المحرّك العربي على نص إنجليزي، والعكس كان يقلب ترتيب الكلمات
     [Theory]
-    [InlineData("The quick brown fox", "fox brown quick The\r\n")]
-    [InlineData("jumped over the lazy", "lazy the over jumped\r\n")]
-    [InlineData("brown dogs and what not", "not what and dogs brown\r\n")]
-    [InlineData(@"brown dogs
-and what not", @"dogs brown
-not what and
-")]
+    [InlineData("The quick brown fox", "The quick brown fox\r\n")]
+    [InlineData("You know, I'm not David Caruso. It takes time.", "You know, I'm not David Caruso. It takes time.\r\n")]
+    [InlineData("\u0645\u0631\u062D\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645 \u0627\u0644\u062C\u0645\u064A\u0644", "\u0627\u0644\u062C\u0645\u064A\u0644 \u0628\u0627\u0644\u0639\u0627\u0644\u0645 \u0645\u0631\u062D\u0628\u0627\r\n")]
+    [InlineData("\u05E9\u05DC\u05D5\u05DD \u05E2\u05D5\u05DC\u05DD \u05D9\u05E4\u05D4", "\u05D9\u05E4\u05D4 \u05E2\u05D5\u05DC\u05DD \u05E9\u05DC\u05D5\u05DD\r\n")]
+    [InlineData("brown dogs\nand what not", "brown dogs\r\nand what not\r\n")]
+    [InlineData("\u0645\u0631\u062D\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645\nbrown dogs\n\u0628\u0627\u0644\u0639\u0627\u0644\u0645 \u0645\u0631\u062D\u0628\u0627", "\u0628\u0627\u0644\u0639\u0627\u0644\u0645 \u0645\u0631\u062D\u0628\u0627\r\nbrown dogs\r\n\u0645\u0631\u062D\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645\r\n")]
     public void TestReverseString(string inputString, string expected)
     {
         StringBuilder sb = new(inputString);
