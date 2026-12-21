@@ -165,16 +165,34 @@ public static class TableTextBuilder
     }
 
     /// <summary>
-    /// Quotes the fields of one already tab-joined line that hold a line break, leaving every
-    /// other field as it is.
+    /// Quotes the fields of one already tab-joined line that need it (see
+    /// <see cref="QuoteCellIfNeeded"/>), leaving every other field as it is.
     /// </summary>
-    public static string QuoteFieldsWithLineBreaks(string tabSeparatedLine)
-    {
-        if (tabSeparatedLine.IndexOfAny(['\r', '\n']) < 0)
-            return tabSeparatedLine;
+    public static string QuoteFieldsIfNeeded(string tabSeparatedLine) =>
+        string.Join('\t', tabSeparatedLine.Split('\t').Select(QuoteCellIfNeeded));
 
-        return string.Join('\t', tabSeparatedLine.Split('\t')
-            .Select(field => field.IndexOfAny(['\r', '\n']) >= 0 ? QuoteCellIfNeeded(field) : field));
+    /// <summary>
+    /// The text of several grabbed pages as one. With <paramref name="arePagesTables"/> each page
+    /// is tab-separated rows, kept whole: a row's trailing tabs are its empty last cells and a
+    /// page's trailing blank rows are rows of the table. Every row then ends with a line break, so
+    /// a last row that is blank still reads back as a row. Otherwise the space around the pages'
+    /// ends is trimmed. Pages without text are left out.
+    /// </summary>
+    public static string JoinPages(IEnumerable<string> pageTexts, bool arePagesTables, bool insertBlankLineBetweenPages)
+    {
+        StringBuilder builder = new();
+        foreach (string pageText in pageTexts)
+        {
+            if (string.IsNullOrWhiteSpace(pageText))
+                continue;
+
+            if (builder.Length > 0 && insertBlankLineBetweenPages)
+                builder.AppendLine();
+
+            builder.AppendLine(arePagesTables ? pageText : pageText.TrimEnd());
+        }
+
+        return arePagesTables ? builder.ToString() : builder.ToString().TrimEnd();
     }
 
     private static void AddOutsideRows(

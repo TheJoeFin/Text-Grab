@@ -58,6 +58,13 @@ public sealed class EditTextTableDocument
 
     public List<double?> ColumnWidths { get; set; } = [];
 
+    /// <summary>
+    /// The width <see cref="AutoFitColumns"/> last gave each column (null for none), to tell those
+    /// from widths the user set. Parallel to <see cref="ColumnWidths"/>, so a column takes it along
+    /// when it moves, and undo puts it back.
+    /// </summary>
+    public List<double?> AutoFitColumnWidths { get; set; } = [];
+
     public List<double?> RowHeights { get; set; } = [];
 
     public List<EditTextTableWrappedCell> WrappedCells { get; set; } = [];
@@ -84,6 +91,38 @@ public sealed class EditTextTableDocument
             ?? TryCreateXmlDocument(safeText, newlineSequence, minimumRowCount, minimumColumnCount)
             ?? TryCreateHeuristicDelimitedDocument(safeText, newlineSequence, minimumRowCount, minimumColumnCount)
             ?? CreatePlainTextDocument(safeText, newlineSequence, minimumRowCount, minimumColumnCount);
+
+        document.EnsureMinimumSize();
+        return document;
+    }
+
+    /// <summary>
+    /// The document for text known to be a tab-separated table, such as a table grab. Unlike
+    /// <see cref="CreateFromText"/> it doesn't have to look like one: a table of one column keeps
+    /// its cells whole, quoted ones with line breaks included.
+    /// </summary>
+    public static EditTextTableDocument CreateFromTabSeparatedText(
+        string? text,
+        int minimumRowCount = DefaultMinimumRowCount,
+        int minimumColumnCount = DefaultMinimumColumnCount)
+    {
+        string safeText = text ?? string.Empty;
+        List<List<string>> rows = safeText.Length == 0 ? [] : ParseDelimitedText(safeText, '\t');
+        TrimParserAddedTerminalRow(safeText, rows);
+        int columnCount = rows.Count == 0 ? 1 : rows.Max(row => row.Count);
+
+        EditTextTableDocument document = new()
+        {
+            Format = EtwStructuredTextFormat.Tsv,
+            Delimiter = "\t",
+            NewLineSequence = DetectNewLineSequence(safeText),
+            ColumnNames = BuildGenericColumnNames(columnCount),
+            Rows = rows,
+            RowCount = rows.Count,
+            ColumnCount = columnCount,
+            MinimumRowCount = minimumRowCount,
+            MinimumColumnCount = minimumColumnCount,
+        };
 
         document.EnsureMinimumSize();
         return document;
@@ -249,6 +288,35 @@ public sealed class EditTextTableDocument
         return 0;
     }
 
+    /// <summary>Writes <paramref name="gridRows"/> with its first cell at the given one, growing the document to fit.</summary>
+    public void WriteGrid(IReadOnlyList<string[]> gridRows, int startRow, int startColumn)
+    {
+        ArgumentNullException.ThrowIfNull(gridRows);
+        if (gridRows.Count == 0)
+            return;
+
+        int requiredRows = startRow + gridRows.Count;
+        int requiredColumns = startColumn + gridRows.Max(row => row.Length);
+        RowCount = Math.Max(RowCount, requiredRows);
+        ColumnCount = Math.Max(ColumnCount, requiredColumns);
+        MinimumRowCount = Math.Max(MinimumRowCount, requiredRows);
+        MinimumColumnCount = Math.Max(MinimumColumnCount, requiredColumns);
+        EnsureMinimumSize();
+
+        for (int row = 0; row < gridRows.Count; row++)
+        {
+            for (int column = 0; column < gridRows[row].Length; column++)
+                Rows[startRow + row][startColumn + column] = gridRows[row][column];
+        }
+
+        // One column of plain text has no way to write a cell with several lines; a table does.
+        if (Format == EtwStructuredTextFormat.PlainText
+            && gridRows.Any(row => row.Any(cell => cell.IndexOfAny(['\r', '\n']) >= 0)))
+        {
+            Format = EtwStructuredTextFormat.Tsv;
+        }
+    }
+
     public string SerializeToText()
     {
         EnsureMinimumSize();
@@ -291,6 +359,7 @@ public sealed class EditTextTableDocument
                 : cell)];
         ColumnNames.Insert(insertIndex, nameToInsert);
         ColumnWidths.Insert(insertIndex, null);
+        AutoFitColumnWidths.Insert(insertIndex, null);
         foreach (List<string> row in Rows)
             row.Insert(insertIndex, string.Empty);
 
@@ -331,6 +400,8 @@ public sealed class EditTextTableDocument
         ColumnNames.RemoveAt(columnIndex);
         if (columnIndex < ColumnWidths.Count)
             ColumnWidths.RemoveAt(columnIndex);
+        if (columnIndex < AutoFitColumnWidths.Count)
+            AutoFitColumnWidths.RemoveAt(columnIndex);
         foreach (List<string> row in Rows)
         {
             if (columnIndex < row.Count)
@@ -368,6 +439,7 @@ public sealed class EditTextTableDocument
         ColumnNames.RemoveAt(fromIndex);
         ColumnNames.Insert(toIndex, columnName);
         MoveListItem(ColumnWidths, fromIndex, toIndex);
+        MoveListItem(AutoFitColumnWidths, fromIndex, toIndex);
 
         foreach (List<string> row in Rows)
         {
@@ -408,6 +480,7 @@ public sealed class EditTextTableDocument
         MinimumColumnCount = Math.Max(1, originalMinimumRowCount);
         ColumnNames = BuildGenericColumnNames(Math.Max(1, ColumnCount));
         ColumnWidths = [];
+        AutoFitColumnWidths = [];
         RowHeights = [];
         WrappedCells = [.. WrappedCells
             .Select(cell => new EditTextTableWrappedCell(cell.ColumnIndex, cell.RowIndex))];
@@ -447,6 +520,12 @@ public sealed class EditTextTableDocument
         while (ColumnWidths.Count > requiredColumns)
             ColumnWidths.RemoveAt(ColumnWidths.Count - 1);
 
+        while (AutoFitColumnWidths.Count < requiredColumns)
+            AutoFitColumnWidths.Add(null);
+
+        while (AutoFitColumnWidths.Count > requiredColumns)
+            AutoFitColumnWidths.RemoveAt(AutoFitColumnWidths.Count - 1);
+
         foreach (List<string> row in Rows)
             while (row.Count < requiredColumns)
                 row.Add(string.Empty);
@@ -472,7 +551,10 @@ public sealed class EditTextTableDocument
         source.EnsureMinimumSize();
 
         for (int columnIndex = 0; columnIndex < Math.Min(ColumnWidths.Count, source.ColumnWidths.Count); columnIndex++)
+        {
             ColumnWidths[columnIndex] = source.ColumnWidths[columnIndex];
+            AutoFitColumnWidths[columnIndex] = source.AutoFitColumnWidths[columnIndex];
+        }
 
         for (int rowIndex = 0; rowIndex < Math.Min(RowHeights.Count, source.RowHeights.Count); rowIndex++)
             RowHeights[rowIndex] = source.RowHeights[rowIndex];
@@ -532,18 +614,42 @@ public sealed class EditTextTableDocument
     }
 
     /// <summary>
+    /// The columns with a width of their own: neither <paramref name="defaultWidth"/> nor the one
+    /// <see cref="AutoFitColumns"/> gave them.
+    /// </summary>
+    public HashSet<int> GetManuallySizedColumns(double defaultWidth)
+    {
+        EnsureMinimumSize();
+
+        const double tolerance = 1;
+        HashSet<int> columns = [];
+        for (int columnIndex = 0; columnIndex < ColumnWidths.Count; columnIndex++)
+        {
+            if (ColumnWidths[columnIndex] is not double width || Math.Abs(width - defaultWidth) <= tolerance)
+                continue;
+
+            if (AutoFitColumnWidths[columnIndex] is double autoFitWidth && Math.Abs(width - autoFitWidth) <= tolerance)
+                continue;
+
+            columns.Add(columnIndex);
+        }
+
+        return columns;
+    }
+
+    /// <summary>
     /// Sizes each column with text to its widest line (plus <paramref name="cellPadding"/>), between
     /// <paramref name="minimumWidth"/> and <paramref name="maximumWidth"/>, and wraps the cells that
     /// hold a line break or are still wider than their column, so their rows grow to show all of
-    /// the text. Columns in <paramref name="columnsToSkip"/> and empty columns keep their width.
-    /// Returns the columns it sized.
+    /// the text. Columns in <paramref name="columnsToKeep"/> keep their width, and their cells wrap
+    /// to it; empty columns are left alone. Returns the columns it sized.
     /// </summary>
     public List<int> AutoFitColumns(
         Func<string, double> measureTextWidth,
         double minimumWidth,
         double maximumWidth,
         double cellPadding,
-        IReadOnlyCollection<int>? columnsToSkip = null)
+        IReadOnlyCollection<int>? columnsToKeep = null)
     {
         ArgumentNullException.ThrowIfNull(measureTextWidth);
         EnsureMinimumSize();
@@ -553,9 +659,6 @@ public sealed class EditTextTableDocument
 
         for (int columnIndex = 0; columnIndex < ColumnCount && columnIndex < ColumnWidths.Count; columnIndex++)
         {
-            if (columnsToSkip?.Contains(columnIndex) is true)
-                continue;
-
             double[] lineWidths = new double[rowLimit];
             double widestLine = 0;
             for (int rowIndex = 0; rowIndex < rowLimit; rowIndex++)
@@ -571,9 +674,18 @@ public sealed class EditTextTableDocument
             if (widestLine <= 0)
                 continue;
 
-            double width = Math.Clamp(widestLine + cellPadding, minimumWidth, Math.Max(minimumWidth, maximumWidth));
-            ColumnWidths[columnIndex] = width;
-            fittedColumns.Add(columnIndex);
+            double width;
+            if (columnsToKeep?.Contains(columnIndex) is true)
+            {
+                width = ColumnWidths[columnIndex] ?? minimumWidth;
+            }
+            else
+            {
+                width = Math.Clamp(widestLine + cellPadding, minimumWidth, Math.Max(minimumWidth, maximumWidth));
+                ColumnWidths[columnIndex] = width;
+                AutoFitColumnWidths[columnIndex] = width;
+                fittedColumns.Add(columnIndex);
+            }
 
             for (int rowIndex = 0; rowIndex < rowLimit; rowIndex++)
             {
@@ -582,12 +694,14 @@ public sealed class EditTextTableDocument
                 if (!needsWrap)
                     continue;
 
-                SetCellWrap(rowIndex, columnIndex, true);
+                // Added in bulk: SetCellWrap tidies the whole list for each cell.
+                WrappedCells.Add(new EditTextTableWrappedCell(rowIndex, columnIndex));
                 if (rowIndex < RowHeights.Count)
                     RowHeights[rowIndex] = null;
             }
         }
 
+        NormalizeWrappedCells();
         return fittedColumns;
     }
 

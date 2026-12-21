@@ -357,8 +357,9 @@ public class ResultTable
             if (i > 0)
                 stringBuilder.Append(Environment.NewLine);
 
-            // A merged cell can hold a line break; quote it so the row stays one row.
-            stringBuilder.Append(TableTextBuilder.QuoteFieldsWithLineBreaks(lines[i].Line));
+            // A merged cell can hold a line break, and any cell can start with a quote mark; quote
+            // those so they read back as they are.
+            stringBuilder.Append(TableTextBuilder.QuoteFieldsIfNeeded(lines[i].Line));
         }
     }
 

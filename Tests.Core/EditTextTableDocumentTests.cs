@@ -326,11 +326,82 @@ public class EditTextTableDocumentTests
         EditTextTableDocument document = EditTextTableDocument.CreateFromText("A\t\tLonger text here\r\nB\t\tMore");
         document.SetColumnWidth(2, 222);
 
-        List<int> fitted = document.AutoFitColumns(text => text.Length * 5, 60, 300, 10, columnsToSkip: [2]);
+        List<int> fitted = document.AutoFitColumns(text => text.Length * 5, 60, 300, 10, columnsToKeep: [2]);
 
         Assert.Equal([0], fitted);
         Assert.Null(document.ColumnWidths[1]);
         Assert.Equal(222, document.ColumnWidths[2]);
+    }
+
+    [Fact]
+    public void AutoFitColumns_WrapsCellsOfAColumnThatKeepsItsWidth()
+    {
+        EditTextTableDocument document = EditTextTableDocument.CreateFromText(
+            "A\t\"One.\nTwo.\"\r\nB\t" + new string('x', 40) + "\r\nC\tShort");
+        document.SetColumnWidth(1, 90);
+        document.SetRowHeight(1, 20);
+
+        List<int> fitted = document.AutoFitColumns(text => text.Length * 5, 60, 300, 10, columnsToKeep: [1]);
+
+        Assert.Equal([0], fitted);
+        Assert.Equal(90, document.ColumnWidths[1]);
+        Assert.True(document.IsCellWrapped(0, 1));   // holds a line break
+        Assert.True(document.IsCellWrapped(1, 1));   // wider than the kept width
+        Assert.False(document.IsCellWrapped(2, 1));
+        Assert.Null(document.RowHeights[1]);         // free to grow with its wrapped text
+    }
+
+    [Fact]
+    public void AutoFitWidths_FollowTheirColumns()
+    {
+        EditTextTableDocument document = EditTextTableDocument.CreateFromText("A\t" + new string('x', 30) + "\r\nB\ty");
+        document.AutoFitColumns(text => text.Length * 5, 60, 300, 10);
+        Assert.Equal(160, document.ColumnWidths[1]);
+        Assert.Empty(document.GetManuallySizedColumns(60));
+
+        document.InsertColumn(0);
+        Assert.Equal(160, document.ColumnWidths[2]);
+        Assert.Empty(document.GetManuallySizedColumns(60));
+
+        document.MoveColumn(2, 0);
+        Assert.Empty(document.GetManuallySizedColumns(60));
+
+        // Undo restores documents from their JSON.
+        EditTextTableDocument restored = Assert.IsType<EditTextTableDocument>(EditTextTableDocument.TryDeserialize(document.SerializeToJson()));
+        Assert.Empty(restored.GetManuallySizedColumns(60));
+
+        document.DeleteColumn(0);
+        document.SetColumnWidth(1, 160);
+        Assert.Equal([1], document.GetManuallySizedColumns(60));
+    }
+
+    [Fact]
+    public void CreateFromTabSeparatedText_KeepsTheCellsOfAOneColumnTable()
+    {
+        string text = Text_Grab.Utilities.TableTextBuilder.ToTabSeparatedText([["Steps"], ["1. First, then\n2. Second"], ["\"Quoted\""]]);
+
+        EditTextTableDocument document = EditTextTableDocument.CreateFromTabSeparatedText(text);
+
+        Assert.Equal(3, document.RowCount);
+        Assert.Equal(1, document.ColumnCount);
+        Assert.Equal("1. First, then\n2. Second", document.Rows[1][0]);
+        Assert.Equal("\"Quoted\"", document.Rows[2][0]);
+
+        EditTextTableDocument again = EditTextTableDocument.CreateFromTabSeparatedText(document.SerializeToText());
+        Assert.Equal(document.Rows[1][0], again.Rows[1][0]);
+        Assert.Equal(document.Rows[2][0], again.Rows[2][0]);
+        Assert.Equal(3, again.RowCount);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    public void CreateFromTabSeparatedText_AcceptsNoText(string? text)
+    {
+        EditTextTableDocument document = EditTextTableDocument.CreateFromTabSeparatedText(text);
+
+        Assert.Equal(0, document.RowCount);
+        Assert.Equal(string.Empty, document.SerializeToText());
     }
 
     [Fact]

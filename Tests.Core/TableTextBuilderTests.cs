@@ -95,10 +95,61 @@ public class TableTextBuilderTests
     }
 
     [Fact]
-    public void QuoteFieldsWithLineBreaks_QuotesOnlyFieldsWithLineBreaks()
+    public void QuoteFieldsIfNeeded_QuotesFieldsWithLineBreaksOrALeadingQuote()
     {
-        Assert.Equal("A\t\"B\nC\"\tD", TableTextBuilder.QuoteFieldsWithLineBreaks("A\tB\nC\tD"));
-        Assert.Equal("A\tB", TableTextBuilder.QuoteFieldsWithLineBreaks("A\tB"));
+        Assert.Equal("A\t\"B\nC\"\tD", TableTextBuilder.QuoteFieldsIfNeeded("A\tB\nC\tD"));
+        Assert.Equal("A\tB 5\"", TableTextBuilder.QuoteFieldsIfNeeded("A\tB 5\""));
+
+        string quoted = TableTextBuilder.QuoteFieldsIfNeeded("\"Quoted\"\tB");
+        Assert.Equal(["\"Quoted\"", "B"], Assert.Single(EditTextTableDocument.ParseTabSeparatedRows(quoted)));
+    }
+
+    [Fact]
+    public void OcrTableText_KeepsQuotesAroundAWholeCell()
+    {
+        List<WordBorderInfo> words =
+        [
+            new() { Word = "\"Draft\"", BorderRect = new RectangleF(0, 0, 40, 10), ResultRowID = 0, ResultColumnID = 0 },
+            new() { Word = "B", BorderRect = new RectangleF(60, 0, 40, 10), ResultRowID = 0, ResultColumnID = 1 },
+        ];
+        System.Text.StringBuilder text = new();
+
+        ResultTable.GetTextFromTabledWordBorders(text, words, isSpaceJoining: true);
+
+        Assert.Equal(["\"Draft\"", "B"], Assert.Single(EditTextTableDocument.ParseTabSeparatedRows(text.ToString())));
+    }
+
+    [Fact]
+    public void JoinPages_TablesKeepTheirTrailingEmptyCellsAndRows()
+    {
+        string firstPage = TableTextBuilder.ToTabSeparatedText([["A", "B"], ["1", ""], ["", ""]]);
+        string secondPage = TableTextBuilder.ToTabSeparatedText([["C", "D"], ["", ""]]);
+
+        string joined = TableTextBuilder.JoinPages([firstPage, secondPage], arePagesTables: true, insertBlankLineBetweenPages: false);
+
+        EditTextTableDocument document = EditTextTableDocument.CreateFromTabSeparatedText(joined);
+        Assert.Equal(5, document.RowCount);
+        Assert.Equal(2, document.ColumnCount);
+        Assert.Equal("1", document.Rows[1][0]);
+        Assert.Equal("C", document.Rows[3][0]);
+    }
+
+    [Fact]
+    public void JoinPages_OneColumnTableKeepsItsLastEmptyRow()
+    {
+        string page = TableTextBuilder.ToTabSeparatedText([["A"], [""], ["B"], [""]]);
+
+        string joined = TableTextBuilder.JoinPages([page], arePagesTables: true, insertBlankLineBetweenPages: false);
+
+        Assert.Equal(4, EditTextTableDocument.CreateFromTabSeparatedText(joined).RowCount);
+    }
+
+    [Fact]
+    public void JoinPages_PlainPagesAreTrimmedAndBlankOnesLeftOut()
+    {
+        string joined = TableTextBuilder.JoinPages(["One \r\n", "  ", "Two\r\n\r\n"], arePagesTables: false, insertBlankLineBetweenPages: true);
+
+        Assert.Equal($"One{Environment.NewLine}{Environment.NewLine}Two", joined);
     }
 
     [Fact]
