@@ -8,7 +8,7 @@ namespace Text_Grab.Models;
 /// The rows a Grab Frame is showing live in a spreadsheet it is linked to. Each update replaces the
 /// last one where it is, until the block is committed by a grab; the next update then starts a new
 /// block below. A block the user has since changed (edited, moved, undone) counts as theirs and is
-/// left alone.
+/// left alone, as is one that would have to write over cells beside it to grow wider.
 /// </summary>
 public sealed class SpreadsheetLiveBlock
 {
@@ -88,7 +88,9 @@ public sealed class SpreadsheetLiveBlock
             return;
         }
 
-        int replacedRowCount = Clear(document) ? shownRows.Count : 0;
+        // Wider rows that would write over something beside the block go below instead, as a new block.
+        bool canReplace = !IsCrowdedBy(document, rows) && Clear(document);
+        int replacedRowCount = canReplace ? shownRows.Count : 0;
         if (replacedRowCount == 0)
             startRow = document.GetFirstFullyEmptyRowIndex();
 
@@ -145,6 +147,30 @@ public sealed class SpreadsheetLiveBlock
         shownRows = [];
         shownText = null;
         isCommitted = false;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="newRows"/>, written in the block's place, would reach past its cells into
+    /// ones beside it that hold something, such as a note the user added there.
+    /// </summary>
+    private bool IsCrowdedBy(EditTextTableDocument document, List<string[]> newRows)
+    {
+        if (!HoldsPlace)
+            return false;
+
+        int rowCount = Math.Min(Math.Min(newRows.Count, shownRows.Count), document.Rows.Count - startRow);
+        for (int row = 0; row < rowCount; row++)
+        {
+            List<string> documentRow = document.Rows[startRow + row];
+            int endColumn = Math.Min(newRows[row].Length, documentRow.Count);
+            for (int column = shownRows[row].Length; column < endColumn; column++)
+            {
+                if (!string.IsNullOrEmpty(documentRow[column]))
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool HoldsRowsAt(EditTextTableDocument document, IReadOnlyList<string[]> rows, int firstRow)

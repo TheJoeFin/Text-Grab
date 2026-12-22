@@ -132,6 +132,47 @@ public class SpreadsheetLiveBlockTests
         Assert.Equal(["c", "d"], document.Rows[3].Take(2));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AWideningBlock_LeavesWhatTheUserPutBesideIt(bool isEmptiedFirst)
+    {
+        EditTextTableDocument document = Existing();
+        SpreadsheetLiveBlock block = new();
+        block.Write(document, "a\tb");
+        document.Rows[2][2] = "my note";
+
+        // The same width still updates in place.
+        block.Write(document, "1\t2");
+        Assert.Equal(["1", "2", "my note"], document.Rows[2].Take(3));
+
+        if (isEmptiedFirst)
+            block.Write(document, string.Empty);
+        block.Write(document, "1\t2\t3");
+
+        Assert.Equal("my note", document.Rows[2][2]);
+        Assert.Equal(["1", "2", "3"], document.Rows[3].Take(3));
+
+        // The new block goes on updating in place.
+        block.Write(document, "4\t5\t6");
+        Assert.Equal(["4", "5", "6"], document.Rows[3].Take(3));
+        Assert.Equal(4, document.GetFirstFullyEmptyRowIndex());
+    }
+
+    [Fact]
+    public void AWideningBlock_WithNothingBesideIt_StaysInPlace()
+    {
+        EditTextTableDocument document = Existing();
+        SpreadsheetLiveBlock block = new();
+        block.Write(document, "a\tb");
+        document.WriteGrid([["x", "y", "below"]], 3, 0);
+
+        block.Write(document, "1\t2\t3");
+
+        Assert.Equal(["1", "2", "3"], document.Rows[2].Take(3));
+        Assert.Equal(["x", "y", "below"], document.Rows[3].Take(3));
+    }
+
     [Fact]
     public void TextThatIsNotATable_KeepsItsQuotesAndLines()
     {
