@@ -492,6 +492,44 @@
                                 Header="Unfreeze when moved"
                                 IsCheckable="True" />
                         </MenuItem>
+                        <MenuItem AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab" Header="Auto-Grab">
+                            <MenuItem
+                                x:Name="AutoGrabButtonOnlyMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab.GrabButton"
+                                Click="AutoGrabModeMenuItem_Click"
+                                Header="Off, Grab button only (default)"
+                                IsCheckable="True"
+                                Tag="GrabButton" />
+                            <Separator />
+                            <MenuItem
+                                x:Name="AutoGrabTimerMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab.Timer"
+                                Click="AutoGrabModeMenuItem_Click"
+                                Header="On a timer"
+                                IsCheckable="True"
+                                Tag="Timer" />
+                            <MenuItem
+                                x:Name="AutoGrabImageChangedMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab.ImageChanged"
+                                Click="AutoGrabModeMenuItem_Click"
+                                Header="When the image changes"
+                                IsCheckable="True"
+                                Tag="ImageChanged" />
+                            <MenuItem
+                                x:Name="AutoGrabTextChangedMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab.TextChanged"
+                                Click="AutoGrabModeMenuItem_Click"
+                                Header="When any text changes"
+                                IsCheckable="True"
+                                Tag="TextChanged" />
+                            <MenuItem
+                                x:Name="AutoGrabNewTextMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab.NewText"
+                                Click="AutoGrabModeMenuItem_Click"
+                                Header="New text only"
+                                IsCheckable="True"
+                                Tag="NewText" />
+                        </MenuItem>
                         <Separator />
                         <MenuItem
                             x:Name="ScaleUpMenuItem"
@@ -1148,6 +1186,13 @@
                             IsChecked="True"
                             Tag="Freeze" />
                         <MenuItem
+                            x:Name="ShowAutoGrabToolMenuItem"
+                            Click="ToggleBottomBarToolMenuItem_Click"
+                            Header="Auto-Grab"
+                            IsCheckable="True"
+                            IsChecked="True"
+                            Tag="AutoGrab" />
+                        <MenuItem
                             x:Name="ShowTableToolMenuItem"
                             Click="ToggleBottomBarToolMenuItem_Click"
                             Header="Analyze as Table"
@@ -1333,6 +1378,20 @@
                             Style="{StaticResource ToggleSymbolButton}"
                             ToolTip="(F) Freeze the content within Grab Frame">
                             <ui:SymbolIcon Symbol="Pause24" />
+                        </ToggleButton>
+
+                        <ToggleButton
+                            x:Name="AutoGrabToggleButton"
+                            Width="30"
+                            Height="30"
+                            Margin="6,0,0,0"
+                            AutomationProperties.AutomationId="GrabFrame.AutoGrabToggle"
+                            AutomationProperties.Name="Auto-grab to Edit Text Window"
+                            Click="AutoGrabToggleButton_Click"
+                            Style="{StaticResource ToggleSymbolButton}"
+                            ToolTip="Start auto-grab: add text to the end of the Edit Text Window as it is read"
+                            Visibility="Collapsed">
+                            <ui:SymbolIcon Symbol="ArrowRepeatAll24" />
                         </ToggleButton>
 
                         <ToggleButton

@@ -202,6 +202,8 @@ public static class DiagnosticsUtilities
             GrabFrameEnlargeSmallGrabs = s.GrabFrameEnlargeSmallGrabs,
             GrabFrameFreezeBehavior = s.GrabFrameFreezeBehavior ?? string.Empty,
             GrabFrameUnfreezeOnMove = s.GrabFrameUnfreezeOnMove,
+            GrabFrameAutoGrabMode = s.GrabFrameAutoGrabMode ?? string.Empty,
+            GrabFrameAutoGrabSeconds = s.GrabFrameAutoGrabSeconds,
             GrabFrameWordGrouping = s.GrabFrameWordGrouping ?? string.Empty,
             GrabFrameTranslationEnabled = s.GrabFrameTranslationEnabled,
             GrabFrameTranslationLanguage = s.GrabFrameTranslationLanguage ?? string.Empty,
@@ -575,6 +577,8 @@ public class SettingsInfoModel
     public bool GrabFrameEnlargeSmallGrabs { get; set; }
     public string GrabFrameFreezeBehavior { get; set; } = string.Empty;
     public bool GrabFrameUnfreezeOnMove { get; set; }
+    public string GrabFrameAutoGrabMode { get; set; } = string.Empty;
+    public int GrabFrameAutoGrabSeconds { get; set; }
     public string GrabFrameWordGrouping { get; set; } = string.Empty;
     public bool GrabFrameTranslationEnabled { get; set; }
     public string GrabFrameTranslationLanguage { get; set; } = string.Empty;

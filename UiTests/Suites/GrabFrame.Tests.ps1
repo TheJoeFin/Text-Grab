@@ -39,6 +39,20 @@ Register-UiTest -Suite 'GrabFrame' -Name 'view-menu-offers-the-freeze-behaviors'
     }
 }
 
+Register-UiTest -Suite 'GrabFrame' -Name 'view-menu-offers-the-auto-grab-modes' -Script {
+    param($Context)
+
+    $image = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $PSScriptRoot) '..\Tests\Images\font_sample.png'))
+    $grabFrame = Start-DeterministicTextGrab -Context $Context -Arguments @('--grabframe', $image) -WindowTitle 'Grab Frame'
+    Wait-UiTestElement -Target $grabFrame -AutomationId 'GrabFrame.Menu.View' -TimeoutSeconds $Context.TimeoutSeconds
+    Invoke-UiTestElement -Target $grabFrame -AutomationId 'GrabFrame.Menu.View'
+    Wait-UiTestElement -Target $grabFrame -AutomationId 'GrabFrame.Menu.AutoGrab' -TimeoutSeconds $Context.TimeoutSeconds
+    Invoke-UiTestElement -Target $grabFrame -AutomationId 'GrabFrame.Menu.AutoGrab'
+    foreach ($itemId in @('GrabButton', 'Timer', 'ImageChanged', 'TextChanged', 'NewText')) {
+        Wait-UiTestElement -Target $grabFrame -AutomationId "GrabFrame.Menu.AutoGrab.$itemId" -TimeoutSeconds $Context.TimeoutSeconds
+    }
+}
+
 Register-UiTest -Suite 'GrabFrame' -Name 'pdf-save-reopen-and-barcode-routing-need-file-picker-or-ocr-capability' -SkipReason 'PDF save/reopen and QR/barcode assertions require native picker support and machine OCR/barcode capability; they belong to the capability-labelled fixture lane.' -Script {
     param($Context)
 }

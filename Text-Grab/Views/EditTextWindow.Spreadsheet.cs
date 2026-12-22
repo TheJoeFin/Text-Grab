@@ -988,6 +988,45 @@ public partial class EditTextWindow
     }
 
     /// <summary>
+    /// Whether text can be added to the end while the user works in this window. The spreadsheet and the
+    /// Markdown editor are rebuilt when the text changes, which would lose the place being edited.
+    /// </summary>
+    internal bool CanAppendWhileEditing => editorMode is EtwEditorMode.Text or EtwEditorMode.Code;
+
+    /// <summary>
+    /// Adds text as new rows under everything in the spreadsheet, whatever cell is selected, and keeps that
+    /// cell current. Returns false outside spreadsheet mode.
+    /// </summary>
+    /// <param name="autoFitColumns">See <see cref="TryInsertGrabbedTextIntoSpreadsheet"/>.</param>
+    internal bool TryAppendRowsToSpreadsheet(string text, bool autoFitColumns = false)
+    {
+        if (editorMode != EtwEditorMode.Spreadsheet)
+            return false;
+
+        List<string[]> rows = EditTextTableDocument.ParseTabSeparatedRows(text);
+        if (rows.Count == 0)
+            return true;
+
+        int? currentRow = GetSpreadsheetCurrentRowIndex();
+        int? currentColumn = GetSpreadsheetCurrentColumnIndex();
+
+        ApplySpreadsheetDocumentChange(document =>
+        {
+            document.WriteGrid(rows, document.GetFirstFullyEmptyRowIndex(), 0);
+            if (autoFitColumns)
+                AutoFitSpreadsheetDocument(document, keepManualWidths: true);
+        });
+
+        if (currentRow is int row
+            && currentColumn is int column
+            && row < SpreadsheetDataGrid.Items.Count
+            && column < SpreadsheetDataGrid.Columns.Count)
+            SpreadsheetDataGrid.CurrentCell = new DataGridCellInfo(SpreadsheetDataGrid.Items[row], SpreadsheetDataGrid.Columns[column]);
+
+        return true;
+    }
+
+    /// <summary>
     /// Shows the text of a Grab Frame linked to this window in the spreadsheet, in place of what
     /// <paramref name="block"/> showed before. Returns false outside spreadsheet mode.
     /// </summary>

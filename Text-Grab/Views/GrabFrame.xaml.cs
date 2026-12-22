@@ -282,6 +282,7 @@ public partial class GrabFrame : Window
 
         ShouldSaveOnClose = true;
         frameContentImageSource = frozenImage;
+        screenCaptureImage = frozenImage;
         hasLoadedImageSource = true;
         isStaticImageSource = true;
         frozenUiAutomationSnapshot = uiAutomationSnapshot;
@@ -1339,7 +1340,10 @@ public partial class GrabFrame : Window
                     TableToggleButton.IsChecked = true;
             }
             else
+            {
                 EditTextToggleButton.IsChecked = false;
+                StopAutoGrab();
+            }
         }
     }
 
@@ -2347,7 +2351,7 @@ public partial class GrabFrame : Window
             positionedLines.Add(new OcrUtilities.PositionedOcrLine(i, GetNormalizedOcrLineText(ocrLine), ocrLine.BoundingBox));
         }
 
-        return wordGroupingMode switch
+        return EffectiveWordGrouping switch
         {
             GrabFrameWordGroupingMode.Word => CreateWordLevelBorderInfos(),
             GrabFrameWordGroupingMode.Paragraph => CreateParagraphBorderInfos(positionedLines, dpi, viewBoxZoomFactor),
@@ -2612,6 +2616,7 @@ public partial class GrabFrame : Window
                 contentChangeDetector.Reset();
                 // Only a successful fresh capture arms auto-speak, not selection/edit updates.
                 _speakOnNextFrameTextUpdate = true;
+                OnFreshReadCompleted();
             }
             finally
             {
@@ -2954,6 +2959,14 @@ public partial class GrabFrame : Window
 
     private void EditTextBTN_Click(object? sender = null, RoutedEventArgs? e = null)
     {
+        if (isAutoGrabRunning && EditTextToggleButton.IsChecked is false)
+        {
+            // What was grabbed stays: unlike text shown live, it isn't the selection there.
+            StopAutoGrab();
+            destinationTextBox = null;
+            return;
+        }
+
         if (sender is ToggleButton toggleButton
             && toggleButton.IsChecked is false
             && destinationTextBox is not null)
@@ -3100,6 +3113,8 @@ public partial class GrabFrame : Window
             MainZoomBorder.CanZoom = true;
 
         ApplyFrozenFrameContentScale();
+
+        ShowAutoGrabState();
     }
 
     private void SyncRectanglesCanvasSizeToImage()
@@ -3320,6 +3335,7 @@ public partial class GrabFrame : Window
         _ = Enum.TryParse(DefaultSettings.GrabFrameScrollBehavior, out scrollBehavior);
         SetScrollBehaviorMenuItems();
         SetFreezeBehaviorMenuItems();
+        ShowAutoGrabMode();
     }
 
     private void LoadHiddenBottomBarTools()
@@ -3332,6 +3348,7 @@ public partial class GrabFrame : Window
 
         ShowRefreshToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("Refresh");
         ShowFreezeToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("Freeze");
+        ShowAutoGrabToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("AutoGrab");
         ShowTableToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("Table");
         ShowTranslateToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("Translate");
         ShowSpeakToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("Speak");
@@ -3361,6 +3378,12 @@ public partial class GrabFrame : Window
 
         SetToolButtonVisibility(TranslateToggleButton, "Translate", translateToolAvailable);
 
+        SetToolButtonVisibility(AutoGrabToggleButton, "AutoGrab", AutoGrabMode != GrabFrameAutoGrabMode.GrabButton);
+
+        // Without its button there would be no way to see or stop it.
+        if (AutoGrabToggleButton.Visibility != Visibility.Visible)
+            StopAutoGrab();
+
         // These tools are always available, so their visibility is driven purely by the hide preference.
         SetToolButtonVisibility(TableToggleButton, "Table", true);
         SetToolButtonVisibility(SpeakToggleButton, "Speak", true);
@@ -3378,10 +3401,15 @@ public partial class GrabFrame : Window
         else
             hiddenBottomBarTools.Add(key);
 
-        DefaultSettings.GrabFrameHiddenBottomBarTools = string.Join(",", hiddenBottomBarTools);
-        DefaultSettings.Save();
+        SaveHiddenBottomBarTools();
 
         ApplyBottomBarToolVisibility();
+    }
+
+    private void SaveHiddenBottomBarTools()
+    {
+        DefaultSettings.GrabFrameHiddenBottomBarTools = string.Join(",", hiddenBottomBarTools);
+        DefaultSettings.Save();
     }
 
     private void LoadBorderStyle()
@@ -3482,7 +3510,7 @@ public partial class GrabFrame : Window
     {
         RectanglesCanvas.Opacity = 1;
         // A frame that stayed live while away still shows its words, so there is nothing to redraw.
-        bool keptWords = FreezeBehavior != GrabFrameFreezeBehavior.FocusLost && HasRenderedOcrOverlay();
+        bool keptWords = EffectiveFreezeBehavior != GrabFrameFreezeBehavior.FocusLost && HasRenderedOcrOverlay();
         if (!IsWordEditMode && !IsFreezeMode && !keptWords)
             reDrawTimer.Start();
         else
@@ -3493,6 +3521,7 @@ public partial class GrabFrame : Window
         {
             LoadBorderStyle();
             SetFreezeBehaviorMenuItems();
+            ShowAutoGrabMode();
         }
     }
 
@@ -3500,6 +3529,8 @@ public partial class GrabFrame : Window
     {
         if (ShouldSaveOnClose)
             Singleton<HistoryService>.Instance.SaveToHistory(this);
+
+        AddHeldAutoGrabs(evenIfActive: true);
 
         historyItem?.ClearTransientImage();
         ClearLoadedPdfDocument();
@@ -3516,7 +3547,7 @@ public partial class GrabFrame : Window
         _spacePanGraceTimer = null;
         SetSpacePanModifierState(false);
 
-        GrabFrameFreezeBehavior freezeBehavior = FreezeBehavior;
+        GrabFrameFreezeBehavior freezeBehavior = EffectiveFreezeBehavior;
         if (freezeBehavior == GrabFrameFreezeBehavior.FocusLost && !IsWordEditMode && !IsFreezeMode)
         {
             ResetGrabFrame();
@@ -4283,7 +4314,7 @@ public partial class GrabFrame : Window
         {
             isMiddleDown = false;
             // Moving the frame this way made it live; it stays so if it is never to freeze by itself.
-            if (!IsPdfDocumentLoaded && (IsFreezeMode || FreezeBehavior != GrabFrameFreezeBehavior.Never))
+            if (!IsPdfDocumentLoaded && (IsFreezeMode || EffectiveFreezeBehavior != GrabFrameFreezeBehavior.Never))
                 FreezeGrabFrame();
             reDrawTimer.Start();
             return;
@@ -4357,12 +4388,12 @@ public partial class GrabFrame : Window
             GrabFrameImage.Source = frameContentImageSource;
         }
 
-        bool freezeNow = ShouldFreezeOnFirstCapture(FreezeBehavior, hasCompletedFirstCapture, IsFreezeMode);
+        bool freezeNow = ShouldFreezeOnFirstCapture(EffectiveFreezeBehavior, hasCompletedFirstCapture, IsFreezeMode);
         hasCompletedFirstCapture = true;
         if (freezeNow)
             FreezeGrabFrame();
 
-        if (AutoOcrCheckBox.IsChecked is false)
+        if (!IsReadAutomatically)
             return;
 
         if (SearchBar.SearchText is string searchText)
@@ -4376,6 +4407,8 @@ public partial class GrabFrame : Window
 
     private void ContentChangeTimer_Tick(object? sender, EventArgs e)
     {
+        AddHeldAutoGrabs();
+
         // Only an unfrozen frame shows live screen content worth watching.
         if (!IsLoaded
             || IsFreezeMode
@@ -4392,7 +4425,7 @@ public partial class GrabFrame : Window
         // taken now would make an unstable baseline. Open context menus,
         // dropdowns, and tooltips render over the captured region, so they
         // would register as a content change and wrongly trigger a refresh.
-        if (AutoOcrCheckBox.IsChecked is not true
+        if (!IsReadAutomatically
             || isDrawing
             || reDrawTimer.IsEnabled
             || isSelecting
@@ -4408,23 +4441,24 @@ public partial class GrabFrame : Window
             return;
         }
 
+        if (isAutoGrabRunning
+            && IsTimedReadDue(AutoGrabMode, Stopwatch.GetElapsedTime(lastTimedReadTimestamp), AutoGrabSeconds))
+        {
+            StartTimedRead();
+            return;
+        }
+
         System.Drawing.Rectangle contentRect = GetContentAreaScreenRect();
         if (contentRect.Width <= 1 || contentRect.Height <= 1)
             return;
 
         using System.Drawing.Bitmap capture = ImageMethods.GetRegionOfScreenAsBitmap(contentRect, cacheResult: false);
 
-        if (!contentChangeDetector.CheckForChangeAndUpdate(capture))
-            return;
+        bool hasChanged = contentChangeDetector.CheckForChangeAndUpdate(capture);
+        unsettledChecks = contentChangeDetector.DiffersFromBaseline ? unsettledChecks + 1 : 0;
 
-        // The screen behind the frame changed; clear stale results and let the
-        // redraw timer re-capture and re-OCR (same path as moving the window).
-        // Reset the detector so the freshly drawn word borders become the next
-        // baseline instead of immediately re-triggering another refresh.
-        contentChangeDetector.Reset();
-        ResetGrabFrame();
-        reDrawTimer.Stop();
-        reDrawTimer.Start();
+        if (hasChanged || ShouldReadUnsettledScreen(isAutoGrabRunning, AutoGrabMode, unsettledChecks))
+            ReadScreenAgain();
     }
 
     /// <summary>
@@ -4511,7 +4545,7 @@ public partial class GrabFrame : Window
             GrabFrameImage.Source = frameContentImageSource;
         }
 
-        if (ShouldFreezeOnManualOcr(FreezeBehavior, AutoOcrCheckBox.IsChecked is true))
+        if (ShouldFreezeOnManualOcr(EffectiveFreezeBehavior, AutoOcrCheckBox.IsChecked is true))
             FreezeGrabFrame();
 
         if (SearchBar.SearchText is string searchText)
@@ -4765,6 +4799,7 @@ public partial class GrabFrame : Window
         if (!IsFreezeMode)
             HideFrameMessage();
 
+        OnReadDiscarded();
         hasUnsavedWordEdits = false;
         CancelTablePlacement();
         RemoveTableLines();
@@ -5803,6 +5838,8 @@ public partial class GrabFrame : Window
         SetToolButtonVisibility(FreezeToggleButton, "Freeze", true);
         Background = new SolidColorBrush(Colors.Transparent);
         IsFreezeMode = false;
+        screenCaptureImage = null;
+        ShowAutoGrabState();
         UpdateZoomPanMode();
 
         if (scrollBehavior == ScrollBehavior.ZoomWhenFrozen)
@@ -5842,6 +5879,7 @@ public partial class GrabFrame : Window
         SetToolButtonVisibility(FreezeToggleButton, "Freeze", true);
         Background = new SolidColorBrush(Colors.Transparent);
         IsFreezeMode = false;
+        ShowAutoGrabState();
         UpdateZoomPanMode();
         Opacity = 0;
 
@@ -6063,7 +6101,7 @@ public partial class GrabFrame : Window
             && ShouldUpdateLinkedDestinationText(
                 IsFromEditWindow,
                 hasDestinationTextBox: true,
-                AlwaysUpdateEtwCheckBox.IsChecked is true,
+                IsMirroringToEditText,
                 EditTextToggleButton.IsChecked is true,
                 _activeGrabTemplate is not null,
                 preserveLinkedSpreadsheetSelection,
@@ -6088,6 +6126,13 @@ public partial class GrabFrame : Window
 
         UpdateTableEditingUiState();
         UpdateTemplateRegionOverlay();
+
+        if (isAutoGrabPending)
+        {
+            // Reading again emptied the frame for a moment; without input, nothing re-enables the Grab button.
+            CommandManager.InvalidateRequerySuggested();
+            _ = AutoGrabFrameTextAsync();
+        }
     }
 
     /// <summary>
@@ -6107,7 +6152,7 @@ public partial class GrabFrame : Window
         if (sorted.Count == 0)
             return;
 
-        switch (wordGroupingMode)
+        switch (EffectiveWordGrouping)
         {
             case GrabFrameWordGroupingMode.Word:
                 // Group by LineNumber; join words on the same line with a space,
@@ -6126,8 +6171,9 @@ public partial class GrabFrame : Window
                 break;
 
             case GrabFrameWordGroupingMode.Window:
-                // Single WordBorder — its Word already contains the full text.
-                sb.Append(sorted[0].Word);
+                // Normally a single WordBorder whose Word is the full text; one per line if they were
+                // drawn while auto-grab was reading line by line.
+                sb.AppendJoin(Environment.NewLine, sorted.Select(w => w.Word));
                 break;
 
             case GrabFrameWordGroupingMode.Paragraph:
@@ -6375,7 +6421,7 @@ public partial class GrabFrame : Window
     /// The text a grab of the frame's current content produces: the active Grab Template's
     /// output when one is selected, otherwise <see cref="FrameText"/>.
     /// </summary>
-    private async Task<string> ResolveGrabOutputTextAsync()
+    private async Task<string> ResolveGrabOutputTextAsync(bool recordTemplateUse = true)
     {
         if (_activeGrabTemplate is null)
             return FrameText;
@@ -6395,7 +6441,7 @@ public partial class GrabFrame : Window
                 _activeGrabTemplate, captureRect, CurrentLanguage);
         }
 
-        if (!string.IsNullOrWhiteSpace(outputText))
+        if (recordTemplateUse && !string.IsNullOrWhiteSpace(outputText))
             GrabTemplateManager.RecordUsage(_activeGrabTemplate.Id);
 
         return outputText;
@@ -6407,6 +6453,13 @@ public partial class GrabFrame : Window
     /// </summary>
     private void DeliverGrabbedText(string outputText, bool replaceDestinationSelection)
     {
+        if (isAutoGrabRunning)
+        {
+            // Grabbing by hand meanwhile adds to the end too, and doesn't close the frame.
+            AddToLinkedWindow(outputText, isTable: TableToggleButton.IsChecked is true && _activeGrabTemplate is null);
+            return;
+        }
+
         if (destinationTextBox is not null)
         {
             if (GetLinkedSpreadsheetWindow() is EditTextWindow spreadsheetWindow)

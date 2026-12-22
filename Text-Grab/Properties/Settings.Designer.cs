@@ -1574,6 +1574,30 @@ namespace Text_Grab.Properties {
 
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("GrabButton")]
+        public string GrabFrameAutoGrabMode {
+            get {
+                return ((string)(this["GrabFrameAutoGrabMode"]));
+            }
+            set {
+                this["GrabFrameAutoGrabMode"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("5")]
+        public int GrabFrameAutoGrabSeconds {
+            get {
+                return ((int)(this["GrabFrameAutoGrabSeconds"]));
+            }
+            set {
+                this["GrabFrameAutoGrabSeconds"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("")]
         public string EtwPaneLayout {
             get {

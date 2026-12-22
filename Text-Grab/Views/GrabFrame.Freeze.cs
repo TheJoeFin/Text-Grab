@@ -141,7 +141,7 @@ public partial class GrabFrame
     /// </summary>
     private bool IsLinkedEditTextWindowActive =>
         destinationTextBox is not null
-        && AlwaysUpdateEtwCheckBox.IsChecked is true
+        && IsMirroringToEditText
         && GetWindow(destinationTextBox) is { IsActive: true };
 
     private void FreezeBehaviorMenuItem_Click(object sender, RoutedEventArgs e)

@@ -45,6 +45,19 @@ public partial class GrabFrameSettings : Page
                 break;
         }
 
+        GrabFrameAutoGrabMode autoGrabMode = GrabFrame.ParseAutoGrabMode(DefaultSettings.GrabFrameAutoGrabMode);
+        RadioButton autoGrabRadio = autoGrabMode switch
+        {
+            GrabFrameAutoGrabMode.Timer => TimerAutoGrabRadio,
+            GrabFrameAutoGrabMode.ImageChanged => ImageChangedAutoGrabRadio,
+            GrabFrameAutoGrabMode.TextChanged => TextChangedAutoGrabRadio,
+            GrabFrameAutoGrabMode.NewText => NewTextAutoGrabRadio,
+            _ => ButtonOnlyAutoGrabRadio,
+        };
+        autoGrabRadio.IsChecked = true;
+        AutoGrabSecondsPanel.IsEnabled = autoGrabMode == GrabFrameAutoGrabMode.Timer;
+        AutoGrabSecondsBox.Value = GrabFrame.ClampAutoGrabSeconds(DefaultSettings.GrabFrameAutoGrabSeconds);
+
         ScrollBehavior scrollBehavior = ScrollBehavior.Resize;
         if (!string.IsNullOrWhiteSpace(DefaultSettings.GrabFrameScrollBehavior))
             _ = Enum.TryParse(DefaultSettings.GrabFrameScrollBehavior, out scrollBehavior);
@@ -182,6 +195,30 @@ public partial class GrabFrameSettings : Page
     {
         if (!_loaded) return;
         DefaultSettings.GrabFrameUnfreezeOnMove = GrabFrameUnfreezeOnMoveCheckBox.IsChecked == true;
+        DefaultSettings.Save();
+    }
+
+    private void AutoGrabModeRadio_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+
+        GrabFrameAutoGrabMode mode = GrabFrameAutoGrabMode.GrabButton;
+        if (TimerAutoGrabRadio.IsChecked == true) mode = GrabFrameAutoGrabMode.Timer;
+        else if (ImageChangedAutoGrabRadio.IsChecked == true) mode = GrabFrameAutoGrabMode.ImageChanged;
+        else if (TextChangedAutoGrabRadio.IsChecked == true) mode = GrabFrameAutoGrabMode.TextChanged;
+        else if (NewTextAutoGrabRadio.IsChecked == true) mode = GrabFrameAutoGrabMode.NewText;
+
+        DefaultSettings.GrabFrameAutoGrabMode = mode.ToString();
+        DefaultSettings.Save();
+        AutoGrabSecondsPanel.IsEnabled = mode == GrabFrameAutoGrabMode.Timer;
+    }
+
+    private void AutoGrabSecondsBox_ValueChanged(object sender, Wpf.Ui.Controls.NumberBoxValueChangedEventArgs args)
+    {
+        if (!_loaded || args.NewValue is not double value)
+            return;
+
+        DefaultSettings.GrabFrameAutoGrabSeconds = GrabFrame.ClampAutoGrabSeconds((int)Math.Round(value));
         DefaultSettings.Save();
     }
 

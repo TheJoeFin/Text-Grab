@@ -389,6 +389,12 @@
     <Setting Name="GrabFrameUnfreezeOnMove" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">False</Value>
     </Setting>
+    <Setting Name="GrabFrameAutoGrabMode" Type="System.String" Scope="User">
+      <Value Profile="(Default)">GrabButton</Value>
+    </Setting>
+    <Setting Name="GrabFrameAutoGrabSeconds" Type="System.Int32" Scope="User">
+      <Value Profile="(Default)">5</Value>
+    </Setting>
     <Setting Name="EtwPaneLayout" Type="System.String" Scope="User">
       <Value Profile="(Default)" />
     </Setting>
