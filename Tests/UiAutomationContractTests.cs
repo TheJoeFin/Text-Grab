@@ -22,7 +22,7 @@ public class UiAutomationContractTests
             ["Views\\EditTextWindow.xaml"] = ["EditTextWindow", "EditText.Editor", "EditText.StatusText", "EditText.LoadingStatus", "EditText.Menu.ClipboardWatcher"],
             ["Views\\QuickSimpleLookup.xaml"] = ["QuickLookupWindow", "QuickLookup.Search", "QuickLookup.ResultsGrid", "QuickLookup.CopySelectedButton", "QuickLookup.ErrorStatus"],
             ["Views\\FullscreenGrab.xaml"] = ["FullscreenGrabWindow", "FullscreenGrab.SelectionCanvas", "FullscreenGrab.Language", "FullscreenGrab.AcceptSelectionButton"],
-            ["Views\\GrabFrame.xaml"] = ["GrabFrameWindow", "GrabFrame.ZoomSurface", "GrabFrame.WordBordersCanvas", "GrabFrame.GrabButton", "GrabFrame.Status"],
+            ["Views\\GrabFrame.xaml"] = ["GrabFrameWindow", "GrabFrame.ZoomSurface", "GrabFrame.WordBordersCanvas", "GrabFrame.GrabButton", "GrabFrame.Status", "GrabFrame.StatusCloseButton"],
             ["Controls\\NotifyIconWindow.xaml"] = ["NotifyIconWindow", "NotifyIcon", "NotifyIcon.Menu.Settings", "NotifyIcon.Menu.Close"],
             ["Controls\\TrayFlyoutWindow.xaml"] = ["TrayFlyoutWindow", "TrayFlyout.Search", "TrayFlyout.Items", "TrayFlyout.Fullscreen", "TrayFlyout.Clipboard"],
             ["Controls\\FindAndReplaceWindow.xaml"] = ["FindReplaceDialog", "FindReplace.Search", "FindReplace.Results"],

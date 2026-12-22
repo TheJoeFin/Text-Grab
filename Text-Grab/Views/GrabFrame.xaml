@@ -995,34 +995,79 @@
                             </Button>
                         </Grid>
                     </Border>
+                </Grid>
+            </Border>
+            <!--
+                Status strip for short messages. Edge to edge in the toolbar's colors and joined to it, so it reads as part of
+                Text Grab and not of the app underneath. It covers the last lines of the content for a moment rather than take
+                a row of its own: resizing the content would move the words and make a live frame read the screen again.
+            -->
+            <Border
+                x:Name="FrameMessageBorder"
+                Grid.Row="1"
+                VerticalAlignment="Bottom"
+                AutomationProperties.AutomationId="GrabFrame.Status"
+                Visibility="Collapsed">
+                <Grid>
+                    <!--  Clicks go through to the content, except on the close button.  -->
                     <Border
-                        x:Name="FrameMessageBorder"
-                        MaxWidth="420"
-                        Margin="16,16,16,20"
-                        Padding="12,8"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Bottom"
-                        AutomationProperties.AutomationId="GrabFrame.Status"
-                        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                        Padding="12,6,40,6"
+                        Background="{ui:ThemeResource ApplicationBackgroundBrush}"
                         BorderBrush="{ui:ThemeResource ControlStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        IsHitTestVisible="False"
-                        Visibility="Collapsed">
-                        <Border.Effect>
-                            <DropShadowEffect
-                                BlurRadius="12"
-                                Direction="270"
-                                Opacity="0.35"
-                                ShadowDepth="3"
-                                Color="Black" />
-                        </Border.Effect>
-                        <TextBlock
-                            x:Name="FrameMessageTextBlock"
-                            AutomationProperties.AutomationId="GrabFrame.StatusText"
-                            TextAlignment="Center"
-                            TextWrapping="Wrap" />
+                        BorderThickness="0,1,0,0"
+                        IsHitTestVisible="False">
+                        <DockPanel>
+                            <ui:SymbolIcon
+                                Margin="0,0,8,0"
+                                VerticalAlignment="Top"
+                                DockPanel.Dock="Left"
+                                FontSize="16"
+                                Foreground="{ui:ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Symbol="Info24" />
+                            <TextBlock
+                                x:Name="FrameMessageTextBlock"
+                                VerticalAlignment="Center"
+                                AutomationProperties.AutomationId="GrabFrame.StatusText"
+                                FontSize="12"
+                                Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                TextWrapping="Wrap" />
+                        </DockPanel>
                     </Border>
+                    <Button
+                        x:Name="FrameMessageCloseButton"
+                        Width="24"
+                        Height="24"
+                        Margin="0,3,8,0"
+                        Padding="0"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        AutomationProperties.AutomationId="GrabFrame.StatusCloseButton"
+                        AutomationProperties.Name="Close message"
+                        Click="FrameMessageCloseButton_Click"
+                        Style="{StaticResource SymbolButton}"
+                        ToolTip="Close message">
+                        <Grid Width="22" Height="22">
+                            <!--
+                                Empties over the time the message stays up. Dashes are measured in stroke widths: the line runs
+                                along a circle 20 across and is 2 wide, so once around is 10 pi.
+                            -->
+                            <Ellipse
+                                x:Name="FrameMessageCountdownRing"
+                                RenderTransformOrigin="0.5,0.5"
+                                Stroke="{ui:ThemeResource AccentTextFillColorPrimaryBrush}"
+                                StrokeDashArray="31.416 31.416"
+                                StrokeThickness="2">
+                                <Ellipse.RenderTransform>
+                                    <RotateTransform Angle="-90" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <ui:SymbolIcon
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                FontSize="11"
+                                Symbol="Dismiss24" />
+                        </Grid>
+                    </Button>
                 </Grid>
             </Border>
             <!--  Template Save Panel (collapsed by default, shown when Save as Template is toggled)  -->

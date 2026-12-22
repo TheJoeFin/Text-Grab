@@ -130,7 +130,7 @@ public partial class GrabFrame
                 UnfreezeGrabFrame();
                 break;
             case FrozenMoveAction.KeepFrozenForEdits:
-                ShowFrameMessage("Still frozen to keep your edits. Unfreeze to read the screen again.");
+                // The Freeze button, still on, shows it.
                 break;
         }
     }

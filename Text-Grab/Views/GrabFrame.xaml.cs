@@ -17,6 +17,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
 using System.Windows.Threading;
@@ -673,16 +674,20 @@ public partial class GrabFrame : Window
 
     private void FrameMessageTimer_Tick(object? sender, EventArgs e)
     {
-        frameMessageTimer.Stop();
         HideFrameMessage();
     }
 
+    private void FrameMessageCloseButton_Click(object sender, RoutedEventArgs e) => HideFrameMessage();
+
     private void HideFrameMessage()
     {
+        frameMessageTimer.Stop();
+        FrameMessageCountdownRing.BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty, null);
         FrameMessageBorder.Visibility = Visibility.Collapsed;
         FrameMessageTextBlock.Text = string.Empty;
     }
 
+    /// <summary>Shows a message for a few seconds in the status strip joined to the toolbar.</summary>
     private void ShowFrameMessage(string message)
     {
         if (string.IsNullOrWhiteSpace(message))
@@ -692,6 +697,11 @@ public partial class GrabFrame : Window
         FrameMessageBorder.Visibility = Visibility.Visible;
         frameMessageTimer.Stop();
         frameMessageTimer.Start();
+
+        // Slides the ring's one dash, once around long, off the circle.
+        DoubleAnimation countdown = new(0, FrameMessageCountdownRing.StrokeDashArray[0], frameMessageTimer.Interval);
+        Timeline.SetDesiredFrameRate(countdown, 30);
+        FrameMessageCountdownRing.BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty, countdown);
     }
 
     private void AddTableColumnMenuItem_Click(object sender, RoutedEventArgs e)
@@ -4390,6 +4400,7 @@ public partial class GrabFrame : Window
             || movingWordBordersDictionary.Count > 0
             || Mouse.Captured is not null
             || IsLinkedEditTextWindowActive
+            || FrameMessageBorder.Visibility == Visibility.Visible
             || IsAnyPopupOpen()
             || CheckKey(VirtualKeyCodes.LeftButton)
             || CheckKey(VirtualKeyCodes.MiddleButton))
@@ -4750,6 +4761,10 @@ public partial class GrabFrame : Window
 
     private void ResetGrabFrame()
     {
+        // A live frame is about to be captured, and the status strip would be read as text.
+        if (!IsFreezeMode)
+            HideFrameMessage();
+
         hasUnsavedWordEdits = false;
         CancelTablePlacement();
         RemoveTableLines();
@@ -5903,7 +5918,6 @@ public partial class GrabFrame : Window
             // borders (including manual corrections) remain valid. Keep them and let
             // the content-change watcher re-OCR only once the screen actually changes.
             contentChangeDetector.Reset();
-            ShowFrameMessage("Frame unchanged — keeping recognized words.");
         }
     }
 
