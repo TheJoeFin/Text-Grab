@@ -23,6 +23,7 @@ public partial class GrabFrameSettings : Page
         GrabFrameAutoOcrCheckBox.IsChecked = DefaultSettings.GrabFrameAutoOcr;
         GrabFrameUpdateEtwCheckBox.IsChecked = DefaultSettings.GrabFrameUpdateEtw;
         CloseFrameOnGrabCheckBox.IsChecked = DefaultSettings.CloseFrameOnGrab;
+        GrabFrameEnlargeSmallGrabsCheckBox.IsChecked = DefaultSettings.GrabFrameEnlargeSmallGrabs;
         GrabFrameReadBarcodesCheckBox.IsChecked = DefaultSettings.GrabFrameReadBarcodes;
         GrabFrameTranslationCheckBox.IsChecked = DefaultSettings.GrabFrameTranslationEnabled;
         GrabFrameTranslationLanguageText.Text = DefaultSettings.GrabFrameTranslationLanguage;
@@ -116,6 +117,13 @@ public partial class GrabFrameSettings : Page
     {
         if (!_loaded) return;
         DefaultSettings.CloseFrameOnGrab = CloseFrameOnGrabCheckBox.IsChecked == true;
+        DefaultSettings.Save();
+    }
+
+    private void GrabFrameEnlargeSmallGrabsCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+        DefaultSettings.GrabFrameEnlargeSmallGrabs = GrabFrameEnlargeSmallGrabsCheckBox.IsChecked == true;
         DefaultSettings.Save();
     }
 

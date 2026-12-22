@@ -199,6 +199,7 @@ public static class DiagnosticsUtilities
             GrabFrameUpdateEtw = s.GrabFrameUpdateEtw,
             GrabFrameScrollBehavior = s.GrabFrameScrollBehavior ?? string.Empty,
             GrabFrameReadBarcodes = s.GrabFrameReadBarcodes,
+            GrabFrameEnlargeSmallGrabs = s.GrabFrameEnlargeSmallGrabs,
             GrabFrameWordGrouping = s.GrabFrameWordGrouping ?? string.Empty,
             GrabFrameTranslationEnabled = s.GrabFrameTranslationEnabled,
             GrabFrameTranslationLanguage = s.GrabFrameTranslationLanguage ?? string.Empty,
@@ -569,6 +570,7 @@ public class SettingsInfoModel
     public bool GrabFrameUpdateEtw { get; set; }
     public string GrabFrameScrollBehavior { get; set; } = string.Empty;
     public bool GrabFrameReadBarcodes { get; set; }
+    public bool GrabFrameEnlargeSmallGrabs { get; set; }
     public string GrabFrameWordGrouping { get; set; } = string.Empty;
     public bool GrabFrameTranslationEnabled { get; set; }
     public string GrabFrameTranslationLanguage { get; set; } = string.Empty;

@@ -1,5 +1,4 @@
-﻿using Dapplo.Windows.User32;
-using Fasetto.Word;
+﻿using Fasetto.Word;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -436,19 +435,18 @@ public partial class GrabFrame : Window
 
         if (history.PositionRect != System.Drawing.RectangleF.Empty)
         {
-            Left = history.PositionRect.Left;
-            Top = history.PositionRect.Top;
-
             if (history.SourceMode == TextGrabMode.Fullscreen)
             {
-                Size nonContentSize = GetGrabFrameNonContentSize();
-                Width = history.PositionRect.Width + nonContentSize.Width;
-                Height = history.PositionRect.Height + nonContentSize.Height;
+                // A fullscreen grab saved the region it captured, not the bounds of a frame.
+                PlaceOverCapture(history.PositionRect.AsRect().GetScaledUpByDpi(VisualTreeHelper.GetDpi(this)));
             }
             else
             {
+                Left = history.PositionRect.Left;
+                Top = history.PositionRect.Top;
                 Width = history.PositionRect.Width;
                 Height = history.PositionRect.Height;
+                ScreenPlacement.EnsureOnScreen(this);
             }
         }
 
@@ -1464,75 +1462,6 @@ public partial class GrabFrame : Window
             UpdateFrameText();
         else
             UpdateTemplateRegionOverlay();
-    }
-
-    private Rect GetCurrentWorkAreaBounds()
-    {
-        Rect currentWindowRect = new(
-            Left,
-            Top,
-            ActualWidth > 1 ? ActualWidth : Width,
-            ActualHeight > 1 ? ActualHeight : Height);
-
-        Point windowCenter = new(
-            currentWindowRect.Left + (currentWindowRect.Width / 2.0),
-            currentWindowRect.Top + (currentWindowRect.Height / 2.0));
-
-        Rect? fallbackBounds = null;
-        double bestIntersectionArea = -1;
-
-        foreach (DisplayInfo display in DisplayInfo.AllDisplayInfos)
-        {
-            Rect scaledBounds = display.ScaledBounds();
-
-            fallbackBounds ??= scaledBounds;
-
-            if (scaledBounds.Contains(windowCenter))
-                return scaledBounds;
-
-            Rect intersection = Rect.Intersect(scaledBounds, currentWindowRect);
-            double intersectionArea = intersection.IsEmpty ? -1 : intersection.Width * intersection.Height;
-
-            if (intersectionArea > bestIntersectionArea)
-            {
-                bestIntersectionArea = intersectionArea;
-                fallbackBounds = scaledBounds;
-            }
-        }
-
-        return fallbackBounds ?? SystemParameters.WorkArea;
-    }
-
-    private void EnsureMinimumLoadedDocumentWindowSize()
-    {
-        if (!isLoadedVisualDocument)
-            return;
-
-        Rect currentWindowRect = new(
-            Left,
-            Top,
-            ActualWidth > 1 ? ActualWidth : Width,
-            ActualHeight > 1 ? ActualHeight : Height);
-
-        Rect targetWindowRect = GrabFrameViewScaleUtilities.GetMinimumWindowRect(
-            currentWindowRect,
-            new Size(
-                GrabFrameViewScaleUtilities.MinimumLoadedDocumentWindowWidth,
-                GrabFrameViewScaleUtilities.MinimumLoadedDocumentWindowHeight),
-            GetCurrentWorkAreaBounds());
-
-        if (Math.Abs(targetWindowRect.Width - currentWindowRect.Width) < 0.1
-            && Math.Abs(targetWindowRect.Height - currentWindowRect.Height) < 0.1
-            && Math.Abs(targetWindowRect.Left - currentWindowRect.Left) < 0.1
-            && Math.Abs(targetWindowRect.Top - currentWindowRect.Top) < 0.1)
-        {
-            return;
-        }
-
-        Left = targetWindowRect.Left;
-        Top = targetWindowRect.Top;
-        Width = targetWindowRect.Width;
-        Height = targetWindowRect.Height;
     }
 
     private void ClearLoadedVisualDocumentState()
@@ -4979,8 +4908,9 @@ public partial class GrabFrame : Window
 
         RotateTransform transform = new((double)ocrResultOfWindow.Angle)
         {
-            CenterX = (Width - 4) / 2,
-            CenterY = (Height - 60) / 2
+            // The canvas is sized to the image, not the window, which may be enlarged.
+            CenterX = (RectanglesCanvas.Width > 0 ? RectanglesCanvas.Width : Width - 4) / 2,
+            CenterY = (RectanglesCanvas.Height > 0 ? RectanglesCanvas.Height : Height - 60) / 2
         };
         RectanglesCanvas.RenderTransform = transform;
     }
@@ -5849,6 +5779,7 @@ public partial class GrabFrame : Window
         if (scrollBehavior == ScrollBehavior.ZoomWhenFrozen)
             MainZoomBorder.CanZoom = false;
 
+        RestoreBoundsBeforeEnlarging();
         reDrawTimer.Start();
     }
 
