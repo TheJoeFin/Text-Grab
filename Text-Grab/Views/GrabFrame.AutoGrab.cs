@@ -44,12 +44,21 @@ public partial class GrabFrame
 
     private bool isAutoGrabRunning;
 
+    /// <summary>
+    /// Goes up whenever auto-grab starts over or stops, so a Grab Template still running from before can tell that
+    /// its text is no longer wanted.
+    /// </summary>
+    private int autoGrabSession;
+
     /// <summary>A fresh read completed; its text is grabbed once <see cref="UpdateFrameText"/> has put it together.</summary>
     private bool isAutoGrabPending;
 
     /// <summary>In timer mode, the next read is the timer's own rather than one made because something changed.</summary>
     private bool isTimedReadDue;
     private bool isResolvingAutoGrab;
+
+    /// <summary>A read completed while a Grab Template was running; it is grabbed once that is done.</summary>
+    private bool isAutoGrabSkipped;
     private long lastTimedReadTimestamp;
     private int unsettledChecks;
 
@@ -214,8 +223,10 @@ public partial class GrabFrame
     /// </summary>
     private void RestartAutoGrab()
     {
+        autoGrabSession++;
         autoGrabTracker.Reset();
         isAutoGrabPending = false;
+        isAutoGrabSkipped = false;
         SetAutoGrabWaiting(false);
         isTimedReadDue = true;
 
@@ -228,10 +239,12 @@ public partial class GrabFrame
         if (!isAutoGrabRunning)
             return;
 
+        autoGrabSession++;
         AddHeldAutoGrabs(evenIfActive: true);
         heldAutoGrabs.Clear();
         isAutoGrabRunning = false;
         isAutoGrabPending = false;
+        isAutoGrabSkipped = false;
         isAutoGrabWaiting = false;
         AutoGrabToggleButton.IsChecked = false;
         ShowAutoGrabState();
@@ -308,10 +321,11 @@ public partial class GrabFrame
     /// <summary>The results are being cleared; a read not grabbed yet has to be made again.</summary>
     private void OnReadDiscarded()
     {
-        if (!isAutoGrabPending)
+        if (!isAutoGrabPending && !isAutoGrabSkipped)
             return;
 
         isAutoGrabPending = false;
+        isAutoGrabSkipped = false;
         isTimedReadDue = true;
     }
 
@@ -319,8 +333,16 @@ public partial class GrabFrame
     {
         isAutoGrabPending = false;
 
-        // Running a Grab Template takes a while, and grabs must not overtake each other.
-        if (isResolvingAutoGrab || IsSearchWithoutMatches)
+        // Running a Grab Template takes a while, and a second one has to wait for it, even one from before a
+        // restart: grabs must not overtake each other, and each screen capture disposes the one before, which the
+        // other template may still be reading.
+        if (isResolvingAutoGrab)
+        {
+            isAutoGrabSkipped = true;
+            return;
+        }
+
+        if (IsSearchWithoutMatches)
             return;
 
         SetAutoGrabWaiting(IsLinkedWindowBehindFrame());
@@ -328,7 +350,8 @@ public partial class GrabFrame
             return;
 
         bool isTable = IsGrabbedTextATable;
-        string text;
+        int session = autoGrabSession;
+        string text = "";
         isResolvingAutoGrab = true;
         try
         {
@@ -337,9 +360,12 @@ public partial class GrabFrame
         catch (Exception ex)
         {
             Debug.WriteLine($"Auto-grab failed: {ex.Message}");
-            StopAutoGrab();
-            await ShowAutoGrabDialogAsync("Auto-grab stopped because the Grab Template could not be run.");
-            return;
+            if (session == autoGrabSession)
+            {
+                StopAutoGrab();
+                await ShowAutoGrabDialogAsync("Auto-grab stopped because the Grab Template could not be run.");
+                return;
+            }
         }
         finally
         {
@@ -349,8 +375,16 @@ public partial class GrabFrame
         if (!isAutoGrabRunning || IsFreezeMode || _isCleanedUp)
             return;
 
-        if (autoGrabTracker.GetTextToGrab(AutoGrabMode, text) is string newText)
+        if (session == autoGrabSession
+            && autoGrabTracker.GetTextToGrab(AutoGrabMode, text) is string newText)
             AddToLinkedWindow(newText, isTable);
+
+        if (!isAutoGrabSkipped)
+            return;
+
+        // "When the image changes" may never read again if the screen stays as it is.
+        isAutoGrabSkipped = false;
+        _ = AutoGrabFrameTextAsync();
     }
 
     /// <summary>With something typed in the search box only the matches are grabbed, which here is nothing.</summary>
