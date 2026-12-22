@@ -25,7 +25,9 @@ public enum EtwStructuredTextFormat
     Xml
 }
 
-public sealed record EditTextTableWrappedCell(int RowIndex, int ColumnIndex);
+/// <param name="IsAutoFit">Wrapped by <see cref="EditTextTableDocument.AutoFitColumns"/>, which works its own
+/// wraps out again each time, rather than by the user, whose wraps stay.</param>
+public sealed record EditTextTableWrappedCell(int RowIndex, int ColumnIndex, bool IsAutoFit = false);
 
 public sealed class EditTextTableDocument
 {
@@ -108,6 +110,43 @@ public sealed class EditTextTableDocument
     {
         string safeText = text ?? string.Empty;
         List<List<string>> rows = safeText.Length == 0 ? [] : ParseDelimitedText(safeText, '\t');
+        return CreateTabSeparatedDocument(safeText, rows, minimumRowCount, minimumColumnCount);
+    }
+
+    /// <summary>
+    /// The document for lines of text among which a one-column table may have been written, such as
+    /// a table grab in a text editor. Only quotes the table's writer would have put there are read:
+    /// those around a value that needs them (<see cref="NeedsQuotes"/>). A line that is simply in
+    /// quotes ("No way.") keeps them. Returns null when there are none to read, so the text is no
+    /// different from plain lines.
+    /// </summary>
+    public static EditTextTableDocument? TryCreateFromTextWithQuotedCells(
+        string? text,
+        int minimumRowCount = DefaultMinimumRowCount,
+        int minimumColumnCount = DefaultMinimumColumnCount)
+    {
+        if (string.IsNullOrEmpty(text))
+            return null;
+
+        bool hasQuotedCells = false;
+        List<List<string>> rows = ParseDelimitedText(text, '\t', value =>
+        {
+            bool isWrittenAsCell = NeedsQuotes(value, '\t');
+            hasQuotedCells |= isWrittenAsCell;
+            return isWrittenAsCell;
+        });
+
+        return hasQuotedCells
+            ? CreateTabSeparatedDocument(text, rows, minimumRowCount, minimumColumnCount)
+            : null;
+    }
+
+    private static EditTextTableDocument CreateTabSeparatedDocument(
+        string safeText,
+        List<List<string>> rows,
+        int minimumRowCount,
+        int minimumColumnCount)
+    {
         TrimParserAddedTerminalRow(safeText, rows);
         int columnCount = rows.Count == 0 ? 1 : rows.Max(row => row.Count);
 
@@ -496,7 +535,7 @@ public sealed class EditTextTableDocument
         AutoFitColumnWidths = [];
         RowHeights = [];
         WrappedCells = [.. WrappedCells
-            .Select(cell => new EditTextTableWrappedCell(cell.ColumnIndex, cell.RowIndex))];
+            .Select(cell => cell with { RowIndex = cell.ColumnIndex, ColumnIndex = cell.RowIndex })];
         EnsureMinimumSize();
     }
 
@@ -597,7 +636,7 @@ public sealed class EditTextTableDocument
     public bool IsCellWrapped(int rowIndex, int columnIndex)
     {
         EnsureMinimumSize();
-        return WrappedCells.Contains(new EditTextTableWrappedCell(rowIndex, columnIndex));
+        return WrappedCells.Any(cell => cell.RowIndex == rowIndex && cell.ColumnIndex == columnIndex);
     }
 
     public void SetCellWrap(int rowIndex, int columnIndex, bool shouldWrap)
@@ -612,16 +651,10 @@ public sealed class EditTextTableDocument
             return;
         }
 
-        EditTextTableWrappedCell wrappedCell = new(rowIndex, columnIndex);
+        // Either way this takes the place of a wrap from auto-fitting.
+        WrappedCells.RemoveAll(cell => cell.RowIndex == rowIndex && cell.ColumnIndex == columnIndex);
         if (shouldWrap)
-        {
-            if (!WrappedCells.Contains(wrappedCell))
-                WrappedCells.Add(wrappedCell);
-        }
-        else
-        {
-            WrappedCells.RemoveAll(cell => cell == wrappedCell);
-        }
+            WrappedCells.Add(new EditTextTableWrappedCell(rowIndex, columnIndex));
 
         NormalizeWrappedCells();
     }
@@ -655,7 +688,8 @@ public sealed class EditTextTableDocument
     /// <paramref name="minimumWidth"/> and <paramref name="maximumWidth"/>, and wraps the cells that
     /// hold a line break or are still wider than their column, so their rows grow to show all of
     /// the text. Columns in <paramref name="columnsToKeep"/> keep their width, and their cells wrap
-    /// to it; empty columns are left alone. Returns the columns it sized.
+    /// to it; empty columns keep theirs too. Cells an earlier call wrapped that no longer need it
+    /// are unwrapped; ones the user wrapped stay wrapped. Returns the columns it sized.
     /// </summary>
     public List<int> AutoFitColumns(
         Func<string, double> measureTextWidth,
@@ -669,6 +703,9 @@ public sealed class EditTextTableDocument
 
         List<int> fittedColumns = [];
         int rowLimit = Math.Min(RowCount, Rows.Count);
+
+        // The cells may hold other text by now: those that still need to wrap are added again below.
+        WrappedCells.RemoveAll(cell => cell.IsAutoFit);
 
         for (int columnIndex = 0; columnIndex < ColumnCount && columnIndex < ColumnWidths.Count; columnIndex++)
         {
@@ -708,7 +745,7 @@ public sealed class EditTextTableDocument
                     continue;
 
                 // Added in bulk: SetCellWrap tidies the whole list for each cell.
-                WrappedCells.Add(new EditTextTableWrappedCell(rowIndex, columnIndex));
+                WrappedCells.Add(new EditTextTableWrappedCell(rowIndex, columnIndex, IsAutoFit: true));
                 if (rowIndex < RowHeights.Count)
                     RowHeights[rowIndex] = null;
             }
@@ -780,9 +817,11 @@ public sealed class EditTextTableDocument
                 && cell.RowIndex < maxRowCount
                 && cell.ColumnIndex >= 0
                 && cell.ColumnIndex < maxColumnCount)
-            .Distinct()
             .OrderBy(cell => cell.RowIndex)
-            .ThenBy(cell => cell.ColumnIndex)];
+            .ThenBy(cell => cell.ColumnIndex)
+            .ThenBy(cell => cell.IsAutoFit)
+            // The first of each cell's: the user's own wrap, if there is one.
+            .DistinctBy(cell => (cell.RowIndex, cell.ColumnIndex))];
     }
 
     private string SerializeDelimitedText(char delimiter)
@@ -1051,7 +1090,9 @@ public sealed class EditTextTableDocument
     /// allowed and kept in the value. Tab-separated text is written by programs, this one included,
     /// which quote only from the very start of a field, so there a space makes the quotes text.
     /// </summary>
-    private static List<List<string>> ParseDelimitedText(string text, char delimiter)
+    /// <param name="isQuotedValue">Whether to read a quoted field as the value given; if not, its
+    /// quotes are ordinary text. Null reads them all.</param>
+    private static List<List<string>> ParseDelimitedText(string text, char delimiter, Func<string, bool>? isQuotedValue = null)
     {
         bool allowSpaceAroundQuotes = delimiter != '\t';
         List<List<string>> rows = [];
@@ -1064,7 +1105,8 @@ public sealed class EditTextTableDocument
 
             if (character == '"'
                 && IsAtFieldStart()
-                && TryReadQuotedField(text, index, delimiter, out string quotedValue, out int nextIndex, allowSpaceAroundQuotes))
+                && TryReadQuotedField(text, index, delimiter, out string quotedValue, out int nextIndex, allowSpaceAroundQuotes)
+                && isQuotedValue?.Invoke(quotedValue) is not false)
             {
                 currentField.Append(quotedValue);
                 index = nextIndex - 1;
@@ -1177,15 +1219,16 @@ public sealed class EditTextTableDocument
             rows.RemoveAt(rows.Count - 1);
     }
 
+    /// <summary>Whether a value has to be quoted to read back as one field with the same text.</summary>
+    private static bool NeedsQuotes(string value, char delimiter) =>
+        value.Contains(delimiter)
+        || value.Contains('"')
+        || value.Contains('\r')
+        || value.Contains('\n');
+
     private static string EscapeDelimitedValue(string value, char delimiter)
     {
-        bool needsQuotes =
-            value.Contains(delimiter)
-            || value.Contains('"')
-            || value.Contains('\r')
-            || value.Contains('\n');
-
-        if (!needsQuotes)
+        if (!NeedsQuotes(value, delimiter))
             return value;
 
         return $"\"{value.Replace("\"", "\"\"")}\"";

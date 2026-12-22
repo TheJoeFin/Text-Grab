@@ -72,6 +72,35 @@ public class EditTextWindowSpreadsheetAutoFitTests
     }
 
     [WpfFact]
+    public void QuotedCellGrabbedIntoATextModeWindow_ReadsBackAmongLinesInQuotes()
+    {
+        EditTextWindow window = CreateWindow("\"No way.\"\r\n");
+        RawTextBox(window).Select(RawTextBox(window).Text.Length, 0);
+
+        string tableText = TableTextBuilder.ToTabSeparatedText([["\"Quoted\""], ["Plain"]]);
+        OutputUtilities.HandleTextFromOcr(tableText, isSingleLine: false, isTable: true, RawTextBox(window));
+        DoEvents();
+        SwitchMode(window, EtwEditorMode.Spreadsheet);
+
+        Assert.Equal(["\"No way.\"", "\"Quoted\"", "Plain"], TableDocument(window).Rows.Take(3).Select(row => row[0]));
+    }
+
+    [WpfFact]
+    public void LiveGrab_UnwrapsACellThatGotShorter()
+    {
+        EditTextWindow window = CreateWindow(string.Empty);
+        SwitchMode(window, EtwEditorMode.Spreadsheet);
+        SpreadsheetLiveBlock block = new();
+
+        Assert.True(window.UpdateLiveGrabInSpreadsheet(block, "Steps\t\"1. First\n2. Second\"", null, isTable: true));
+        Assert.True(TableDocument(window).IsCellWrapped(0, 1));
+
+        Assert.True(window.UpdateLiveGrabInSpreadsheet(block, "Steps\tFirst", null, isTable: true));
+        DoEvents();
+        Assert.False(TableDocument(window).IsCellWrapped(0, 1));
+    }
+
+    [WpfFact]
     public void AutoFitMenuItem_IsAnUndoStep()
     {
         EditTextWindow window = CreateWindow(TableText);

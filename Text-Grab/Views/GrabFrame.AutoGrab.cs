@@ -327,7 +327,7 @@ public partial class GrabFrame
         if (isAutoGrabWaiting)
             return;
 
-        bool isTable = TableToggleButton.IsChecked is true && wordBorders.Count > 0 && _activeGrabTemplate is null;
+        bool isTable = IsGrabbedTextATable;
         string text;
         isResolvingAutoGrab = true;
         try
@@ -393,8 +393,14 @@ public partial class GrabFrame
 
         foreach ((string text, bool isTable) in heldAutoGrabs)
         {
-            if (linkedWindow?.TryAppendRowsToSpreadsheet(text, isTable: isTable) is not true)
-                AppendOnOwnLines(destinationTextBox, text);
+            if (linkedWindow?.TryAppendRowsToSpreadsheet(text, isTable: isTable) is true)
+                continue;
+
+            // Read as a table, and sized to fit, when the window next switches to spreadsheet mode.
+            if (isTable)
+                linkedWindow?.RequestSpreadsheetAutoFit();
+
+            AppendOnOwnLines(destinationTextBox, text);
         }
 
         heldAutoGrabs.Clear();

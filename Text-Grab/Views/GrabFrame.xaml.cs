@@ -6472,7 +6472,13 @@ public partial class GrabFrame : Window
             }
 
             if (replaceDestinationSelection)
+            {
+                // Read as a table, and sized to fit, when the window next switches to spreadsheet mode.
+                if (IsGrabbedTextATable)
+                    (Window.GetWindow(destinationTextBox) as EditTextWindow)?.RequestSpreadsheetAutoFit();
+
                 destinationTextBox.SelectedText = outputText;
+            }
 
             destinationTextBox.Select(destinationTextBox.SelectionStart + destinationTextBox.SelectionLength, 0);
             destinationTextBox.AppendText(Environment.NewLine);
@@ -6503,12 +6509,18 @@ public partial class GrabFrame : Window
     }
 
     /// <summary>
+    /// Whether a grab is tab-separated rows: from table mode, unless a Grab Template writes its own text.
+    /// </summary>
+    private bool IsGrabbedTextATable =>
+        TableToggleButton.IsChecked is true && wordBorders.Count > 0 && _activeGrabTemplate is null;
+
+    /// <summary>
     /// A grab into a linked spreadsheet: the rows already shown live become its own, or, when the frame
     /// isn't mirrored (<paramref name="insertText"/>), <paramref name="outputText"/> is added as cells.
     /// </summary>
     private void DeliverToSpreadsheet(EditTextWindow spreadsheetWindow, string outputText, bool insertText)
     {
-        bool isTableText = TableToggleButton.IsChecked is true && wordBorders.Count > 0 && _activeGrabTemplate is null;
+        bool isTableText = IsGrabbedTextATable;
 
         if (insertText)
         {

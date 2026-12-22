@@ -372,6 +372,82 @@ public class EditTextTableDocumentTests
     }
 
     [Fact]
+    public void AutoFitColumns_UnwrapsCellsThatNoLongerNeedIt()
+    {
+        string longText = new('x', 80);
+        EditTextTableDocument document = EditTextTableDocument.CreateFromText(
+            $"A\t\"One.\nTwo.\"\tkept\r\nB\t{longText}\t{longText}");
+        document.SetCellWrap(0, 2, true);
+        AutoFit();
+        Assert.True(document.IsCellWrapped(0, 1));
+        Assert.True(document.IsCellWrapped(1, 1));
+        Assert.True(document.IsCellWrapped(1, 2));
+
+        // The markers follow their cells, through undo's JSON too.
+        document.InsertRow(0);
+        document = Assert.IsType<EditTextTableDocument>(EditTextTableDocument.TryDeserialize(document.SerializeToJson()));
+        document.Rows[1][1] = "Short";
+        document.Rows[2][1] = "Short";
+        document.Rows[2][2] = string.Empty;
+        AutoFit();
+
+        Assert.False(document.IsCellWrapped(1, 1));
+        Assert.False(document.IsCellWrapped(2, 1));
+        Assert.False(document.IsCellWrapped(2, 2));   // empty now
+        Assert.True(document.IsCellWrapped(1, 2));    // wrapped by the user
+
+        void AutoFit() => document.AutoFitColumns(text => text.Length * 5, 60, 300, 10);
+    }
+
+    [Fact]
+    public void AutoFitColumns_KeepsAWrapTheUserSetOnACellItHadWrapped()
+    {
+        EditTextTableDocument document = EditTextTableDocument.CreateFromText("A\t\"One.\nTwo.\"\r\nB\ty");
+        document.AutoFitColumns(text => text.Length * 5, 60, 300, 10);
+        document.SetCellWrap(0, 1, true);
+        document.Rows[0][1] = "Short";
+
+        document.AutoFitColumns(text => text.Length * 5, 60, 300, 10);
+        Assert.True(document.IsCellWrapped(0, 1));
+
+        document.SetCellWrap(0, 1, false);
+        Assert.False(document.IsCellWrapped(0, 1));
+    }
+
+    [Fact]
+    public void WrappedCells_SavedBeforeAutoFitWasTold_CountAsTheUsers()
+    {
+        EditTextTableDocument document = Assert.IsType<EditTextTableDocument>(EditTextTableDocument.TryDeserialize(
+            """{"Rows":[["Short"]],"WrappedCells":[{"RowIndex":0,"ColumnIndex":0}]}"""));
+
+        document.AutoFitColumns(text => text.Length * 5, 60, 300, 10);
+
+        Assert.True(document.IsCellWrapped(0, 0));
+    }
+
+    [Fact]
+    public void TryCreateFromTextWithQuotedCells_ReadsOnlyQuotesATableNeeds()
+    {
+        EditTextTableDocument document = Assert.IsType<EditTextTableDocument>(EditTextTableDocument.TryCreateFromTextWithQuotedCells(
+            "\"No way.\"\r\n\"\"\"Quoted\"\"\"\r\n\"1. First\n2. Second\"\r\nplain"));
+
+        Assert.Equal(
+            ["\"No way.\"", "\"Quoted\"", "1. First\n2. Second", "plain"],
+            document.Rows.Take(document.RowCount).Select(row => row[0]));
+        Assert.Equal(EtwStructuredTextFormat.Tsv, document.Format);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("plain\r\nlines")]
+    [InlineData("\"No way.\"\r\nhe said")]
+    public void TryCreateFromTextWithQuotedCells_LeavesPlainLinesAlone(string? text)
+    {
+        Assert.Null(EditTextTableDocument.TryCreateFromTextWithQuotedCells(text));
+    }
+
+    [Fact]
     public void AutoFitWidths_FollowTheirColumns()
     {
         EditTextTableDocument document = EditTextTableDocument.CreateFromText("A\t" + new string('x', 30) + "\r\nB\ty");

@@ -69,7 +69,7 @@ public partial class EditTextWindow
     /// <summary>
     /// Reads the window's text into a table document. Text with one column looks like plain lines, so when it
     /// came from a table (a grab waiting to be fitted, or a one-column table already shown) its quoted cells
-    /// are read as cells.
+    /// are read as cells. Lines around it that are simply in quotes keep them.
     /// </summary>
     private EditTextTableDocument CreateSpreadsheetDocumentFromText(string text, EditTextTableDocument? previousDocument = null)
     {
@@ -82,9 +82,7 @@ public partial class EditTextWindow
         if (!mayBeOneColumnTable || document.Format != EtwStructuredTextFormat.PlainText)
             return document;
 
-        EditTextTableDocument tableText = EditTextTableDocument.CreateFromTabSeparatedText(text, minimumRowCount, minimumColumnCount);
-        bool hasMultiLineCells = tableText.Rows.Any(row => row.Any(cell => cell.IndexOfAny(['\r', '\n']) >= 0));
-        return hasMultiLineCells ? tableText : document;
+        return EditTextTableDocument.TryCreateFromTextWithQuotedCells(text, minimumRowCount, minimumColumnCount) ?? document;
     }
 
     /// <summary>
