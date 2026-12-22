@@ -6513,7 +6513,7 @@ public partial class GrabFrame : Window
         if (insertText)
         {
             spreadsheetWindow.RemoveLiveGrabFromSpreadsheet(liveSpreadsheetBlock);
-            _ = spreadsheetWindow.TryInsertGrabbedTextIntoSpreadsheet(outputText, autoFitColumns: isTableText);
+            _ = spreadsheetWindow.TryInsertGrabbedTextIntoSpreadsheet(outputText, isTable: isTableText);
         }
         else
         {
@@ -6911,6 +6911,9 @@ public partial class GrabFrame : Window
                         wb.Word = originalText;
                 }
                 originalTexts.Clear();
+
+                // Setting the words in code doesn't refresh the text that Grab and Copy use.
+                UpdateFrameText();
 
                 // Dispose the translation model to free resources when not in use
                 WinAiTranslator.ReleaseModel();

@@ -393,7 +393,7 @@ public partial class GrabFrame
 
         foreach ((string text, bool isTable) in heldAutoGrabs)
         {
-            if (linkedWindow?.TryAppendRowsToSpreadsheet(text, autoFitColumns: isTable) is not true)
+            if (linkedWindow?.TryAppendRowsToSpreadsheet(text, isTable: isTable) is not true)
                 AppendOnOwnLines(destinationTextBox, text);
         }
 

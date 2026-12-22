@@ -24,7 +24,7 @@ public class OutputUtilities
             // real column structure or a single plain-text value.
             EditTextWindow? destinationEtw = Window.GetWindow(destinationTextBox) as EditTextWindow;
             if (destinationEtw is { IsSpreadsheetMode: true }
-                && destinationEtw.TryInsertGrabbedTextIntoSpreadsheet(grabbedText, autoFitColumns: isTable))
+                && destinationEtw.TryInsertGrabbedTextIntoSpreadsheet(grabbedText, isTable: isTable))
             {
                 destinationTextBox.Focus();
                 return;

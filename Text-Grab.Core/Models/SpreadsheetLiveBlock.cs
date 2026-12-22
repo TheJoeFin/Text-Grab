@@ -24,7 +24,13 @@ public sealed class SpreadsheetLiveBlock
     public bool IsShowing(string text) => string.Equals(shownText, text, StringComparison.Ordinal);
 
     /// <summary>Whether there are uncommitted rows that <see cref="Clear"/> would look for.</summary>
-    public bool HasLiveRows => !isCommitted && shownRows.Count > 0;
+    public bool HasLiveRows => HoldsPlace && shownRows.Any(row => row.Any(cell => cell.Length > 0));
+
+    /// <summary>
+    /// Whether the block has a place in the document. An emptied one keeps its place, as blank rows:
+    /// a frame shows nothing for a moment each time it reads again.
+    /// </summary>
+    private bool HoldsPlace => !isCommitted && shownRows.Count > 0;
 
     /// <summary>
     /// Takes over rows already in the document that the frame put there another way: as text, before
@@ -35,7 +41,13 @@ public sealed class SpreadsheetLiveBlock
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        List<string[]> rows = EditTextTableDocument.ParseTabSeparatedRows(text);
+        // The text may have been a table or not, which decides whether its quotes were read.
+        return TryAdoptRows(document, text, EditTextTableDocument.ParseTabSeparatedRows(text))
+            || TryAdoptRows(document, text, EditTextTableDocument.ParseTabSeparatedRows(text, readQuotedFields: false));
+    }
+
+    private bool TryAdoptRows(EditTextTableDocument document, string text, List<string[]> rows)
+    {
         if (rows.Count == 0 || rows.All(row => row.All(string.IsNullOrEmpty)))
             return false;
 
@@ -55,24 +67,46 @@ public sealed class SpreadsheetLiveBlock
         return false;
     }
 
-    /// <summary>Shows <paramref name="text"/> (tab-separated rows) in place of what the block showed.</summary>
-    public void Write(EditTextTableDocument document, string text)
+    /// <summary>
+    /// Shows <paramref name="text"/> (tab-separated rows) in place of what the block showed. Empty text
+    /// blanks the block, which keeps its place for the next update.
+    /// </summary>
+    /// <param name="isTable">Whether the text is a table, whose quoted cells are read as such.</param>
+    public void Write(EditTextTableDocument document, string text, bool isTable = true)
     {
         ArgumentNullException.ThrowIfNull(document);
         document.EnsureMinimumSize();
 
-        List<string[]> rows = EditTextTableDocument.ParseTabSeparatedRows(text);
+        List<string[]> rows = EditTextTableDocument.ParseTabSeparatedRows(text, readQuotedFields: isTable);
+        if (rows.Count == 0)
+        {
+            shownRows = Clear(document)
+                ? [.. shownRows.Select(row => Enumerable.Repeat(string.Empty, row.Length).ToArray())]
+                : [];
+            shownText = text;
+            isCommitted = false;
+            return;
+        }
+
         int replacedRowCount = Clear(document) ? shownRows.Count : 0;
         if (replacedRowCount == 0)
             startRow = document.GetFirstFullyEmptyRowIndex();
 
-        // Rows added under the block since push down rather than being written over.
+        // Rows added under the block since move with its end: down rather than being written over, and
+        // back up when it shrinks, so no gap is left (or grows as the block changes size again).
         int addedRowCount = rows.Count - replacedRowCount;
         int blockEnd = startRow + replacedRowCount;
-        if (replacedRowCount > 0 && addedRowCount > 0 && document.GetFirstFullyEmptyRowIndex() > blockEnd)
+        if (replacedRowCount > 0 && document.GetFirstFullyEmptyRowIndex() > blockEnd)
         {
             for (int row = 0; row < addedRowCount; row++)
                 document.InsertRow(blockEnd);
+
+            // A row with something of the user's beside the block stays.
+            for (int row = blockEnd - 1; row >= startRow + rows.Count; row--)
+            {
+                if (document.Rows[row].All(string.IsNullOrEmpty))
+                    document.DeleteRow(row);
+            }
         }
 
         document.WriteGrid(rows, startRow, 0);
@@ -82,7 +116,7 @@ public sealed class SpreadsheetLiveBlock
     }
 
     /// <summary>
-    /// Empties the block's cells. Returns false, changing nothing, when it has none or they no longer
+    /// Blanks the block's cells. Returns false, changing nothing, when it has none or they no longer
     /// hold what it showed.
     /// </summary>
     public bool Clear(EditTextTableDocument document)
@@ -90,7 +124,7 @@ public sealed class SpreadsheetLiveBlock
         ArgumentNullException.ThrowIfNull(document);
         document.EnsureMinimumSize();
 
-        if (!HasLiveRows || !HoldsRowsAt(document, shownRows, startRow))
+        if (!HoldsPlace || !HoldsRowsAt(document, shownRows, startRow))
             return false;
 
         for (int row = 0; row < shownRows.Count; row++)

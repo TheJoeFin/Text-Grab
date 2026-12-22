@@ -61,6 +61,26 @@ public class EditTextTableDocumentTests
     }
 
     [Fact]
+    public void Csv_SpacesAroundQuotedFields_DoNotSplitThem()
+    {
+        EditTextTableDocument document = EditTextTableDocument.CreateFromText(
+            "1, \"Smith, John\", 30\r\n2, \"Doe, Jane\" , 40\r\n3, \"Roe, Sam\", 50");
+
+        Assert.Equal(EtwStructuredTextFormat.Csv, document.Format);
+        Assert.Equal(["1", " Smith, John", " 30"], document.Rows[0].Take(3));
+        Assert.Equal(["2", " Doe, Jane ", " 40"], document.Rows[1].Take(3));
+        Assert.Equal(3, document.ColumnCount);
+    }
+
+    [Fact]
+    public void Tsv_SpaceBeforeAQuote_KeepsTheQuotes()
+    {
+        EditTextTableDocument document = EditTextTableDocument.CreateFromTabSeparatedText("A\t \"B\"");
+
+        Assert.Equal(" \"B\"", document.Rows[0][1]);
+    }
+
+    [Fact]
     public void Xml_FlattensRows_AndSerializesAttributesAndChildren()
     {
         const string input = "<items><item id=\"1\"><name>Alpha</name><value>42</value></item><item id=\"2\"><name>Beta</name><value>99</value></item></items>";

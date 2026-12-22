@@ -955,14 +955,15 @@ public partial class EditTextWindow
     /// cell; a real multi-cell table is appended as new rows at the bottom instead, landing
     /// column-aware. Returns true when it handled the insert itself.
     /// </summary>
-    /// <param name="autoFitColumns">The text is a table grab: size the columns to it (keeping
-    /// widths the user set) and wrap long cells so all of their text shows.</param>
-    internal bool TryInsertGrabbedTextIntoSpreadsheet(string grabbedText, bool autoFitColumns = false)
+    /// <param name="isTable">The text is a table grab: read its quoted cells, size the columns to it
+    /// (keeping widths the user set) and wrap long cells so all of their text shows. Quotes in any
+    /// other text are kept as they are.</param>
+    internal bool TryInsertGrabbedTextIntoSpreadsheet(string grabbedText, bool isTable = false)
     {
         if (editorMode != EtwEditorMode.Spreadsheet)
             return false;
 
-        List<string[]> parsedRows = EditTextTableDocument.ParseTabSeparatedRows(grabbedText);
+        List<string[]> parsedRows = EditTextTableDocument.ParseTabSeparatedRows(grabbedText, readQuotedFields: isTable);
         if (parsedRows.Count == 0)
             return false;
 
@@ -982,7 +983,7 @@ public partial class EditTextWindow
             ApplySpreadsheetDocumentChange(document =>
             {
                 document.WriteGrid(parsedRows, getStartRow(document), startColumn);
-                if (autoFitColumns)
+                if (isTable)
                     AutoFitSpreadsheetDocument(document, keepManualWidths: true);
             });
     }
@@ -997,13 +998,13 @@ public partial class EditTextWindow
     /// Adds text as new rows under everything in the spreadsheet, whatever cell is selected, and keeps that
     /// cell current. Returns false outside spreadsheet mode.
     /// </summary>
-    /// <param name="autoFitColumns">See <see cref="TryInsertGrabbedTextIntoSpreadsheet"/>.</param>
-    internal bool TryAppendRowsToSpreadsheet(string text, bool autoFitColumns = false)
+    /// <param name="isTable">See <see cref="TryInsertGrabbedTextIntoSpreadsheet"/>.</param>
+    internal bool TryAppendRowsToSpreadsheet(string text, bool isTable = false)
     {
         if (editorMode != EtwEditorMode.Spreadsheet)
             return false;
 
-        List<string[]> rows = EditTextTableDocument.ParseTabSeparatedRows(text);
+        List<string[]> rows = EditTextTableDocument.ParseTabSeparatedRows(text, readQuotedFields: isTable);
         if (rows.Count == 0)
             return true;
 
@@ -1013,7 +1014,7 @@ public partial class EditTextWindow
         ApplySpreadsheetDocumentChange(document =>
         {
             document.WriteGrid(rows, document.GetFirstFullyEmptyRowIndex(), 0);
-            if (autoFitColumns)
+            if (isTable)
                 AutoFitSpreadsheetDocument(document, keepManualWidths: true);
         });
 
@@ -1032,7 +1033,7 @@ public partial class EditTextWindow
     /// </summary>
     /// <param name="previousText">What the frame last mirrored into the window's text, if it did so
     /// before the window switched to its spreadsheet: those rows are the ones to replace.</param>
-    internal bool UpdateLiveGrabInSpreadsheet(SpreadsheetLiveBlock block, string text, string? previousText, bool autoFitColumns)
+    internal bool UpdateLiveGrabInSpreadsheet(SpreadsheetLiveBlock block, string text, string? previousText, bool isTable)
     {
         if (editorMode != EtwEditorMode.Spreadsheet)
             return false;
@@ -1052,8 +1053,8 @@ public partial class EditTextWindow
             if (!string.IsNullOrEmpty(previousText) && !block.HasLiveRows)
                 block.TryAdopt(document, previousText);
 
-            block.Write(document, text);
-            if (autoFitColumns)
+            block.Write(document, text, isTable);
+            if (isTable)
                 AutoFitSpreadsheetDocument(document, keepManualWidths: true);
         });
 

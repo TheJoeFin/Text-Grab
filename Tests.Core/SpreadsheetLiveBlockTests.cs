@@ -93,4 +93,56 @@ public class SpreadsheetLiveBlockTests
         Assert.Equal("x", document.Rows[1][0]);
         Assert.Equal(2, document.GetFirstFullyEmptyRowIndex());
     }
+
+    [Fact]
+    public void AnEmptyReadBetweenUpdates_KeepsTheBlocksPlaceAboveTheUsersRows()
+    {
+        EditTextTableDocument document = Existing();
+        SpreadsheetLiveBlock block = new();
+        block.Write(document, "a\tb\r\nc\td\r\ne\tf");
+        document.WriteGrid([["my note"]], 5, 0);
+
+        // Shrinking and growing again leaves no gap either.
+        foreach (string text in new[] { "1\t2\r\n3\t4\r\n5\t6", "1\t2", "1\t2\r\n3\t4\r\n5\t6\r\n7\t8" })
+        {
+            block.Write(document, string.Empty);
+            Assert.False(block.HasLiveRows);
+            block.Write(document, text);
+
+            int rowCount = text.Split("\r\n").Length;
+            Assert.Equal("Joe", document.Rows[1][0]);
+            Assert.Equal(["1", "2"], document.Rows[2].Take(2));
+            Assert.Equal("my note", document.Rows[2 + rowCount][0]);
+            Assert.Equal(3 + rowCount, document.GetFirstFullyEmptyRowIndex());
+        }
+    }
+
+    [Fact]
+    public void ABlankedBlockTheUserTypedIn_IsLeftAlone()
+    {
+        EditTextTableDocument document = Existing();
+        SpreadsheetLiveBlock block = new();
+        block.Write(document, "a\tb");
+        block.Write(document, string.Empty);
+        document.Rows[2][0] = "mine";
+
+        block.Write(document, "c\td");
+
+        Assert.Equal("mine", document.Rows[2][0]);
+        Assert.Equal(["c", "d"], document.Rows[3].Take(2));
+    }
+
+    [Fact]
+    public void TextThatIsNotATable_KeepsItsQuotesAndLines()
+    {
+        const string text = "\"I have a dream\r\nthat one day\"";
+        EditTextTableDocument document = Existing();
+        SpreadsheetLiveBlock block = new();
+
+        block.Write(document, text, isTable: false);
+
+        Assert.Equal("\"I have a dream", document.Rows[2][0]);
+        Assert.Equal("that one day\"", document.Rows[3][0]);
+        Assert.True(new SpreadsheetLiveBlock().TryAdopt(document, text));
+    }
 }

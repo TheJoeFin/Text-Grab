@@ -103,7 +103,7 @@ public class EditTextWindowSpreadsheetAutoFitTests
         EditTextWindow window = CreateWindow(string.Empty);
         SwitchMode(window, EtwEditorMode.Spreadsheet);
 
-        Assert.True(window.TryInsertGrabbedTextIntoSpreadsheet("\"A first line that is long enough\nA second line\"", autoFitColumns: true));
+        Assert.True(window.TryInsertGrabbedTextIntoSpreadsheet("\"A first line that is long enough\nA second line\"", isTable: true));
         DoEvents();
 
         EditTextTableDocument document = TableDocument(window);
@@ -113,14 +113,28 @@ public class EditTextWindowSpreadsheetAutoFitTests
     }
 
     [WpfFact]
+    public void ProseThatStartsWithAQuote_KeepsItsQuotesInTheSpreadsheet()
+    {
+        EditTextWindow window = CreateWindow(string.Empty);
+        SwitchMode(window, EtwEditorMode.Spreadsheet);
+
+        Assert.True(window.TryInsertGrabbedTextIntoSpreadsheet("\"I have a dream\r\nthat one day\""));
+        Assert.True(window.TryAppendRowsToSpreadsheet("\"No way.\""));
+        DoEvents();
+
+        EditTextTableDocument document = TableDocument(window);
+        Assert.Equal(["\"I have a dream", "that one day\"", "\"No way.\""], document.Rows.Take(3).Select(row => row[0]));
+    }
+
+    [WpfFact]
     public void LiveGrab_ReplacesItsOwnRowsInTheSpreadsheet()
     {
         EditTextWindow window = CreateWindow("Name\tAge\r\nJoe\t42");
         SwitchMode(window, EtwEditorMode.Spreadsheet);
         SpreadsheetLiveBlock block = new();
 
-        Assert.True(window.UpdateLiveGrabInSpreadsheet(block, "a\tb\r\nc\td", null, autoFitColumns: true));
-        Assert.True(window.UpdateLiveGrabInSpreadsheet(block, "x\ty", null, autoFitColumns: true));
+        Assert.True(window.UpdateLiveGrabInSpreadsheet(block, "a\tb\r\nc\td", null, isTable: true));
+        Assert.True(window.UpdateLiveGrabInSpreadsheet(block, "x\ty", null, isTable: true));
         DoEvents();
         Assert.Equal("Name\tAge\r\nJoe\t42\r\nx\ty", RawTextBox(window).Text.TrimEnd());
 
@@ -135,7 +149,7 @@ public class EditTextWindowSpreadsheetAutoFitTests
         EditTextWindow window = CreateWindow("Name\tAge\r\na\tb");
         SwitchMode(window, EtwEditorMode.Spreadsheet);
 
-        window.UpdateLiveGrabInSpreadsheet(new SpreadsheetLiveBlock(), "x\ty", previousText: "a\tb", autoFitColumns: false);
+        window.UpdateLiveGrabInSpreadsheet(new SpreadsheetLiveBlock(), "x\ty", previousText: "a\tb", isTable: false);
         DoEvents();
 
         Assert.Equal("Name\tAge\r\nx\ty", RawTextBox(window).Text.TrimEnd());
@@ -146,7 +160,7 @@ public class EditTextWindowSpreadsheetAutoFitTests
     {
         EditTextWindow window = CreateWindow("Text");
 
-        Assert.False(window.UpdateLiveGrabInSpreadsheet(new SpreadsheetLiveBlock(), "x\ty", null, autoFitColumns: false));
+        Assert.False(window.UpdateLiveGrabInSpreadsheet(new SpreadsheetLiveBlock(), "x\ty", null, isTable: false));
         Assert.Equal("Text", RawTextBox(window).Text);
     }
 

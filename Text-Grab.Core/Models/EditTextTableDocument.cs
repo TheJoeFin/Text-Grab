@@ -163,7 +163,9 @@ public sealed class EditTextTableDocument
     /// anywhere else is ordinary text.
     /// </para>
     /// </summary>
-    public static List<string[]> ParseTabSeparatedRows(string? text)
+    /// <param name="readQuotedFields">False for text that isn't a table, such as grabbed prose, where
+    /// a leading quote is always ordinary text.</param>
+    public static List<string[]> ParseTabSeparatedRows(string? text, bool readQuotedFields = true)
     {
         if (string.IsNullOrEmpty(text))
             return [];
@@ -175,7 +177,7 @@ public sealed class EditTextTableDocument
 
         while (index <= text.Length)
         {
-            bool isFieldStart = currentField.Length == 0;
+            bool isFieldStart = readQuotedFields && currentField.Length == 0;
             if (isFieldStart && index < text.Length && text[index] == '"'
                 && TryReadQuotedField(text, index, '\t', out string quotedValue, out int nextIndex))
             {
@@ -222,9 +224,16 @@ public sealed class EditTextTableDocument
     /// Reads a quoted field starting at the opening quote at <paramref name="start"/>. Succeeds
     /// only when the closing quote is followed by <paramref name="delimiter"/>, a line break or the
     /// end of the text, so a field that merely starts with a quote mark ("Hi" she said) is left as
-    /// plain text.
+    /// plain text. With <paramref name="allowTrailingSpace"/> there may be spaces after the closing
+    /// quote; <paramref name="nextIndex"/> is then the first of them.
     /// </summary>
-    private static bool TryReadQuotedField(string text, int start, char delimiter, out string value, out int nextIndex)
+    private static bool TryReadQuotedField(
+        string text,
+        int start,
+        char delimiter,
+        out string value,
+        out int nextIndex,
+        bool allowTrailingSpace = false)
     {
         StringBuilder builder = new();
         int index = start + 1;
@@ -247,9 +256,13 @@ public sealed class EditTextTableDocument
             }
 
             int afterQuote = index + 1;
-            bool endsField = afterQuote == text.Length
-                || text[afterQuote] == delimiter
-                || text[afterQuote] is '\n' or '\r';
+            int fieldEnd = afterQuote;
+            while (allowTrailingSpace && fieldEnd < text.Length && text[fieldEnd] == ' ')
+                fieldEnd++;
+
+            bool endsField = fieldEnd == text.Length
+                || text[fieldEnd] == delimiter
+                || text[fieldEnd] is '\n' or '\r';
 
             if (!endsField)
                 break;
@@ -1034,9 +1047,13 @@ public sealed class EditTextTableDocument
     /// closes with one right before a delimiter, a line break or the end is read as one value, so
     /// it can hold delimiters and line breaks, with "" standing for one quote. Any other quote is
     /// ordinary text, so a stray one (5" screws) cannot swallow the rest of the table.
+    /// Hand-written lists often have spaces around the quotes (1, "Smith, John" , 30): those are
+    /// allowed and kept in the value. Tab-separated text is written by programs, this one included,
+    /// which quote only from the very start of a field, so there a space makes the quotes text.
     /// </summary>
     private static List<List<string>> ParseDelimitedText(string text, char delimiter)
     {
+        bool allowSpaceAroundQuotes = delimiter != '\t';
         List<List<string>> rows = [];
         List<string> currentRow = [];
         StringBuilder currentField = new();
@@ -1046,8 +1063,8 @@ public sealed class EditTextTableDocument
             char character = text[index];
 
             if (character == '"'
-                && currentField.Length == 0
-                && TryReadQuotedField(text, index, delimiter, out string quotedValue, out int nextIndex))
+                && IsAtFieldStart()
+                && TryReadQuotedField(text, index, delimiter, out string quotedValue, out int nextIndex, allowSpaceAroundQuotes))
             {
                 currentField.Append(quotedValue);
                 index = nextIndex - 1;
@@ -1081,6 +1098,20 @@ public sealed class EditTextTableDocument
         rows.Add(currentRow);
 
         return rows;
+
+        bool IsAtFieldStart()
+        {
+            if (currentField.Length > 0 && !allowSpaceAroundQuotes)
+                return false;
+
+            for (int i = 0; i < currentField.Length; i++)
+            {
+                if (currentField[i] != ' ')
+                    return false;
+            }
+
+            return true;
+        }
     }
 
     private static bool LooksStructured(List<List<string>> rows)
