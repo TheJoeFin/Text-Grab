@@ -1550,6 +1550,30 @@ namespace Text_Grab.Properties {
 
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("FocusLost")]
+        public string GrabFrameFreezeBehavior {
+            get {
+                return ((string)(this["GrabFrameFreezeBehavior"]));
+            }
+            set {
+                this["GrabFrameFreezeBehavior"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool GrabFrameUnfreezeOnMove {
+            get {
+                return ((bool)(this["GrabFrameUnfreezeOnMove"]));
+            }
+            set {
+                this["GrabFrameUnfreezeOnMove"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("")]
         public string EtwPaneLayout {
             get {

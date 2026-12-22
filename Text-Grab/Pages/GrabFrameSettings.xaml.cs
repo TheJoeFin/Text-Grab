@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Text_Grab.Properties;
 using Text_Grab.Utilities;
+using Text_Grab.Views;
 
 namespace Text_Grab.Pages;
 /// <summary>
@@ -28,6 +29,21 @@ public partial class GrabFrameSettings : Page
         GrabFrameTranslationCheckBox.IsChecked = DefaultSettings.GrabFrameTranslationEnabled;
         GrabFrameTranslationLanguageText.Text = DefaultSettings.GrabFrameTranslationLanguage;
         GrabFrameTranslationLanguageText.IsEnabled = DefaultSettings.GrabFrameTranslationEnabled;
+
+        GrabFrameUnfreezeOnMoveCheckBox.IsChecked = DefaultSettings.GrabFrameUnfreezeOnMove;
+        switch (GrabFrame.ParseFreezeBehavior(DefaultSettings.GrabFrameFreezeBehavior))
+        {
+            case GrabFrameFreezeBehavior.Never:
+                NeverFreezeRadio.IsChecked = true;
+                break;
+            case GrabFrameFreezeBehavior.FrameLoaded:
+                FrameLoadedFreezeRadio.IsChecked = true;
+                break;
+            case GrabFrameFreezeBehavior.FocusLost:
+            default:
+                FocusLostFreezeRadio.IsChecked = true;
+                break;
+        }
 
         ScrollBehavior scrollBehavior = ScrollBehavior.Resize;
         if (!string.IsNullOrWhiteSpace(DefaultSettings.GrabFrameScrollBehavior))
@@ -147,6 +163,25 @@ public partial class GrabFrameSettings : Page
     {
         if (!_loaded) return;
         DefaultSettings.GrabFrameTranslationLanguage = GrabFrameTranslationLanguageText.Text;
+        DefaultSettings.Save();
+    }
+
+    private void FreezeBehaviorRadio_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+
+        GrabFrameFreezeBehavior behavior = GrabFrameFreezeBehavior.FocusLost;
+        if (NeverFreezeRadio.IsChecked == true) behavior = GrabFrameFreezeBehavior.Never;
+        else if (FrameLoadedFreezeRadio.IsChecked == true) behavior = GrabFrameFreezeBehavior.FrameLoaded;
+
+        DefaultSettings.GrabFrameFreezeBehavior = behavior.ToString();
+        DefaultSettings.Save();
+    }
+
+    private void GrabFrameUnfreezeOnMoveCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+        DefaultSettings.GrabFrameUnfreezeOnMove = GrabFrameUnfreezeOnMoveCheckBox.IsChecked == true;
         DefaultSettings.Save();
     }
 

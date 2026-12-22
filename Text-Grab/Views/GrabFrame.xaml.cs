@@ -3309,6 +3309,7 @@ public partial class GrabFrame : Window
         GetGrabFrameSpeakSettings();
         _ = Enum.TryParse(DefaultSettings.GrabFrameScrollBehavior, out scrollBehavior);
         SetScrollBehaviorMenuItems();
+        SetFreezeBehaviorMenuItems();
     }
 
     private void LoadHiddenBottomBarTools()
@@ -3470,14 +3471,19 @@ public partial class GrabFrame : Window
     private void GrabFrameWindow_Activated(object? sender, EventArgs e)
     {
         RectanglesCanvas.Opacity = 1;
-        if (!IsWordEditMode && !IsFreezeMode)
+        // A frame that stayed live while away still shows its words, so there is nothing to redraw.
+        bool keptWords = FreezeBehavior != GrabFrameFreezeBehavior.FocusLost && HasRenderedOcrOverlay();
+        if (!IsWordEditMode && !IsFreezeMode && !keptWords)
             reDrawTimer.Start();
         else
             reSearchTimer.Start();
 
-        // Reflect any border change made on the Settings page while away.
+        // Reflect any change made on the Settings page while away.
         if (IsLoaded)
+        {
             LoadBorderStyle();
+            SetFreezeBehaviorMenuItems();
+        }
     }
 
     private void GrabFrameWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)
@@ -3500,7 +3506,8 @@ public partial class GrabFrame : Window
         _spacePanGraceTimer = null;
         SetSpacePanModifierState(false);
 
-        if (!IsWordEditMode && !IsFreezeMode)
+        GrabFrameFreezeBehavior freezeBehavior = FreezeBehavior;
+        if (freezeBehavior == GrabFrameFreezeBehavior.FocusLost && !IsWordEditMode && !IsFreezeMode)
         {
             ResetGrabFrame();
             return;
@@ -3510,7 +3517,7 @@ public partial class GrabFrame : Window
         if (Keyboard.Modifiers != ModifierKeys.Alt)
             wasAltHeld = false;
 
-        if (AutoOcrCheckBox.IsChecked is true && !IsFreezeMode)
+        if (ShouldFreezeOnFocusLost(freezeBehavior, AutoOcrCheckBox.IsChecked is true, IsFreezeMode))
             FreezeGrabFrame();
     }
 
@@ -4265,7 +4272,8 @@ public partial class GrabFrame : Window
         if (e.ChangedButton == MouseButton.Middle && scrollBehavior != ScrollBehavior.Zoom)
         {
             isMiddleDown = false;
-            if (!IsPdfDocumentLoaded)
+            // Moving the frame this way made it live; it stays so if it is never to freeze by itself.
+            if (!IsPdfDocumentLoaded && (IsFreezeMode || FreezeBehavior != GrabFrameFreezeBehavior.Never))
                 FreezeGrabFrame();
             reDrawTimer.Start();
             return;
@@ -4339,6 +4347,11 @@ public partial class GrabFrame : Window
             GrabFrameImage.Source = frameContentImageSource;
         }
 
+        bool freezeNow = ShouldFreezeOnFirstCapture(FreezeBehavior, hasCompletedFirstCapture, IsFreezeMode);
+        hasCompletedFirstCapture = true;
+        if (freezeNow)
+            FreezeGrabFrame();
+
         if (AutoOcrCheckBox.IsChecked is false)
             return;
 
@@ -4376,6 +4389,7 @@ public partial class GrabFrame : Window
             || IsEditingAnyWordBorders
             || movingWordBordersDictionary.Count > 0
             || Mouse.Captured is not null
+            || IsLinkedEditTextWindowActive
             || IsAnyPopupOpen()
             || CheckKey(VirtualKeyCodes.LeftButton)
             || CheckKey(VirtualKeyCodes.MiddleButton))
@@ -4486,7 +4500,7 @@ public partial class GrabFrame : Window
             GrabFrameImage.Source = frameContentImageSource;
         }
 
-        if (AutoOcrCheckBox.IsChecked is false)
+        if (ShouldFreezeOnManualOcr(FreezeBehavior, AutoOcrCheckBox.IsChecked is true))
             FreezeGrabFrame();
 
         if (SearchBar.SearchText is string searchText)

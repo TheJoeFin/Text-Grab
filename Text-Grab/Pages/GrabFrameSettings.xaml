@@ -19,10 +19,46 @@
         <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="Capture behavior" />
 
         <controls:SettingsCard
-            Description="Freeze and run OCR automatically after dragging the frame. When off, a manual OCR button is shown instead of the Refresh button."
+            Description="Run OCR when the frame opens, moves, or the content behind it changes. When off, a manual OCR button is shown instead of the Refresh button."
             HeaderText="Automatically run OCR on capture"
             Icon="{ui:SymbolIcon ScanText24}">
             <ui:ToggleSwitch x:Name="GrabFrameAutoOcrCheckBox" AutomationProperties.AutomationId="Settings.GrabFrame.AutoOcrToggle" Click="GrabFrameAutoOcrCheckBox_Click" />
+        </controls:SettingsCard>
+
+        <controls:SettingsExpander
+            Description="Controls when a frame over the live screen freezes by itself. The Freeze button, edits and zooming always freeze it."
+            HeaderText="Freeze behavior"
+            Icon="{ui:SymbolIcon Pause24}">
+            <StackPanel>
+                <RadioButton
+                    x:Name="NeverFreezeRadio"
+                    AutomationProperties.AutomationId="Settings.GrabFrame.Freeze.Never"
+                    Click="FreezeBehaviorRadio_Click"
+                    GroupName="GfFreezeBehavior">
+                    Never automatically — the frame stays live until you freeze it
+                </RadioButton>
+                <RadioButton
+                    x:Name="FocusLostFreezeRadio"
+                    AutomationProperties.AutomationId="Settings.GrabFrame.Freeze.FocusLost"
+                    Click="FreezeBehaviorRadio_Click"
+                    GroupName="GfFreezeBehavior">
+                    When focus is lost — freezes when you switch to another window (default)
+                </RadioButton>
+                <RadioButton
+                    x:Name="FrameLoadedFreezeRadio"
+                    AutomationProperties.AutomationId="Settings.GrabFrame.Freeze.FrameLoaded"
+                    Click="FreezeBehaviorRadio_Click"
+                    GroupName="GfFreezeBehavior">
+                    When the frame loads — freezes once, right after opening
+                </RadioButton>
+            </StackPanel>
+        </controls:SettingsExpander>
+
+        <controls:SettingsCard
+            Description="Dragging a frozen frame makes it live again. Opened images and PDFs, and frames with unsaved edits, stay frozen."
+            HeaderText="Unfreeze when moved"
+            Icon="{ui:SymbolIcon ArrowMove24}">
+            <ui:ToggleSwitch x:Name="GrabFrameUnfreezeOnMoveCheckBox" AutomationProperties.AutomationId="Settings.GrabFrame.UnfreezeOnMoveToggle" Click="GrabFrameUnfreezeOnMoveCheckBox_Click" />
         </controls:SettingsCard>
 
         <controls:SettingsCard

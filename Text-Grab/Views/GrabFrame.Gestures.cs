@@ -126,6 +126,7 @@ public partial class GrabFrame
         {
             gestureWindowSource = source;
             source.AddHook(GestureWindowMessageHook);
+            source.AddHook(MoveWindowMessageHook);
             isTouchpadCapableWindow = TrySetTouchpadCapable(source.Handle, true);
         }
 
@@ -148,6 +149,7 @@ public partial class GrabFrame
         if (gestureWindowSource is HwndSource source)
         {
             source.RemoveHook(GestureWindowMessageHook);
+            source.RemoveHook(MoveWindowMessageHook);
             if (isTouchpadCapableWindow && !source.IsDisposed)
                 TrySetTouchpadCapable(source.Handle, false);
         }

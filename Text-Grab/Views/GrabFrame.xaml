@@ -436,7 +436,7 @@
                             InputGestureText="Del" />
                         <Separator />
                     </MenuItem>
-                    <MenuItem Header="View">
+                    <MenuItem AutomationProperties.AutomationId="GrabFrame.Menu.View" Header="View">
                         <ui:MenuItem
                             x:Name="NoScrollBehaviorMenuItem"
                             Click="ScrollBehaviorMenuItem_Click"
@@ -461,6 +461,37 @@
                             Header="Zoom when frozen"
                             IsCheckable="True"
                             Tag="ZoomWhenFrozen" />
+                        <Separator />
+                        <MenuItem AutomationProperties.AutomationId="GrabFrame.Menu.FreezeBehavior" Header="Freeze Behavior">
+                            <MenuItem
+                                x:Name="FreezeNeverMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.Freeze.Never"
+                                Click="FreezeBehaviorMenuItem_Click"
+                                Header="Never automatically"
+                                IsCheckable="True"
+                                Tag="Never" />
+                            <MenuItem
+                                x:Name="FreezeFocusLostMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.Freeze.FocusLost"
+                                Click="FreezeBehaviorMenuItem_Click"
+                                Header="When focus is lost (default)"
+                                IsCheckable="True"
+                                Tag="FocusLost" />
+                            <MenuItem
+                                x:Name="FreezeFrameLoadedMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.Freeze.FrameLoaded"
+                                Click="FreezeBehaviorMenuItem_Click"
+                                Header="When the frame loads"
+                                IsCheckable="True"
+                                Tag="FrameLoaded" />
+                            <Separator />
+                            <MenuItem
+                                x:Name="UnfreezeOnMoveMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.Freeze.UnfreezeOnMove"
+                                Click="UnfreezeOnMoveMenuItem_Click"
+                                Header="Unfreeze when moved"
+                                IsCheckable="True" />
+                        </MenuItem>
                         <Separator />
                         <MenuItem
                             x:Name="ScaleUpMenuItem"

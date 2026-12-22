@@ -383,6 +383,12 @@
     <Setting Name="GrabFrameEnlargeSmallGrabs" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">True</Value>
     </Setting>
+    <Setting Name="GrabFrameFreezeBehavior" Type="System.String" Scope="User">
+      <Value Profile="(Default)">FocusLost</Value>
+    </Setting>
+    <Setting Name="GrabFrameUnfreezeOnMove" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">False</Value>
+    </Setting>
     <Setting Name="EtwPaneLayout" Type="System.String" Scope="User">
       <Value Profile="(Default)" />
     </Setting>

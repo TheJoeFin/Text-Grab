@@ -121,6 +121,17 @@ public enum ScrollBehavior
     ZoomWhenFrozen = 3,
 }
 
+/// <summary>When a Grab Frame showing the live screen freezes by itself.</summary>
+public enum GrabFrameFreezeBehavior
+{
+    // Stays live until the user freezes it.
+    Never = 0,
+    // Freezes when another window is activated (default).
+    FocusLost = 1,
+    // Freezes once, on its first capture after opening.
+    FrameLoaded = 2,
+}
+
 public enum GrabFrameBorderStyle
 {
     // Follow the app light/dark theme (current behavior).
