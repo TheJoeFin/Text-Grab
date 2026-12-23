@@ -170,6 +170,91 @@ public sealed class FolderWatcherServiceTests : IDisposable
     }
 
     [Fact]
+    public void AFileThatIsNeverQuiet_IsReportedAfterTheLongestWait()
+    {
+        using FolderWatcherService watcher = StartWatcher(longestWait: Debounce * 2);
+        string path = Path.Combine(_folder, "running.log");
+
+        Write(watcher, path, "a");
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Empty(_raised);
+            _time.Advance(Debounce / 2);
+            Write(watcher, path, $"more {i}", append: true);
+        }
+
+        _time.Advance(Debounce / 2);
+
+        Assert.Equal(path, Assert.Single(_raised).FilePath);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ADeletedOrRenamedFile_IsReportedOnlyWhenAskedFor(bool reportDeletions)
+    {
+        string deleted = Path.Combine(_folder, "deleted.txt");
+        string renamed = Path.Combine(_folder, "renamed.txt");
+        File.WriteAllText(deleted, "text");
+        File.WriteAllText(renamed, "text");
+        using FolderWatcherService watcher = StartWatcher("*.txt", reportDeletions: reportDeletions);
+
+        File.Delete(deleted);
+        File.Move(renamed, Path.Combine(_folder, "renamed.old"));
+        Thread.Sleep(500);
+        _time.Advance(Debounce);
+
+        Assert.Equal(
+            reportDeletions ? [deleted, renamed] : Array.Empty<string>(),
+            _raised.Where(p => p.Kind == TriggerKind.FileDeleted).Select(p => p.FilePath!).Order());
+    }
+
+    [Fact]
+    public void AFileReplacedByAnother_IsNotReportedAsDeleted()
+    {
+        // How many apps save: write a temporary file, delete the old one, rename.
+        string path = Path.Combine(_folder, "saved.txt");
+        string temporary = Path.Combine(_folder, "saved.tmp");
+        File.WriteAllText(path, "before");
+        using FolderWatcherService watcher = StartWatcher("saved.txt", reportDeletions: true);
+
+        File.WriteAllText(temporary, "after");
+        int before = watcher.ObservedEventCount;
+        File.Delete(path);
+        File.Move(temporary, path);
+        WaitForEvents(watcher, before);
+        _time.Advance(Debounce);
+
+        Assert.Equal(new TriggerPayload(TriggerKind.FileCreated, FilePath: path), Assert.Single(_raised));
+    }
+
+    /// <summary>System timers are only accurate to several milliseconds, so one can fire just before it is due.</summary>
+    [Fact]
+    public void ATimerThatFiresEarly_DoesNotLoseTheFile()
+    {
+        EarlyTimeProvider time = new(_time, TimeSpan.FromMilliseconds(10));
+        using FolderWatcherService watcher = new(_folder, debounce: Debounce, timeProvider: time);
+        watcher.Triggered += (_, payload) => _raised.Enqueue(payload);
+        watcher.Start();
+        string path = Path.Combine(_folder, "scan.png");
+        Write(watcher, path, "one");
+
+        _time.Advance(Debounce - TimeSpan.FromMilliseconds(10));
+        Assert.Empty(_raised);
+        _time.Advance(TimeSpan.FromMilliseconds(10));
+
+        Assert.Equal(path, Assert.Single(_raised).FilePath);
+    }
+
+    private sealed class EarlyTimeProvider(TimeProvider clock, TimeSpan early) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => clock.GetUtcNow();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            => clock.CreateTimer(callback, state, dueTime - early, period);
+    }
+
+    [Fact]
     public void ErrorFromAReplacedWatcher_IsIgnored()
     {
         using FolderWatcherService watcher = StartWatcher();
@@ -194,9 +279,10 @@ public sealed class FolderWatcherServiceTests : IDisposable
         Assert.Throws<ArgumentException>(watcher.Start);
     }
 
-    private FolderWatcherService StartWatcher(string filter = "*")
+    private FolderWatcherService StartWatcher(string filter = "*", TimeSpan? longestWait = null, bool reportDeletions = false)
     {
-        FolderWatcherService watcher = new(_folder, filter, debounce: Debounce, timeProvider: _time);
+        FolderWatcherService watcher = new(_folder, filter, debounce: Debounce, timeProvider: _time,
+            longestWait: longestWait, reportDeletions: reportDeletions);
         watcher.Triggered += (_, payload) => _raised.Enqueue(payload);
         watcher.Start();
         return watcher;

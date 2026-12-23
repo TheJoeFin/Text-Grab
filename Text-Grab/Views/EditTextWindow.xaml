@@ -1106,6 +1106,67 @@
                         TextWrapping="Wrap" />
                 </DockPanel>
             </Border>
+            <!--  Shown when another app changed or deleted the opened file and it's up to the user what to do. The editor stays usable.  -->
+            <Border
+                x:Name="FileNoticeBar"
+                Padding="12,6"
+                AutomationProperties.AutomationId="EditText.FileNotice"
+                Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                Visibility="Collapsed">
+                <DockPanel>
+                    <StackPanel
+                        Margin="12,0,0,0"
+                        VerticalAlignment="Center"
+                        DockPanel.Dock="Right"
+                        Orientation="Horizontal">
+                        <ui:Button
+                            x:Name="FileNoticeOpenButton"
+                            Margin="0,0,4,0"
+                            Padding="8,4"
+                            AutomationProperties.AutomationId="EditText.FileNotice.Open"
+                            Click="FileNoticeOpenButton_Click"
+                            Content="Open in new window"
+                            ToolTip="Show the file's version in another window, to compare" />
+                        <ui:Button
+                            x:Name="FileNoticeUseButton"
+                            Margin="0,0,4,0"
+                            Padding="8,4"
+                            AutomationProperties.AutomationId="EditText.FileNotice.Use"
+                            Click="FileNoticeUseButton_Click"
+                            Content="Use the file's version" />
+                        <ui:Button
+                            x:Name="FileNoticeKeepButton"
+                            Margin="0,0,4,0"
+                            Padding="8,4"
+                            AutomationProperties.AutomationId="EditText.FileNotice.Keep"
+                            Click="FileNoticeKeepButton_Click"
+                            Content="Keep my version" />
+                        <ui:Button
+                            x:Name="FileNoticeSaveButton"
+                            Margin="0,0,4,0"
+                            Padding="8,4"
+                            AutomationProperties.AutomationId="EditText.FileNotice.Save"
+                            Click="FileNoticeSaveButton_Click"
+                            Content="Save the file again" />
+                        <ui:Button
+                            x:Name="FileNoticeDismissButton"
+                            Padding="8,4"
+                            AutomationProperties.AutomationId="EditText.FileNotice.Dismiss"
+                            AutomationProperties.Name="Dismiss"
+                            Click="FileNoticeDismissButton_Click"
+                            ToolTip="Dismiss">
+                            <ui:SymbolIcon Symbol="Dismiss16" />
+                        </ui:Button>
+                    </StackPanel>
+                    <TextBlock
+                        x:Name="FileNoticeText"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="EditText.FileNotice.Text"
+                        AutomationProperties.LiveSetting="Polite"
+                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                        TextWrapping="Wrap" />
+                </DockPanel>
+            </Border>
         </StackPanel>
         <!--  The editor area. With the pane layout on (v5 E4a), ReadingEditorHost moves into a DockingManager that takes this grid's place.  -->
         <Grid x:Name="EditorAreaGrid" Grid.Row="3">

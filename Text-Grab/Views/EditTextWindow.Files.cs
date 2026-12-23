@@ -358,9 +358,15 @@ public partial class EditTextWindow
                 SetOpenedFileState(shouldTrackOpenedFile ? pathOfFileToOpen : null);
             }
 
-            // The file is the document now, so saving it to history must not replace the item shown before.
             if (shouldTrackOpenedFile)
+            {
+                // The file is the document now, so saving it to history must not replace the item shown before.
                 UnbindFromHistory();
+
+                // The editor may already hold it written another way. It may also have changed since it was read.
+                openedFileText = TextContent;
+                QueueOpenedFileCheck();
+            }
 
             Singleton<HistoryService>.Instance.RecordRecentFile(pathOfFileToOpen, KindOpened);
             ShowResumeReadingBookmarkIfNeeded();
@@ -560,9 +566,16 @@ public partial class EditTextWindow
     {
         SessionImpl.SyncTextFromActiveEditor();
 
-        string fileText = Session.Text;
         string? targetFilePath = saveAs ? null : OpenedFilePath;
 
+        // The file's folder may have been deleted or moved since, so ask for another place.
+        if (!string.IsNullOrEmpty(targetFilePath) && !Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(targetFilePath))))
+            targetFilePath = null;
+
+        if (!string.IsNullOrEmpty(targetFilePath) && !TakeFileChangesBeforeSaving(targetFilePath))
+            return false;
+
+        string fileText = Session.Text;
         if (string.IsNullOrEmpty(targetFilePath))
         {
             Microsoft.Win32.SaveFileDialog dialog = new()
@@ -614,6 +627,7 @@ public partial class EditTextWindow
             HideHistoryNotice();
         }
 
+        ResetOpenedFileSync();
         UpdateWindowTitle();
     }
 
@@ -629,7 +643,8 @@ public partial class EditTextWindow
         if (isLoadingOpenedFile)
             return;
 
-        hasPendingFileEdits = ShouldShowPendingFileEdits(OpenedFilePath, savedFileText, Session.Text);
+        // With its file gone, the text is saved nowhere, edited or not.
+        hasPendingFileEdits = isOpenedFileMissing || ShouldShowPendingFileEdits(OpenedFilePath, savedFileText, Session.Text);
         UpdateWindowTitle();
     }
 
@@ -643,7 +658,9 @@ public partial class EditTextWindow
         Wpf.Ui.Controls.ContentDialog promptDialog = new(PendingFileCloseDialogHost)
         {
             Title = $"Save changes to {fileName}?",
-            Content = "You have pending edits. Save the file, discard the changes, or keep the current version in Text Grab history.",
+            Content = isOpenedFileMissing
+                ? "The file was deleted or moved, or can't be reached. Save it again, discard the text, or keep it in Text Grab history."
+                : "You have pending edits. Save the file, discard the changes, or keep the current version in Text Grab history.",
             PrimaryButtonText = "Save",
             SecondaryButtonText = "Don't Save",
             CloseButtonText = "Save to History",

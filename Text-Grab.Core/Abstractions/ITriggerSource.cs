@@ -10,11 +10,12 @@ public enum TriggerKind
     FileCreated,
     FileChanged,
     Hotkey,
+    FileDeleted,
 }
 
 /// <summary>
 /// What a trigger saw. <see cref="Text"/> carries clipboard text; <see cref="FilePath"/> carries
-/// the absolute path of a created or changed file.
+/// the absolute path of a created, changed or deleted file.
 /// </summary>
 public sealed record TriggerPayload(TriggerKind Kind, string? Text = null, string? FilePath = null);
 

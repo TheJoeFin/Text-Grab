@@ -204,6 +204,8 @@ over the phone's edit. Spreadsheet items now support both incoming refresh and a
   letter or two of what is left, because the change is worked out from the two texts.
 - While an input method is composing, a document is loading or a selection is being dragged, the
   refresh tries again after a second and the autosave after another five.
+- Added later: a window with a file open follows its file the same way, with the same way of showing a newer
+  version. See [When another app changes an open file](../Open-File-Changes.md).
 
 **Deleted or trimmed**
 

@@ -2177,6 +2177,8 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
         foreach (Editing.Panes.IEditorPane pane in Panes)
             pane.OnWindowActivated();
 
+        CheckOpenedFileOnActivation();
+
         // Pick up a spell-check mode changed from the settings page while this window was open.
         if (Enum.TryParse(DefaultSettings.EtwSpellCheckMode, out SpellCheckMode settingsMode)
             && settingsMode != spellCheckMode)
@@ -2202,6 +2204,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
     {
         _isClosed = true;
         StopHistorySync();
+        StopFileSync();
         HideResumeReadingBookmark();
         UnsubscribeFromSpeechMenu();
         ++_liveTranscriptionRequest;
@@ -2422,6 +2425,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
             _ = Dispatcher.BeginInvoke(ShowResumeReadingBookmarkIfNeeded, DispatcherPriority.ApplicationIdle);
 
         StartHistorySync(Singleton<HistoryService>.Instance, TimeProvider.System);
+        StartFileSync(TimeProvider.System);
         ShowPendingLayoutNotice();
     }
 

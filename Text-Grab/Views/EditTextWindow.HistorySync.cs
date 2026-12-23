@@ -5,11 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation.Peers;
-using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Threading;
-using Text_Grab.Core.Editing;
 using Text_Grab.Models;
 using Text_Grab.Properties;
 using Text_Grab.Services;
@@ -25,7 +22,8 @@ namespace Text_Grab;
 /// <remarks>
 /// <see cref="EditorHistoryBinding"/> holds what the window knows, <see cref="HistoryCheckpointPlanner"/>
 /// decides, and <see cref="HistoryService.SaveCheckpoint"/> saves. Windows with a file open, and history
-/// shared with another Text Grab process, keep saving as they did before, on close.
+/// shared with another Text Grab process, keep saving as they did before, on close. A window with a file
+/// open follows the file instead: see <c>EditTextWindow.FileSync.cs</c>.
 /// </remarks>
 public partial class EditTextWindow
 {
@@ -57,9 +55,6 @@ public partial class EditTextWindow
     private ITimer? historyRefreshRetryTimer;
     private int historyAutosaveVersion;
     private bool isHistoryRefreshQueued;
-
-    // Set while the editor is being given a version from history, which is not an edit.
-    private bool isShowingHistoryVersion;
 
     // Set while the Markdown editor's own edit is copied into the text. Other copies only rewrite it.
     private bool isCopyingMarkdownEdit;
@@ -227,9 +222,10 @@ public partial class EditTextWindow
     /// <summary>The document changed here: its text, mode or code language. The five seconds start over.</summary>
     private void NoteHistoryEdit()
     {
-        if (isShowingHistoryVersion)
+        if (isShowingNewerVersion)
             return;
 
+        NoteFileEdit();
         historyBinding.NoteLocalEdit();
         RestartHistoryAutosave();
     }
@@ -472,17 +468,20 @@ public partial class EditTextWindow
     /// <summary>Shows a newer version, keeping the caret or selection, the scroll position and the focus.</summary>
     private void ShowHistoryVersionInPlace(HistoryInfo row)
     {
-        isShowingHistoryVersion = true;
+        isShowingNewerVersion = true;
         try
         {
             if (editorMode == EtwEditorMode.Spreadsheet)
             {
-                ReplaceSpreadsheetKeepingSelection(row);
+                ReplaceSpreadsheetKeepingSelection(
+                    EditTextTableDocument.TryDeserialize(row.EditTextTableDocumentJson)
+                        ?? EditTextTableDocument.CreateFromText(row.TextContent),
+                    row.TextContent);
             }
             else
             {
                 if (editorMode == EtwEditorMode.Markdown)
-                    ReplaceMarkdownKeepingCaret(row.TextContent);
+                    ReplaceMarkdownKeepingSelection(row.TextContent);
                 else
                     ReplaceTextKeepingSelection(row.TextContent);
 
@@ -494,86 +493,8 @@ public partial class EditTextWindow
         }
         finally
         {
-            isShowingHistoryVersion = false;
+            isShowingNewerVersion = false;
         }
-    }
-
-    private void ReplaceTextKeepingSelection(string text)
-    {
-        TextEdit edit = TextEdit.Between(Session.Text, text);
-        if (edit.IsEmpty)
-            return;
-
-        ScrollViewer? viewer = WindowUtilities.GetScrollViewer(GetReadingEditor());
-        double offset = viewer?.VerticalOffset ?? 0;
-        TextSpan selection = Session.Selection;
-        int start = MapOffset(edit, selection.Start);
-        int end = MapOffset(edit, selection.End);
-
-        // Text inserted right before the selection stays out of it.
-        if (selection.Length > 0 && edit.Removed.Length == 0 && selection.Start == edit.Removed.Start)
-            start += edit.Inserted.Length;
-
-        // Only what changed, as one undoable edit.
-        Session.ReplaceRange(edit.Removed, edit.Inserted);
-
-        // The text box moves a selection that would split a line break or a surrogate pair.
-        if (Session.Text != text)
-            Session.Text = text;
-
-        Session.Selection = new TextSpan(start, end - start).ClampTo(Session.Text.Length);
-        viewer?.ScrollToVerticalOffset(offset);
-    }
-
-    private void ReplaceMarkdownKeepingCaret(string text)
-    {
-        ScrollViewer? viewer = WindowUtilities.GetScrollViewer(MarkdownEditorControl);
-        double offset = viewer?.VerticalOffset ?? 0;
-        int caret = GetMarkdownPlainTextOffset(MarkdownEditorControl.CaretPosition);
-        string before = RenderedText();
-
-        // Rebuilds the rendered document.
-        Session.Text = text;
-
-        TextPointer position = GetMarkdownTextPointerAtPlainTextOffset(MapOffset(TextEdit.Between(before, RenderedText()), caret));
-        MarkdownEditorControl.Selection.Select(position, position);
-        viewer?.ScrollToVerticalOffset(offset);
-
-        string RenderedText() =>
-            new TextRange(MarkdownEditorControl.Document.ContentStart, MarkdownEditorControl.Document.ContentEnd).Text;
-    }
-
-    /// <summary>
-    /// Shows the cells of <paramref name="row"/> as one undoable change. The column widths, row heights and
-    /// wrapping stay as this window has them, by position.
-    /// </summary>
-    private void ReplaceSpreadsheetKeepingSelection(HistoryInfo row)
-    {
-        SpreadsheetUndoState? before = CreateCurrentSpreadsheetUndoState();
-        EditTextTableDocument newer = EditTextTableDocument.TryDeserialize(row.EditTextTableDocumentJson)
-            ?? EditTextTableDocument.CreateFromText(row.TextContent);
-
-        // The grid never gets smaller, so what is selected is still there.
-        newer.MinimumRowCount = Math.Max(newer.MinimumRowCount, spreadsheetTable.Rows.Count);
-        newer.MinimumColumnCount = Math.Max(newer.MinimumColumnCount, spreadsheetTable.Columns.Count);
-        if (tableDocument is not null)
-            newer.ApplyViewMetricsFrom(tableDocument);
-
-        tableDocument = newer;
-        ShowSpreadsheetDocumentInPlace();
-        SessionImpl.SetTextFromEditor(EtwEditorMode.Spreadsheet, row.TextContent);
-        RecordSpreadsheetUndoChange(before, CreateCurrentSpreadsheetUndoState());
-    }
-
-    /// <summary>Where <paramref name="offset"/> is after <paramref name="edit"/>.</summary>
-    private static int MapOffset(TextEdit edit, int offset)
-    {
-        if (offset <= edit.Removed.Start)
-            return offset;
-
-        return offset >= edit.Removed.End
-            ? offset + edit.Inserted.Length - edit.Removed.Length
-            : Math.Min(offset, edit.Removed.Start + edit.Inserted.Length);
     }
 
     #endregion Refreshing

@@ -120,6 +120,8 @@ Footnotes render as superscript references and a numbered list of formatted note
 
 Basic HTML is also rendered: paragraphs and headings (`p`, `h1`–`h6`) with `align`, links (`a`), images (`img`) with numeric width/height, line breaks (`br`), and inline `span`, `b`/`strong`, and `i`/`em` tags. HTML entities are decoded and layout whitespace is collapsed. HTML tags and attributes are retained when saving, including linked images. Unsupported or unbalanced HTML remains visible as source; CSS, scripts, and full web-page layouts are not rendered. HTML images use the same path resolution and loading restrictions as Markdown images.
 
+An open file can be edited in another app, or by an AI agent, at the same time. The window picks up changes to the file by itself, merges them with your unsaved edits, and keeps your place in the text. If you both changed the same lines, or most of the file was replaced, it asks which version to keep, and saving never writes over a change you have not seen.
+
 Inside the Edit Text Window, you get tools that help you quickly fix, extract, and structure text.
 
 **Clean OCR output**

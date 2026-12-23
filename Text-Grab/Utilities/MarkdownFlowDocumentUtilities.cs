@@ -313,7 +313,7 @@ public static partial class MarkdownFlowDocumentUtilities
     /// the marker glyph too. Every other position (mid-item, table cells, headings, code, etc.) is
     /// unaffected and resolves exactly.
     /// </remarks>
-    private static TextPointer GetLocalTextPointer(Paragraph paragraph, int localOffset)
+    internal static TextPointer GetLocalTextPointer(Paragraph paragraph, int localOffset)
     {
         TextPointer navigator = paragraph.ContentStart;
         TextPointer lastInsertionPosition = navigator;
