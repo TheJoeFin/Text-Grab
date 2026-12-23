@@ -132,6 +132,7 @@
                 Header="Wrap Text"
                 IsCheckable="True"
                 Tag="SpreadsheetWrapTextToggle" />
+            <MenuItem Click="AutoFitSpreadsheetColumnsMenuItem_Click" Header="Auto-fit Columns" />
             <Separator />
             <MenuItem Click="CopySpreadsheetRowsMenuItem_Click" Header="Copy Selected Rows" />
             <MenuItem Click="CopySpreadsheetColumnMenuItem_Click" Header="Copy Current Column" />
@@ -146,6 +147,7 @@
         <ContextMenu x:Key="SpreadsheetColumnHeaderContextMenu">
             <MenuItem Click="MoveSpreadsheetColumnLeftMenuItem_Click" Header="Move Column Left" />
             <MenuItem Click="MoveSpreadsheetColumnRightMenuItem_Click" Header="Move Column Right" />
+            <MenuItem Click="AutoFitSpreadsheetColumnsMenuItem_Click" Header="Auto-fit Columns" />
             <Separator />
             <MenuItem Click="DeleteSpreadsheetColumnMenuItem_Click" Header="Delete Column" />
         </ContextMenu>

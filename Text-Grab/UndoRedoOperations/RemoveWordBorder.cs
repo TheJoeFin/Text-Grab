@@ -23,6 +23,8 @@ internal class RemoveWordBorder : Operation, IUndoRedoOperation
 
     public UndoRedoOperation GetUndoRedoOperation() => UndoRedoOperation.AddWordBorder;
 
+    public IEnumerable<WordBorder> GetWordBorders() => RemovingWordBorders;
+
     public void Undo()
     {
         foreach (WordBorder wordBorder in RemovingWordBorders)

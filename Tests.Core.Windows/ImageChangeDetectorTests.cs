@@ -43,6 +43,27 @@ public class ImageChangeDetectorTests
     }
 
     [Fact]
+    public void DiffersFromBaseline_IsSetBeforeTheChangeHolds()
+    {
+        using ImageChangeDetector detector = new();
+        using Bitmap image1 = new(FileUtilities.GetPathToLocalFile(fontTestPath));
+        using Bitmap image2 = new(FileUtilities.GetPathToLocalFile(fontSamplePath));
+
+        _ = detector.CheckForChangeAndUpdate(image1);
+        Assert.False(detector.DiffersFromBaseline);
+
+        _ = detector.CheckForChangeAndUpdate(image2);
+        Assert.True(detector.DiffersFromBaseline);
+
+        _ = detector.CheckForChangeAndUpdate(image1);
+        Assert.False(detector.DiffersFromBaseline);
+
+        _ = detector.CheckForChangeAndUpdate(image2);
+        detector.Reset();
+        Assert.False(detector.DiffersFromBaseline);
+    }
+
+    [Fact]
     public void TransientCapture_DoesNotReportChange()
     {
         using ImageChangeDetector detector = new();

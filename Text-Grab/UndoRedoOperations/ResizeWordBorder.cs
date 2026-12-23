@@ -1,4 +1,5 @@
-﻿using System.Windows;
+﻿using System.Collections.Generic;
+using System.Windows;
 using Text_Grab.Controls;
 
 namespace Text_Grab.UndoRedoOperations;
@@ -19,6 +20,14 @@ internal class ResizeWordBorder : Operation, IUndoRedoOperation
     private Rect NewSize;
 
     public UndoRedoOperation GetUndoRedoOperation() => UndoRedoOperation.AddWordBorder;
+
+    public IEnumerable<WordBorder> GetWordBorders() => [WordBorder];
+
+    public void ScaleStoredPositions(double widthScale, double heightScale)
+    {
+        OldSize.Scale(widthScale, heightScale);
+        NewSize.Scale(widthScale, heightScale);
+    }
 
     public void Undo()
     {

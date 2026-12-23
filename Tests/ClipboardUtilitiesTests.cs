@@ -79,7 +79,20 @@ public class ClipboardUtilitiesTests
 
         string result = CfHtmlTableUtilities.ConvertHtmlToTabSeparated(html);
 
-        Assert.Equal("4 A\tSpring", result);
+        Assert.Equal("\"4\nA\"\tSpring", result);
+    }
+
+    [Fact]
+    public void ConvertHtmlToTabSeparated_OnlyBrTagsBreakACellsLines()
+    {
+        // As Excel writes it: attributes on the <br>, and the markup itself wrapped and indented.
+        string html = "<!--StartFragment--><table><tr><td>Long\r\n  text<br style='mso-data-placement:same-cell;'>\r\n    next</td>"
+            + "<td>\"Quoted\"</td></tr></table><!--EndFragment-->";
+
+        string[] cells = Assert.Single(Text_Grab.Models.EditTextTableDocument.ParseTabSeparatedRows(
+            CfHtmlTableUtilities.ConvertHtmlToTabSeparated(html)));
+
+        Assert.Equal(["Long text\nnext", "\"Quoted\""], cells);
     }
 
     [Fact]
@@ -198,12 +211,12 @@ public class ClipboardUtilitiesTests
     {
         string result = CfHtmlTableUtilities.ConvertHtmlToTabSeparated(ExtensionRegionTableCfHtml);
 
-        string[] lines = result.Split('\n');
-        Assert.Equal(3, lines.Length);
-        Assert.Equal("Product\tQty\tUnit price", lines[0]);
-        Assert.Equal("USB-C hub\t12\t$24.50", lines[1]);
-        // <br> collapses to a space; &amp; decodes to &.
-        Assert.Equal("Monitor arm\t5\t$130 & up", lines[2]);
+        List<string[]> rows = Text_Grab.Models.EditTextTableDocument.ParseTabSeparatedRows(result);
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(["Product", "Qty", "Unit price"], rows[0]);
+        Assert.Equal(["USB-C hub", "12", "$24.50"], rows[1]);
+        // <br> is a line break within the cell; &amp; decodes to &.
+        Assert.Equal(["Monitor\narm", "5", "$130 & up"], rows[2]);
     }
 
     [Fact]
@@ -251,7 +264,7 @@ public class ClipboardUtilitiesTests
 
         string result = CfHtmlTableUtilities.ConvertHtmlToTabSeparated(cfHtml);
 
-        Assert.Equal("<b>A & B</b>\tline1 line2", result);
+        Assert.Equal("<b>A & B</b>\t\"line1\nline2\"", result);
     }
 
     [Fact]

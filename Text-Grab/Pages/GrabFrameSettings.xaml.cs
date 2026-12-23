@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Text_Grab.Properties;
 using Text_Grab.Utilities;
+using Text_Grab.Views;
 
 namespace Text_Grab.Pages;
 /// <summary>
@@ -23,10 +24,39 @@ public partial class GrabFrameSettings : Page
         GrabFrameAutoOcrCheckBox.IsChecked = DefaultSettings.GrabFrameAutoOcr;
         GrabFrameUpdateEtwCheckBox.IsChecked = DefaultSettings.GrabFrameUpdateEtw;
         CloseFrameOnGrabCheckBox.IsChecked = DefaultSettings.CloseFrameOnGrab;
+        GrabFrameEnlargeSmallGrabsCheckBox.IsChecked = DefaultSettings.GrabFrameEnlargeSmallGrabs;
         GrabFrameReadBarcodesCheckBox.IsChecked = DefaultSettings.GrabFrameReadBarcodes;
         GrabFrameTranslationCheckBox.IsChecked = DefaultSettings.GrabFrameTranslationEnabled;
         GrabFrameTranslationLanguageText.Text = DefaultSettings.GrabFrameTranslationLanguage;
         GrabFrameTranslationLanguageText.IsEnabled = DefaultSettings.GrabFrameTranslationEnabled;
+
+        GrabFrameUnfreezeOnMoveCheckBox.IsChecked = DefaultSettings.GrabFrameUnfreezeOnMove;
+        switch (GrabFrame.ParseFreezeBehavior(DefaultSettings.GrabFrameFreezeBehavior))
+        {
+            case GrabFrameFreezeBehavior.Never:
+                NeverFreezeRadio.IsChecked = true;
+                break;
+            case GrabFrameFreezeBehavior.FrameLoaded:
+                FrameLoadedFreezeRadio.IsChecked = true;
+                break;
+            case GrabFrameFreezeBehavior.FocusLost:
+            default:
+                FocusLostFreezeRadio.IsChecked = true;
+                break;
+        }
+
+        GrabFrameAutoGrabMode autoGrabMode = GrabFrame.ParseAutoGrabMode(DefaultSettings.GrabFrameAutoGrabMode);
+        RadioButton autoGrabRadio = autoGrabMode switch
+        {
+            GrabFrameAutoGrabMode.Timer => TimerAutoGrabRadio,
+            GrabFrameAutoGrabMode.ImageChanged => ImageChangedAutoGrabRadio,
+            GrabFrameAutoGrabMode.TextChanged => TextChangedAutoGrabRadio,
+            GrabFrameAutoGrabMode.NewText => NewTextAutoGrabRadio,
+            _ => ButtonOnlyAutoGrabRadio,
+        };
+        autoGrabRadio.IsChecked = true;
+        AutoGrabSecondsPanel.IsEnabled = autoGrabMode == GrabFrameAutoGrabMode.Timer;
+        AutoGrabSecondsBox.Value = GrabFrame.ClampAutoGrabSeconds(DefaultSettings.GrabFrameAutoGrabSeconds);
 
         ScrollBehavior scrollBehavior = ScrollBehavior.Resize;
         if (!string.IsNullOrWhiteSpace(DefaultSettings.GrabFrameScrollBehavior))
@@ -119,6 +149,13 @@ public partial class GrabFrameSettings : Page
         DefaultSettings.Save();
     }
 
+    private void GrabFrameEnlargeSmallGrabsCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+        DefaultSettings.GrabFrameEnlargeSmallGrabs = GrabFrameEnlargeSmallGrabsCheckBox.IsChecked == true;
+        DefaultSettings.Save();
+    }
+
     private void GrabFrameReadBarcodesCheckBox_Click(object sender, RoutedEventArgs e)
     {
         if (!_loaded) return;
@@ -139,6 +176,49 @@ public partial class GrabFrameSettings : Page
     {
         if (!_loaded) return;
         DefaultSettings.GrabFrameTranslationLanguage = GrabFrameTranslationLanguageText.Text;
+        DefaultSettings.Save();
+    }
+
+    private void FreezeBehaviorRadio_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+
+        GrabFrameFreezeBehavior behavior = GrabFrameFreezeBehavior.FocusLost;
+        if (NeverFreezeRadio.IsChecked == true) behavior = GrabFrameFreezeBehavior.Never;
+        else if (FrameLoadedFreezeRadio.IsChecked == true) behavior = GrabFrameFreezeBehavior.FrameLoaded;
+
+        DefaultSettings.GrabFrameFreezeBehavior = behavior.ToString();
+        DefaultSettings.Save();
+    }
+
+    private void GrabFrameUnfreezeOnMoveCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+        DefaultSettings.GrabFrameUnfreezeOnMove = GrabFrameUnfreezeOnMoveCheckBox.IsChecked == true;
+        DefaultSettings.Save();
+    }
+
+    private void AutoGrabModeRadio_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+
+        GrabFrameAutoGrabMode mode = GrabFrameAutoGrabMode.GrabButton;
+        if (TimerAutoGrabRadio.IsChecked == true) mode = GrabFrameAutoGrabMode.Timer;
+        else if (ImageChangedAutoGrabRadio.IsChecked == true) mode = GrabFrameAutoGrabMode.ImageChanged;
+        else if (TextChangedAutoGrabRadio.IsChecked == true) mode = GrabFrameAutoGrabMode.TextChanged;
+        else if (NewTextAutoGrabRadio.IsChecked == true) mode = GrabFrameAutoGrabMode.NewText;
+
+        DefaultSettings.GrabFrameAutoGrabMode = mode.ToString();
+        DefaultSettings.Save();
+        AutoGrabSecondsPanel.IsEnabled = mode == GrabFrameAutoGrabMode.Timer;
+    }
+
+    private void AutoGrabSecondsBox_ValueChanged(object sender, Wpf.Ui.Controls.NumberBoxValueChangedEventArgs args)
+    {
+        if (!_loaded || args.NewValue is not double value)
+            return;
+
+        DefaultSettings.GrabFrameAutoGrabSeconds = GrabFrame.ClampAutoGrabSeconds((int)Math.Round(value));
         DefaultSettings.Save();
     }
 

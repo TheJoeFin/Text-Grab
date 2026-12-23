@@ -28,6 +28,12 @@ public sealed partial class ImageChangeDetector : IDisposable
     private MagickImage? previousImage;
 
     /// <summary>
+    /// Whether the last capture checked differs from the baseline, settled or not. For callers that can't
+    /// wait for content that never holds still, such as video.
+    /// </summary>
+    public bool DiffersFromBaseline { get; private set; }
+
+    /// <summary>
     /// Compares the capture against the fixed baseline. Returns true only
     /// when the capture differs from the baseline AND matches the previous
     /// capture, so a transient state (an indicator flash, a half-rendered
@@ -37,6 +43,7 @@ public sealed partial class ImageChangeDetector : IDisposable
     /// </summary>
     public bool CheckForChangeAndUpdate(Bitmap capture)
     {
+        DiffersFromBaseline = false;
         using Bitmap thumbnail = CreateThumbnail(capture);
 
         if (imageFactory.Create(thumbnail) is not MagickImage currentImage)
@@ -50,14 +57,14 @@ public sealed partial class ImageChangeDetector : IDisposable
             return false;
         }
 
-        bool differsFromBaseline = baselineImage.Compare(currentImage).NormalizedMeanError > ChangeThreshold;
+        DiffersFromBaseline = baselineImage.Compare(currentImage).NormalizedMeanError > ChangeThreshold;
         bool isStable = previousImage is not null
             && previousImage.Compare(currentImage).NormalizedMeanError <= ChangeThreshold;
 
         previousImage?.Dispose();
         previousImage = currentImage;
 
-        return differsFromBaseline && isStable;
+        return DiffersFromBaseline && isStable;
     }
 
     /// <summary>
@@ -93,6 +100,7 @@ public sealed partial class ImageChangeDetector : IDisposable
     /// </summary>
     public void Reset()
     {
+        DiffersFromBaseline = false;
         baselineImage?.Dispose();
         baselineImage = null;
         previousImage?.Dispose();

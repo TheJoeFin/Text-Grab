@@ -33,6 +33,8 @@ internal class ChangedImage : Operation, IUndoRedoOperation
 
     public UndoRedoOperation GetUndoRedoOperation() => UndoRedoOperation.ChangedImage;
 
+    public IEnumerable<WordBorder> GetWordBorders() => PreviousWordBorders;
+
     public void Undo()
     {
         DestinationImage.Source = OldImage;

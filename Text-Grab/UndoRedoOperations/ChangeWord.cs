@@ -1,33 +1,39 @@
-﻿using Text_Grab.Controls;
+using System.Collections.Generic;
+using Text_Grab.Controls;
 
 namespace Text_Grab.UndoRedoOperations;
 
+/// <summary>
+/// A change to a word box's text. Keeps the text as displayed, line breaks included: the box's
+/// <see cref="WordBorder.Word"/> follows from it, but not the other way around.
+/// </summary>
 internal class ChangeWord : Operation, IUndoRedoOperation
 {
     public ChangeWord(uint transactionId, WordBorder wordBorder,
-        string oldWord, string newWord) : base(transactionId)
+        string oldDisplayText, string newDisplayText) : base(transactionId)
     {
         WordBorder = wordBorder;
-        OldWord = oldWord;
-        NewWord = newWord;
-
+        OldDisplayText = oldDisplayText;
+        NewDisplayText = newDisplayText;
     }
 
-    private WordBorder WordBorder;
+    private readonly WordBorder WordBorder;
 
-    private string OldWord;
+    private readonly string OldDisplayText;
 
-    private string NewWord;
+    private readonly string NewDisplayText;
 
-    public UndoRedoOperation GetUndoRedoOperation() => UndoRedoOperation.AddWordBorder;
+    public UndoRedoOperation GetUndoRedoOperation() => UndoRedoOperation.ChangeWord;
+
+    public IEnumerable<WordBorder> GetWordBorders() => [WordBorder];
 
     public void Undo()
     {
-        WordBorder.Word = OldWord;
+        WordBorder.DisplayText = OldDisplayText;
     }
 
     public void Redo()
     {
-        WordBorder.Word = NewWord;
+        WordBorder.DisplayText = NewDisplayText;
     }
 }

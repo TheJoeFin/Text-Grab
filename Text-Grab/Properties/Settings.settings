@@ -383,6 +383,21 @@
     <Setting Name="GrabFrameIgnoreRepeatedHeadersFooters" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">True</Value>
     </Setting>
+    <Setting Name="GrabFrameEnlargeSmallGrabs" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">True</Value>
+    </Setting>
+    <Setting Name="GrabFrameFreezeBehavior" Type="System.String" Scope="User">
+      <Value Profile="(Default)">FocusLost</Value>
+    </Setting>
+    <Setting Name="GrabFrameUnfreezeOnMove" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">False</Value>
+    </Setting>
+    <Setting Name="GrabFrameAutoGrabMode" Type="System.String" Scope="User">
+      <Value Profile="(Default)">GrabButton</Value>
+    </Setting>
+    <Setting Name="GrabFrameAutoGrabSeconds" Type="System.Int32" Scope="User">
+      <Value Profile="(Default)">5</Value>
+    </Setting>
     <Setting Name="EtwPaneLayout" Type="System.String" Scope="User">
       <Value Profile="(Default)" />
     </Setting>

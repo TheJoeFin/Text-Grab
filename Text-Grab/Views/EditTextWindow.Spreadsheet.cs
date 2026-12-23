@@ -49,7 +49,118 @@ public partial class EditTextWindow
         }
     }
 
-    internal void EnterSpreadsheetMode() => SetEditorMode(EtwEditorMode.Spreadsheet);
+    /// <param name="isTextATable">The window's text is all one tab-separated table (a table grab), so it is
+    /// read as one even when it has a single column.</param>
+    internal void EnterSpreadsheetMode(bool isTextATable = false)
+    {
+        if (isTextATable)
+        {
+            tableDocument = EditTextTableDocument.CreateFromTabSeparatedText(Session.Text);
+            if (IsSpreadsheetMode)
+            {
+                ApplyPendingSpreadsheetAutoFit();
+                RebuildSpreadsheetTable();
+            }
+        }
+
+        SetEditorMode(EtwEditorMode.Spreadsheet);
+    }
+
+    /// <summary>
+    /// Reads the window's text into a table document. Text with one column looks like plain lines, so when it
+    /// came from a table (a grab waiting to be fitted, or a one-column table already shown) its quoted cells
+    /// are read as cells. Lines around it that are simply in quotes keep them.
+    /// </summary>
+    private EditTextTableDocument CreateSpreadsheetDocumentFromText(string text, EditTextTableDocument? previousDocument = null)
+    {
+        int minimumRowCount = previousDocument?.MinimumRowCount ?? EditTextTableDocument.DefaultMinimumRowCount;
+        int minimumColumnCount = previousDocument?.MinimumColumnCount ?? EditTextTableDocument.DefaultMinimumColumnCount;
+        EditTextTableDocument document = EditTextTableDocument.CreateFromText(text, minimumRowCount, minimumColumnCount);
+
+        bool mayBeOneColumnTable = isSpreadsheetAutoFitPending
+            || previousDocument is { Format: EtwStructuredTextFormat.Tsv, ColumnCount: <= 1 };
+        if (!mayBeOneColumnTable || document.Format != EtwStructuredTextFormat.PlainText)
+            return document;
+
+        return EditTextTableDocument.TryCreateFromTextWithQuotedCells(text, minimumRowCount, minimumColumnCount) ?? document;
+    }
+
+    /// <summary>
+    /// The widest a column grows when auto-fitted; longer text wraps within it instead.
+    /// </summary>
+    private const double SpreadsheetAutoFitMaximumColumnWidth = 400;
+
+    /// <summary>Room for the cell's own padding and the grid lines around measured text.</summary>
+    private const double SpreadsheetAutoFitCellPadding = 16;
+
+    private bool isSpreadsheetAutoFitPending;
+
+    /// <summary>
+    /// Asks the spreadsheet to size its columns to its content the next time it loads text from a
+    /// table grab, or when the window next switches to spreadsheet mode. Column widths the user
+    /// set by hand are kept.
+    /// </summary>
+    internal void RequestSpreadsheetAutoFit()
+    {
+        isSpreadsheetAutoFitPending = true;
+    }
+
+    /// <summary>
+    /// Applies a pending <see cref="RequestSpreadsheetAutoFit"/> to <see cref="tableDocument"/>. The
+    /// caller rebuilds the grid.
+    /// </summary>
+    private void ApplyPendingSpreadsheetAutoFit()
+    {
+        if (!isSpreadsheetAutoFitPending || tableDocument is null)
+            return;
+
+        isSpreadsheetAutoFitPending = false;
+        AutoFitSpreadsheetDocument(tableDocument, keepManualWidths: true);
+    }
+
+    private void AutoFitSpreadsheetColumnsMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (editorMode != EtwEditorMode.Spreadsheet)
+            return;
+
+        ApplySpreadsheetDocumentChange(
+            document => AutoFitSpreadsheetDocument(document, keepManualWidths: false),
+            Math.Max(0, GetSpreadsheetCurrentRowIndex() ?? 0),
+            Math.Max(0, GetSpreadsheetCurrentColumnIndex() ?? 0),
+            beginEdit: false);
+    }
+
+    /// <param name="keepManualWidths">Leave the widths the user set as they are; long cells there still wrap.</param>
+    private void AutoFitSpreadsheetDocument(EditTextTableDocument document, bool keepManualWidths)
+    {
+        HashSet<int> columnsToKeep = keepManualWidths
+            ? document.GetManuallySizedColumns(SpreadsheetDefaultColumnWidth)
+            : [];
+
+        Typeface typeface = new(
+            SpreadsheetDataGrid.FontFamily,
+            SpreadsheetDataGrid.FontStyle,
+            SpreadsheetDataGrid.FontWeight,
+            SpreadsheetDataGrid.FontStretch);
+        double fontSize = SpreadsheetDataGrid.FontSize;
+        double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+
+        double MeasureTextWidth(string text) => new FormattedText(
+            text,
+            CultureInfo.CurrentUICulture,
+            System.Windows.FlowDirection.LeftToRight,
+            typeface,
+            fontSize,
+            Brushes.Black,
+            pixelsPerDip).WidthIncludingTrailingWhitespace;
+
+        _ = document.AutoFitColumns(
+            MeasureTextWidth,
+            SpreadsheetDefaultColumnWidth,
+            SpreadsheetAutoFitMaximumColumnWidth,
+            SpreadsheetAutoFitCellPadding,
+            columnsToKeep);
+    }
 
     /// <summary>
     /// Pastes the clipboard into the spreadsheet editor, parsing HTML tables
@@ -392,7 +503,7 @@ public partial class EditTextWindow
             return;
         }
 
-        tableDocument = EditTextTableDocument.CreateFromText(Session.Text);
+        tableDocument = CreateSpreadsheetDocumentFromText(Session.Text);
     }
 
     private void FocusSpreadsheetCell(int rowIndex, int columnIndex, bool beginEdit = true)
@@ -594,14 +705,12 @@ public partial class EditTextWindow
     private void RefreshSpreadsheetFromText(string text)
     {
         EditTextTableDocument? existingDocument = tableDocument;
-        tableDocument = EditTextTableDocument.CreateFromText(
-            text,
-            existingDocument?.MinimumRowCount ?? EditTextTableDocument.DefaultMinimumRowCount,
-            existingDocument?.MinimumColumnCount ?? EditTextTableDocument.DefaultMinimumColumnCount);
+        tableDocument = CreateSpreadsheetDocumentFromText(text, existingDocument);
 
         if (existingDocument is not null)
             tableDocument.ApplyViewMetricsFrom(existingDocument);
 
+        ApplyPendingSpreadsheetAutoFit();
         RebuildSpreadsheetTable();
         UpdateLineAndColumnText();
     }
@@ -904,31 +1013,7 @@ public partial class EditTextWindow
         EditTextTableDocument document,
         List<string[]> gridRows,
         int startRow,
-        int startCol)
-    {
-        int maxGridCols = gridRows.Max(row => row.Length);
-
-        // Expand the document to fit the incoming data if necessary
-        int requiredRows = startRow + gridRows.Count;
-        int requiredCols = startCol + maxGridCols;
-        document.RowCount = Math.Max(document.RowCount, requiredRows);
-        document.ColumnCount = Math.Max(document.ColumnCount, requiredCols);
-        document.MinimumRowCount = Math.Max(document.MinimumRowCount, requiredRows);
-        document.MinimumColumnCount = Math.Max(document.MinimumColumnCount, requiredCols);
-        document.EnsureMinimumSize();
-
-        // Write values into the target cells
-        for (int r = 0; r < gridRows.Count; r++)
-        {
-            int targetRow = startRow + r;
-            for (int c = 0; c < gridRows[r].Length; c++)
-            {
-                int targetCol = startCol + c;
-                if (targetRow < document.Rows.Count && targetCol < document.Rows[targetRow].Count)
-                    document.Rows[targetRow][targetCol] = gridRows[r][c];
-            }
-        }
-    }
+        int startCol) => document.WriteGrid(gridRows, startRow, startCol);
 
     internal static void WriteAggregateResultIntoSpreadsheetDocument(
         EditTextTableDocument document,
@@ -950,12 +1035,15 @@ public partial class EditTextWindow
     /// cell; a real multi-cell table is appended as new rows at the bottom instead, landing
     /// column-aware. Returns true when it handled the insert itself.
     /// </summary>
-    internal bool TryInsertGrabbedTextIntoSpreadsheet(string grabbedText)
+    /// <param name="isTable">The text is a table grab: read its quoted cells, size the columns to it
+    /// (keeping widths the user set) and wrap long cells so all of their text shows. Quotes in any
+    /// other text are kept as they are.</param>
+    internal bool TryInsertGrabbedTextIntoSpreadsheet(string grabbedText, bool isTable = false)
     {
         if (editorMode != EtwEditorMode.Spreadsheet)
             return false;
 
-        List<string[]> parsedRows = EditTextTableDocument.ParseTabSeparatedRows(grabbedText);
+        List<string[]> parsedRows = EditTextTableDocument.ParseTabSeparatedRows(grabbedText, readQuotedFields: isTable);
         if (parsedRows.Count == 0)
             return false;
 
@@ -964,16 +1052,102 @@ public partial class EditTextWindow
             int targetRow = Math.Max(0, GetSpreadsheetCurrentRowIndex() ?? 0);
             int targetColumn = Math.Max(0, GetSpreadsheetCurrentColumnIndex() ?? 0);
 
-            ApplySpreadsheetDocumentChange(document =>
-                WriteGridIntoSpreadsheetDocument(document, parsedRows, targetRow, targetColumn));
+            InsertRows(_ => targetRow, targetColumn);
+            return true;
+        }
 
+        InsertRows(document => document.GetFirstFullyEmptyRowIndex(), 0);
+        return true;
+
+        void InsertRows(Func<EditTextTableDocument, int> getStartRow, int startColumn) =>
+            ApplySpreadsheetDocumentChange(document =>
+            {
+                document.WriteGrid(parsedRows, getStartRow(document), startColumn);
+                if (isTable)
+                    AutoFitSpreadsheetDocument(document, keepManualWidths: true);
+            });
+    }
+
+    /// <summary>
+    /// Whether text can be added to the end while the user works in this window. The spreadsheet and the
+    /// Markdown editor are rebuilt when the text changes, which would lose the place being edited.
+    /// </summary>
+    internal bool CanAppendWhileEditing => editorMode is EtwEditorMode.Text or EtwEditorMode.Code;
+
+    /// <summary>
+    /// Adds text as new rows under everything in the spreadsheet, whatever cell is selected, and keeps that
+    /// cell current. Returns false outside spreadsheet mode.
+    /// </summary>
+    /// <param name="isTable">See <see cref="TryInsertGrabbedTextIntoSpreadsheet"/>.</param>
+    internal bool TryAppendRowsToSpreadsheet(string text, bool isTable = false)
+    {
+        if (editorMode != EtwEditorMode.Spreadsheet)
+            return false;
+
+        List<string[]> rows = EditTextTableDocument.ParseTabSeparatedRows(text, readQuotedFields: isTable);
+        if (rows.Count == 0)
+            return true;
+
+        int? currentRow = GetSpreadsheetCurrentRowIndex();
+        int? currentColumn = GetSpreadsheetCurrentColumnIndex();
+
+        ApplySpreadsheetDocumentChange(document =>
+        {
+            document.WriteGrid(rows, document.GetFirstFullyEmptyRowIndex(), 0);
+            if (isTable)
+                AutoFitSpreadsheetDocument(document, keepManualWidths: true);
+        });
+
+        if (currentRow is int row
+            && currentColumn is int column
+            && row < SpreadsheetDataGrid.Items.Count
+            && column < SpreadsheetDataGrid.Columns.Count)
+            SpreadsheetDataGrid.CurrentCell = new DataGridCellInfo(SpreadsheetDataGrid.Items[row], SpreadsheetDataGrid.Columns[column]);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Shows the text of a Grab Frame linked to this window in the spreadsheet, in place of what
+    /// <paramref name="block"/> showed before. Returns false outside spreadsheet mode.
+    /// </summary>
+    /// <param name="previousText">What the frame last mirrored into the window's text, if it did so
+    /// before the window switched to its spreadsheet: those rows are the ones to replace.</param>
+    internal bool UpdateLiveGrabInSpreadsheet(SpreadsheetLiveBlock block, string text, string? previousText, bool isTable)
+    {
+        if (editorMode != EtwEditorMode.Spreadsheet)
+            return false;
+
+        if (block.IsShowing(text))
+            return true;
+
+        if (string.IsNullOrEmpty(text) && !block.HasLiveRows && string.IsNullOrEmpty(previousText))
+        {
+            // The frame was emptied after a grab: the same text coming back is a new one.
+            block.Reset();
             return true;
         }
 
         ApplySpreadsheetDocumentChange(document =>
-            WriteGridIntoSpreadsheetDocument(document, parsedRows, document.GetFirstFullyEmptyRowIndex(), 0));
+        {
+            if (!string.IsNullOrEmpty(previousText) && !block.HasLiveRows)
+                block.TryAdopt(document, previousText);
+
+            block.Write(document, text, isTable);
+            if (isTable)
+                AutoFitSpreadsheetDocument(document, keepManualWidths: true);
+        });
 
         return true;
+    }
+
+    /// <summary>Takes the rows <paramref name="block"/> is showing back out of the spreadsheet.</summary>
+    internal void RemoveLiveGrabFromSpreadsheet(SpreadsheetLiveBlock block)
+    {
+        if (editorMode == EtwEditorMode.Spreadsheet && block.HasLiveRows)
+            ApplySpreadsheetDocumentChange(document => block.Clear(document));
+
+        block.Reset();
     }
 
     internal static string BuildSpreadsheetSelectionText(
@@ -993,6 +1167,10 @@ public partial class EditTextWindow
         if (validCoordinates.Count == 0)
             return string.Empty;
 
+        // One cell copies as its plain text. Across several cells, a cell holding a line break or
+        // a tab is quoted, as spreadsheets do, so it pastes back as one cell.
+        bool quoteMultiLineCells = validCoordinates.Count > 1;
+
         return string.Join(
             Environment.NewLine,
             validCoordinates
@@ -1001,7 +1179,8 @@ public partial class EditTextWindow
                 .Select(group => string.Join(
                     "\t",
                     group.OrderBy(cell => cell.ColumnIndex)
-                        .Select(cell => dataTable.Rows[cell.RowIndex][cell.ColumnIndex]?.ToString() ?? string.Empty))));
+                        .Select(cell => dataTable.Rows[cell.RowIndex][cell.ColumnIndex]?.ToString() ?? string.Empty)
+                        .Select(value => quoteMultiLineCells ? TableTextBuilder.QuoteCellIfNeeded(value) : value))));
     }
 
     internal static string BuildSpreadsheetSelectionHtml(

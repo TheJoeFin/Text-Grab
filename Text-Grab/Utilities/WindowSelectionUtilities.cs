@@ -15,6 +15,7 @@ public static class WindowSelectionUtilities
     private const int DwmwaExtendedFrameBounds = 9;
     private const int DwmwaCloaked = 14;
     private const int GwlExStyle = -20;
+    private const int WsExTransparent = 0x00000020;
     private const int WsExToolWindow = 0x00000080;
     private const int WsExNoActivate = 0x08000000;
 
@@ -39,6 +40,60 @@ public static class WindowSelectionUtilities
     public static WindowSelectionCandidate? FindWindowAtPoint(IEnumerable<WindowSelectionCandidate> candidates, Point screenPoint)
     {
         return candidates.FirstOrDefault(candidate => candidate.Contains(screenPoint));
+    }
+
+    /// <summary>
+    /// Whether any of a window shows within <paramref name="region"/> (physical pixels), taking into account the
+    /// windows on top of it. <paramref name="excludedHandle"/> is a see-through window that hides nothing.
+    /// </summary>
+    internal static bool IsWindowVisibleInRegion(IntPtr windowHandle, Rect region, IntPtr excludedHandle)
+    {
+        if (windowHandle == IntPtr.Zero || !OSInterop.IsWindowVisible(windowHandle) || OSInterop.IsIconic(windowHandle))
+            return false;
+
+        Rect visibleArea = Rect.Intersect(GetWindowBounds(windowHandle), region);
+        if (visibleArea.IsEmpty || visibleArea.Width < 1 || visibleArea.Height < 1)
+            return false;
+
+        List<Rect> windowsOnTop = [];
+
+        // Windows are enumerated from the top down.
+        _ = OSInterop.EnumWindows((otherHandle, _) =>
+        {
+            if (otherHandle == windowHandle)
+                return false;
+
+            if (otherHandle != excludedHandle
+                && OSInterop.IsWindowVisible(otherHandle)
+                && !OSInterop.IsIconic(otherHandle)
+                && !IsCloaked(otherHandle)
+                && (OSInterop.GetWindowLong(otherHandle, GwlExStyle) & (WsExTransparent | WsExToolWindow | WsExNoActivate)) == 0)
+                windowsOnTop.Add(GetWindowBounds(otherHandle));
+
+            return true;
+        }, IntPtr.Zero);
+
+        return IsAnyPartUncovered(visibleArea, windowsOnTop);
+    }
+
+    /// <summary>Checks a grid of points, so a sliver narrower than the grid can go unnoticed.</summary>
+    internal static bool IsAnyPartUncovered(Rect area, IReadOnlyCollection<Rect> coveringAreas)
+    {
+        const int steps = 10;
+        for (int row = 0; row < steps; row++)
+        {
+            for (int column = 0; column < steps; column++)
+            {
+                Point point = new(
+                    area.Left + (area.Width * (column + 0.5) / steps),
+                    area.Top + (area.Height * (row + 0.5) / steps));
+
+                if (!coveringAreas.Any(covering => covering.Contains(point)))
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     internal static bool IsValidWindowBounds(Rect bounds)

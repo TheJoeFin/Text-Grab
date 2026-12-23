@@ -104,6 +104,88 @@ public class ResultTableManualSeparatorTests
         Assert.Equal("Name\tAge", text.ToString());
     }
 
+    [WpfFact]
+    public void AnalyzeAsTable_SuppressedColumnSeparatorJoinsColumns()
+    {
+        List<WordBorderInfo> automaticInfos =
+        [
+            CreateWord("Name", left: 10, top: 10, width: 40, height: 10),
+            CreateWord("Age", left: 200, top: 10, width: 30, height: 10)
+        ];
+
+        ResultTable automaticTable = new();
+        automaticTable.AnalyzeAsTable(automaticInfos, new Rectangle(0, 0, 400, 200));
+        double automaticSeparator = Assert.Single(automaticTable.ColumnLines);
+
+        List<WordBorderInfo> suppressedInfos =
+        [
+            CreateWord("Name", left: 10, top: 10, width: 40, height: 10),
+            CreateWord("Age", left: 200, top: 10, width: 30, height: 10)
+        ];
+
+        ResultTable suppressedTable = new();
+        suppressedTable.AnalyzeAsTable(
+            suppressedInfos,
+            new Rectangle(0, 0, 400, 200),
+            manualRowSeparators: null,
+            manualColumnSeparators: null,
+            suppressedRowSeparators: null,
+            suppressedColumnSeparators: [automaticSeparator + 1]);
+
+        StringBuilder text = new();
+        ResultTable.GetTextFromTabledWordBorders(text, suppressedInfos, true);
+
+        Assert.Empty(suppressedTable.ColumnLines);
+        Assert.Equal("Name Age", text.ToString());
+    }
+
+    [WpfFact]
+    public void GetTextFromTabledWordBorders_QuotesMergedCellWithLineBreak()
+    {
+        List<WordBorderInfo> infos =
+        [
+            CreateWord("Name", left: 10, top: 10, width: 40, height: 10),
+            CreateWord($"First line{Environment.NewLine}Second line", left: 200, top: 10, width: 60, height: 20)
+        ];
+
+        ResultTable table = new();
+        table.AnalyzeAsTable(infos, new Rectangle(0, 0, 400, 200));
+
+        StringBuilder text = new();
+        ResultTable.GetTextFromTabledWordBorders(text, infos, true);
+
+        Assert.Equal($"Name\t\"First line{Environment.NewLine}Second line\"", text.ToString());
+    }
+
+    [WpfFact]
+    public void GetCellsFromTabledWordBorders_KeysRowsByIdAndPutsEachWordInItsColumn()
+    {
+        List<WordBorderInfo> infos =
+        [
+            CreateCell("Name", row: 0, column: 0),
+            CreateCell("Age", row: 0, column: 1),
+            CreateCell("City", row: 0, column: 2),
+            CreateCell("Ann", row: 2, column: 0),
+            CreateCell("Oslo", row: 2, column: 2),
+            CreateCell($"Two{Environment.NewLine}lines", row: 3, column: 1),
+        ];
+
+        SortedDictionary<int, List<string>> rows = ResultTable.GetCellsFromTabledWordBorders(infos);
+
+        Assert.Equal([0, 2, 3], rows.Keys);
+        Assert.Equal(["Name", "Age", "City"], rows[0]);
+        Assert.Equal(["Ann", "", "Oslo"], rows[2]);
+        Assert.Equal(["", $"Two{Environment.NewLine}lines"], rows[3]);
+    }
+
+    private static WordBorderInfo CreateCell(string word, int row, int column) => new()
+    {
+        Word = word,
+        BorderRect = new RectangleF(column * 100, row * 20, 40, 10),
+        ResultRowID = row,
+        ResultColumnID = column,
+    };
+
     private static WordBorderInfo CreateWord(string word, double left, double top, double width, double height)
     {
         return new WordBorderInfo
