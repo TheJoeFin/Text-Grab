@@ -1,5 +1,4 @@
-﻿using Dapplo.Windows.User32;
-using Fasetto.Word;
+﻿using Fasetto.Word;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -18,6 +17,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
 using System.Windows.Threading;
@@ -64,11 +64,21 @@ public partial class GrabFrame : Window
     /// </summary>
     private System.Drawing.RectangleF? tableBoundsOverride;
     private System.Drawing.RectangleF tableBoundsLiveRect;
+    private System.Drawing.RectangleF tableBoundsDragStartRect;
     private Border? tableBoundsOutlineVisual;
     private Thumb[]? tableBoundsHandleVisuals;
     private Point clickedPoint;
     private ILanguage? currentLanguage;
     private TextBox? destinationTextBox;
+
+    /// <summary>The rows this frame is showing live in the linked window's spreadsheet.</summary>
+    private readonly SpreadsheetLiveBlock liveSpreadsheetBlock = new();
+
+    /// <summary>
+    /// The text this frame last mirrored into the linked window's text box and hasn't committed, so
+    /// those rows can be found if the window switches to its spreadsheet.
+    /// </summary>
+    private string? mirroredDestinationText;
     private ImageSource? frameContentImageSource;
     private HistoryInfo? historyItem;
     private readonly GrabTemplate? _editingTemplate;
@@ -272,6 +282,7 @@ public partial class GrabFrame : Window
 
         ShouldSaveOnClose = true;
         frameContentImageSource = frozenImage;
+        screenCaptureImage = frozenImage;
         hasLoadedImageSource = true;
         isStaticImageSource = true;
         frozenUiAutomationSnapshot = uiAutomationSnapshot;
@@ -389,7 +400,7 @@ public partial class GrabFrame : Window
 
     private async Task LoadContentFromHistory(HistoryInfo history)
     {
-        CancelTablePlacement(clearManualSeparators: true);
+        ForgetEditsOfPreviousContent();
         FrameText = history.TextContent;
         currentLanguage = history.OcrLanguage;
         SyncLanguageComboBoxSelection(currentLanguage);
@@ -426,19 +437,18 @@ public partial class GrabFrame : Window
 
         if (history.PositionRect != System.Drawing.RectangleF.Empty)
         {
-            Left = history.PositionRect.Left;
-            Top = history.PositionRect.Top;
-
             if (history.SourceMode == TextGrabMode.Fullscreen)
             {
-                Size nonContentSize = GetGrabFrameNonContentSize();
-                Width = history.PositionRect.Width + nonContentSize.Width;
-                Height = history.PositionRect.Height + nonContentSize.Height;
+                // A fullscreen grab saved the region it captured, not the bounds of a frame.
+                PlaceOverCapture(history.PositionRect.AsRect().GetScaledUpByDpi(VisualTreeHelper.GetDpi(this)));
             }
             else
             {
+                Left = history.PositionRect.Left;
+                Top = history.PositionRect.Top;
                 Width = history.PositionRect.Width;
                 Height = history.PositionRect.Height;
+                ScreenPlacement.EnsureOnScreen(this);
             }
         }
 
@@ -544,6 +554,9 @@ public partial class GrabFrame : Window
 
             if (info.DisplayLineHeight > 0)
                 info.DisplayLineHeight *= scaleY;
+
+            if (info.DisplayFontSize > 0)
+                info.DisplayFontSize *= scaleY;
         }
 
         if (history.ManualTableRowSeparators is not null)
@@ -662,16 +675,20 @@ public partial class GrabFrame : Window
 
     private void FrameMessageTimer_Tick(object? sender, EventArgs e)
     {
-        frameMessageTimer.Stop();
         HideFrameMessage();
     }
 
+    private void FrameMessageCloseButton_Click(object sender, RoutedEventArgs e) => HideFrameMessage();
+
     private void HideFrameMessage()
     {
+        frameMessageTimer.Stop();
+        FrameMessageCountdownRing.BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty, null);
         FrameMessageBorder.Visibility = Visibility.Collapsed;
         FrameMessageTextBlock.Text = string.Empty;
     }
 
+    /// <summary>Shows a message for a few seconds in the status strip joined to the toolbar.</summary>
     private void ShowFrameMessage(string message)
     {
         if (string.IsNullOrWhiteSpace(message))
@@ -681,6 +698,11 @@ public partial class GrabFrame : Window
         FrameMessageBorder.Visibility = Visibility.Visible;
         frameMessageTimer.Stop();
         frameMessageTimer.Start();
+
+        // Slides the ring's one dash, once around long, off the circle.
+        DoubleAnimation countdown = new(0, FrameMessageCountdownRing.StrokeDashArray[0], frameMessageTimer.Interval);
+        Timeline.SetDesiredFrameRate(countdown, 30);
+        FrameMessageCountdownRing.BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty, countdown);
     }
 
     private void AddTableColumnMenuItem_Click(object sender, RoutedEventArgs e)
@@ -732,6 +754,16 @@ public partial class GrabFrame : Window
         CancelTablePlacement();
     }
 
+    /// <summary>
+    /// For new content (an image, a PDF page, a paste, a history item): drops the table dividers
+    /// placed or removed and the undo history, which belong to what was shown before.
+    /// </summary>
+    private void ForgetEditsOfPreviousContent(bool keepTableBounds = false)
+    {
+        CancelTablePlacement(clearManualSeparators: true, keepTableBounds);
+        UndoRedo.Reset();
+    }
+
     private void ClearTablePlacementPreview()
     {
         TablePlacementOverlayCanvas.Children.Clear();
@@ -776,24 +808,24 @@ public partial class GrabFrame : Window
     {
         UpdateTablePlacementPreview(pointerPosition);
 
-        if (!tableEditState.TryCommitPreview())
+        bool isPlaced = RecordTableEdit(() =>
+        {
+            if (!tableEditState.TryCommitPreview())
+                return false;
+
+            // A manually placed divider is a real edit worth protecting: freeze the frame so
+            // the reDrawTimer/content-change watcher stop resetting it out from under the user.
+            FreezeFrameForWordEditing();
+            return true;
+        });
+
+        if (!isPlaced)
         {
             ShowFrameMessage("Move farther from the table edge or another divider.");
             return true;
         }
 
-        // A manually placed divider is a real edit worth protecting: freeze the frame so
-        // the reDrawTimer/content-change watcher stop resetting it out from under the user.
-        FreezeFrameForWordEditing();
-        hasUnsavedWordEdits = true;
-
-        string placementLabel = tableEditState.PlacementMode == GrabFrameTablePlacementMode.AddRow
-            ? "row"
-            : "column";
-
-        UpdateFrameText();
         UpdateTablePlacementPreview(pointerPosition);
-        ShowFrameMessage($"Added {placementLabel} divider.");
         return true;
     }
 
@@ -818,12 +850,29 @@ public partial class GrabFrame : Window
         bool canEditTable = TableToggleButton.IsChecked is true && wordBorders.Count > 0;
 
         EditTableMenuItem.IsEnabled = canEditTable;
+        CopyTableMenuItem.IsEnabled = canEditTable;
+        TableToggleCopyTableMenuItem.IsEnabled = canEditTable;
         AddTableRowMenuItem.IsEnabled = canEditTable;
         AddTableColumnMenuItem.IsEnabled = canEditTable;
         CancelTablePlacementMenuItem.IsEnabled = tableEditState.IsPlacementActive;
         TableToggleAddRowMenuItem.IsEnabled = canEditTable;
         TableToggleAddColumnMenuItem.IsEnabled = canEditTable;
         TableToggleCancelPlacementMenuItem.IsEnabled = tableEditState.IsPlacementActive;
+
+        bool canResetDividers = canEditTable && HasTableGridEdits;
+        ResetTableDividersMenuItem.IsEnabled = canResetDividers;
+        TableToggleResetDividersMenuItem.IsEnabled = canResetDividers;
+        MergeWordsIntoCellsMenuItem.IsEnabled = canEditTable;
+        TableToggleMergeWordsIntoCellsMenuItem.IsEnabled = canEditTable;
+
+        // Where the grid comes from only matters for a PDF page with its own text.
+        bool isPdfTextPage = _currentPdfPageContent?.HasNativeText is true;
+        TableGridSourceMenuItem.IsEnabled = isPdfTextPage;
+        SkipEmptyTableRowsMenuItem.IsEnabled = isPdfTextPage;
+        TableGridAutoMenuItem.IsChecked = tableDetectionMode == TableGridDetectionMode.Auto;
+        TableGridRulingLinesMenuItem.IsChecked = tableDetectionMode == TableGridDetectionMode.RulingLines;
+        TableGridTextAlignmentMenuItem.IsChecked = tableDetectionMode == TableGridDetectionMode.TextAlignment;
+        SkipEmptyTableRowsMenuItem.IsChecked = skipEmptyTableRows;
 
         TablePlacementBanner.Visibility = tableEditState.IsPlacementActive ? Visibility.Visible : Visibility.Collapsed;
 
@@ -942,8 +991,8 @@ public partial class GrabFrame : Window
             return;
 
         // Every page in the range is re-rendered and re-read, including the current one, so
-        // any hand edits to the current page's words would be lost.
-        if (!await ConfirmDiscardWordEditsAsync())
+        // any hand edits to the current page's words and table dividers would be lost.
+        if (!await ConfirmDiscardWordEditsAsync(discardsTableAdjustments: true))
             return;
 
         GrabPageRangeDialog dialog = new(_currentPdfPageIndex, _loadedPdfDocument.PageCount, TableToggleButton.IsChecked is true)
@@ -976,7 +1025,7 @@ public partial class GrabFrame : Window
             return;
 
         isGrabbingMultiplePages = true;
-        StringBuilder combinedText = new();
+        List<string> pageTexts = [];
         Dictionary<int, (IOcrLinesWords Result, double Scale)> ocrResultsByPage = [];
 
         try
@@ -1009,17 +1058,19 @@ public partial class GrabFrame : Window
                     return;
 
                 if (ignoredElementsPerPage is not null)
-                    RemoveIgnoredPageTextElements(ignoredElementsPerPage[position]);
+                {
+                    HashSet<int> ignoredElements = ignoredElementsPerPage[position];
+
+                    // A table's header row repeats at the top of every page: keep the first page's
+                    // copy so the sheet still has its column headings.
+                    if (position == 0)
+                        ignoredElements = ExceptPdfTableCells(ignoredElements);
+
+                    RemoveIgnoredPageTextElements(ignoredElements);
+                }
 
                 UpdateFrameText();
-                string pageText = await ResolveGrabOutputTextAsync();
-                if (string.IsNullOrWhiteSpace(pageText))
-                    continue;
-
-                if (combinedText.Length > 0 && insertBlankLineBetweenPages)
-                    combinedText.AppendLine();
-
-                combinedText.AppendLine(pageText.TrimEnd());
+                pageTexts.Add(await ResolveGrabOutputTextAsync());
             }
         }
         finally
@@ -1029,7 +1080,9 @@ public partial class GrabFrame : Window
 
         HideFrameMessage();
 
-        string outputText = combinedText.ToString().TrimEnd();
+        // A Grab Template writes its own text, table mode or not.
+        bool arePagesTables = TableToggleButton.IsChecked is true && _activeGrabTemplate is null;
+        string outputText = TableTextBuilder.JoinPages(pageTexts, arePagesTables, insertBlankLineBetweenPages);
         if (string.IsNullOrWhiteSpace(outputText))
         {
             ShowFrameMessage("No text was found on the selected pages.");
@@ -1041,7 +1094,9 @@ public partial class GrabFrame : Window
         // table so the rows from every page line up as one sheet.
         EditTextWindow? resultWindow = WindowUtilities.OpenTextInNewEditTextWindow(
             outputText,
-            enterSpreadsheetMode: TableToggleButton.IsChecked is true);
+            enterSpreadsheetMode: TableToggleButton.IsChecked is true,
+            autoFitSpreadsheet: TableToggleButton.IsChecked is true,
+            isTextATable: arePagesTables);
 
         if (resultWindow is null)
             return;
@@ -1150,7 +1205,7 @@ public partial class GrabFrame : Window
             reDrawTimer.Stop();
             // Keep the dragged table boundary across pages: tables that repeat on every page
             // of a document sit in the same place, so the region should carry over.
-            CancelTablePlacement(clearManualSeparators: true, keepTableBounds: true);
+            ForgetEditsOfPreviousContent(keepTableBounds: true);
             ResetGrabFrame();
             await Task.Delay(300, ct);
 
@@ -1272,6 +1327,8 @@ public partial class GrabFrame : Window
         set
         {
             destinationTextBox = value;
+            liveSpreadsheetBlock.Reset();
+            mirroredDestinationText = null;
             if (destinationTextBox is not null)
             {
                 EditTextToggleButton.IsChecked = true;
@@ -1283,7 +1340,10 @@ public partial class GrabFrame : Window
                     TableToggleButton.IsChecked = true;
             }
             else
+            {
                 EditTextToggleButton.IsChecked = false;
+                StopAutoGrab();
+            }
         }
     }
 
@@ -1358,15 +1418,9 @@ public partial class GrabFrame : Window
         }
 
         foreach (WordBorder wordBorder in wordBorders)
-        {
-            wordBorder.Left *= widthScale;
-            wordBorder.Top *= heightScale;
-            wordBorder.Width *= widthScale;
-            wordBorder.Height *= heightScale;
+            wordBorder.ScalePosition(widthScale, heightScale);
 
-            if (wordBorder.DisplayLineHeight > 0)
-                wordBorder.DisplayLineHeight *= heightScale;
-        }
+        UndoRedo.ScaleHistory(widthScale, heightScale, wordBorders);
 
         foreach (PdfTextLineOverlay pdfTextLine in pdfTextLineOverlays)
         {
@@ -1385,6 +1439,8 @@ public partial class GrabFrame : Window
         }
 
         tableEditState.ScaleSeparators(heightScale, widthScale);
+        tableOverlayScaleX *= widthScale;
+        tableOverlayScaleY *= heightScale;
 
         if (tableBoundsOverride is System.Drawing.RectangleF bounds)
         {
@@ -1420,75 +1476,6 @@ public partial class GrabFrame : Window
             UpdateFrameText();
         else
             UpdateTemplateRegionOverlay();
-    }
-
-    private Rect GetCurrentWorkAreaBounds()
-    {
-        Rect currentWindowRect = new(
-            Left,
-            Top,
-            ActualWidth > 1 ? ActualWidth : Width,
-            ActualHeight > 1 ? ActualHeight : Height);
-
-        Point windowCenter = new(
-            currentWindowRect.Left + (currentWindowRect.Width / 2.0),
-            currentWindowRect.Top + (currentWindowRect.Height / 2.0));
-
-        Rect? fallbackBounds = null;
-        double bestIntersectionArea = -1;
-
-        foreach (DisplayInfo display in DisplayInfo.AllDisplayInfos)
-        {
-            Rect scaledBounds = display.ScaledBounds();
-
-            fallbackBounds ??= scaledBounds;
-
-            if (scaledBounds.Contains(windowCenter))
-                return scaledBounds;
-
-            Rect intersection = Rect.Intersect(scaledBounds, currentWindowRect);
-            double intersectionArea = intersection.IsEmpty ? -1 : intersection.Width * intersection.Height;
-
-            if (intersectionArea > bestIntersectionArea)
-            {
-                bestIntersectionArea = intersectionArea;
-                fallbackBounds = scaledBounds;
-            }
-        }
-
-        return fallbackBounds ?? SystemParameters.WorkArea;
-    }
-
-    private void EnsureMinimumLoadedDocumentWindowSize()
-    {
-        if (!isLoadedVisualDocument)
-            return;
-
-        Rect currentWindowRect = new(
-            Left,
-            Top,
-            ActualWidth > 1 ? ActualWidth : Width,
-            ActualHeight > 1 ? ActualHeight : Height);
-
-        Rect targetWindowRect = GrabFrameViewScaleUtilities.GetMinimumWindowRect(
-            currentWindowRect,
-            new Size(
-                GrabFrameViewScaleUtilities.MinimumLoadedDocumentWindowWidth,
-                GrabFrameViewScaleUtilities.MinimumLoadedDocumentWindowHeight),
-            GetCurrentWorkAreaBounds());
-
-        if (Math.Abs(targetWindowRect.Width - currentWindowRect.Width) < 0.1
-            && Math.Abs(targetWindowRect.Height - currentWindowRect.Height) < 0.1
-            && Math.Abs(targetWindowRect.Left - currentWindowRect.Left) < 0.1
-            && Math.Abs(targetWindowRect.Top - currentWindowRect.Top) < 0.1)
-        {
-            return;
-        }
-
-        Left = targetWindowRect.Left;
-        Top = targetWindowRect.Top;
-        Width = targetWindowRect.Width;
-        Height = targetWindowRect.Height;
     }
 
     private void ClearLoadedVisualDocumentState()
@@ -1692,6 +1679,7 @@ public partial class GrabFrame : Window
         PreviewMouseWheel += HandlePreviewMouseWheel;
         PreviewKeyDown += Window_PreviewKeyDown;
         PreviewKeyUp += Window_PreviewKeyUp;
+        AttachGestureInput();
 
         RoutedCommand escapeCmd = new();
         _ = escapeCmd.InputGestures.Add(new KeyGesture(Key.Escape));
@@ -1742,6 +1730,7 @@ public partial class GrabFrame : Window
         PreviewMouseWheel -= HandlePreviewMouseWheel;
         PreviewKeyDown -= Window_PreviewKeyDown;
         PreviewKeyUp -= Window_PreviewKeyUp;
+        DetachGestureInput();
 
         reDrawTimer.Stop();
         reDrawTimer.Tick -= ReDrawTimer_Tick;
@@ -1839,95 +1828,49 @@ public partial class GrabFrame : Window
         if (!IsFreezeMode)
             FreezeGrabFrame();
 
-        List<WordBorder> selectedWordBorders = [.. wordBorders.Where(w => w.IsSelected).OrderBy(o => o.Left)];
+        List<WordBorder> selectedWordBorders = [.. wordBorders.Where(w => w.IsSelected)];
 
         if (selectedWordBorders.Count < 2)
             return;
 
-        Windows.Foundation.Rect bounds = new()
-        {
-            X = selectedWordBorders.Select(w => w.Left).Min(),
-            Y = selectedWordBorders.Select(w => w.Top).Min(),
-            Width = selectedWordBorders.Select(w => w.Right).Max() - selectedWordBorders.Select(w => w.Left).Min(),
-            Height = selectedWordBorders.Select(w => w.Bottom).Max() - selectedWordBorders.Select(w => w.Top).Min()
-        };
+        isSpaceJoining = CurrentLanguage.IsSpaceJoining();
 
         UndoRedo.StartTransaction();
-
-        List<WordBorder> deletedWordBorders = DeleteSelectedWordBorders();
-        UndoRedo.InsertUndoRedoOperation(UndoRedoOperation.RemoveWordBorder,
-            new GrabFrameOperationArgs()
-            {
-                RemovingWordBorders = deletedWordBorders,
-                WordBorders = wordBorders,
-                GrabFrameCanvas = RectanglesCanvas
-            });
-
-
-        DpiScale dpi = VisualTreeHelper.GetDpi(this);
-        // Build merged content via model-only ResultTable
-        List<WordBorderInfo> selInfos = [.. selectedWordBorders.Select(wb => WordBorderInfoFactory.Create(wb))];
-        ResultTable tmp = new();
-        tmp.AnalyzeAsTable(selInfos, new System.Drawing.Rectangle(0, 0, (int)ActualWidth, (int)ActualHeight));
-        StringBuilder sb = new();
-        ResultTable.GetTextFromTabledWordBorders(sb, selInfos, CurrentLanguage.IsSpaceJoining());
-        string mergedContent = sb.ToString().Replace('\t', ' ');
-
-        SolidColorBrush backgroundBrush = new(Colors.Black);
-        System.Drawing.Bitmap? bmp = null;
-
-        if (frameContentImageSource is BitmapImage bmpImg)
-            bmp = ImageMethods.BitmapSourceToBitmap(bmpImg);
-
-        Windows.Foundation.Rect lineRect = new()
-        {
-            X = bounds.X * windowFrameImageScale,
-            Y = bounds.Y * windowFrameImageScale,
-            Width = bounds.Width * windowFrameImageScale,
-            Height = bounds.Height * windowFrameImageScale,
-        };
-
-        if (bmp is not null)
-            backgroundBrush = GetBackgroundBrushFromBitmap(ref dpi, windowFrameImageScale, bmp, ref lineRect);
-
-        WordBorder wordBorderBox = new()
-        {
-            Width = bounds.Width,
-            Height = bounds.Height,
-            Word = mergedContent,
-            OwnerGrabFrame = this,
-            Top = bounds.Top,
-            Left = bounds.Left,
-            MatchingBackground = backgroundBrush,
-        };
-
-        wordBorders.Add(wordBorderBox);
-        _ = RectanglesCanvas.Children.Add(wordBorderBox);
-
-        UndoRedo.InsertUndoRedoOperation(UndoRedoOperation.AddWordBorder,
-            new GrabFrameOperationArgs()
-            {
-                WordBorder = wordBorderBox,
-                WordBorders = wordBorders,
-                GrabFrameCanvas = RectanglesCanvas
-            });
+        _ = MergeWordBordersCore(selectedWordBorders);
         UndoRedo.EndTransaction();
-        // Get a Result Table of the selected borders
-
-        // Go from 0,0 from the top down, left to right adding to word Border
 
         reSearchTimer.Start();
     }
 
-    public void OnRedo()
-    {
-        UndoRedo.Redo();
-        reSearchTimer.Start();
-    }
+    public void OnRedo() => ApplyUndoOrRedo(isUndo: false);
 
-    public void OnUndo()
+    public void OnUndo() => ApplyUndoOrRedo(isUndo: true);
+
+    /// <summary>
+    /// Undoes or redoes the newest step, then lays out the table and the frame's text for what it
+    /// put back: the steps themselves only put values back (see <see cref="ChangeState{TState}"/>).
+    /// </summary>
+    private void ApplyUndoOrRedo(bool isUndo)
     {
-        UndoRedo.Undo();
+        if (isUndo ? !UndoRedo.HasUndoOperations() : !UndoRedo.HasRedoOperations())
+            return;
+
+        if (isUndo)
+            UndoRedo.Undo();
+        else
+            UndoRedo.Redo();
+
+        isRefreshingAfterUndoRedo = true;
+        try
+        {
+            UpdateFrameText();
+        }
+        finally
+        {
+            isRefreshingAfterUndoRedo = false;
+        }
+
+        UpdateTableEditingUiState();
         reSearchTimer.Start();
     }
 
@@ -1953,8 +1896,16 @@ public partial class GrabFrame : Window
         }
     }
 
-    public void UndoableWordChange(WordBorder wordBorder, string oldWord, bool isSingleTransaction)
+    /// <summary>
+    /// Records a change already made to <paramref name="wordBorder"/>'s text as an undo step, and
+    /// has the search and the frame's text catch up with it.
+    /// </summary>
+    /// <param name="oldDisplayText">The box's <see cref="WordBorder.DisplayText"/> before the change.</param>
+    public void UndoableWordChange(WordBorder wordBorder, string oldDisplayText, bool isSingleTransaction)
     {
+        reSearchTimer.Stop();
+        reSearchTimer.Start();
+
         ShouldSaveOnClose = true;
         hasUnsavedWordEdits = true;
         if (isSingleTransaction)
@@ -1963,8 +1914,8 @@ public partial class GrabFrame : Window
         UndoRedo.InsertUndoRedoOperation(UndoRedoOperation.ChangeWord, new GrabFrameOperationArgs()
         {
             WordBorder = wordBorder,
-            OldWord = oldWord,
-            NewWord = wordBorder.Word
+            OldDisplayText = oldDisplayText,
+            NewDisplayText = wordBorder.DisplayText
         });
 
         if (isSingleTransaction)
@@ -2333,6 +2284,7 @@ public partial class GrabFrame : Window
         currentSearchMatches.Clear();
         RectanglesCanvas.Children.Clear();
         wordBorders.Clear();
+        ClearPdfTableState();
         ClearRenderedPdfTextLines();
 
         // When a UIA client (Narrator, touch keyboard, etc.) is connected,
@@ -2399,7 +2351,7 @@ public partial class GrabFrame : Window
             positionedLines.Add(new OcrUtilities.PositionedOcrLine(i, GetNormalizedOcrLineText(ocrLine), ocrLine.BoundingBox));
         }
 
-        return wordGroupingMode switch
+        return EffectiveWordGrouping switch
         {
             GrabFrameWordGroupingMode.Word => CreateWordLevelBorderInfos(),
             GrabFrameWordGroupingMode.Paragraph => CreateParagraphBorderInfos(positionedLines, dpi, viewBoxZoomFactor),
@@ -2565,13 +2517,15 @@ public partial class GrabFrame : Window
         double borderToCanvasY,
         string? displayText = null,
         bool keepSingleLineOutput = false,
-        double displayLineHeight = 0)
+        double displayLineHeight = 0,
+        double displayFontSize = 0)
     {
         double contentScale = IsFreezeMode ? frozenFrameContentScale : 1;
 
         WordBorder wordBorder = new()
         {
             DisplayLineHeight = displayLineHeight * contentScale,
+            DisplayFontSize = displayFontSize * contentScale,
             Width = ((sourceRect.Width / (dpi.DpiScaleX * sourceScale)) + 2) / viewBoxZoomFactor * contentScale,
             Height = ((sourceRect.Height / (dpi.DpiScaleY * sourceScale)) + 2) / viewBoxZoomFactor * contentScale,
             KeepSingleLineOutput = keepSingleLineOutput,
@@ -2662,6 +2616,7 @@ public partial class GrabFrame : Window
                 contentChangeDetector.Reset();
                 // Only a successful fresh capture arms auto-speak, not selection/edit updates.
                 _speakOnNextFrameTextUpdate = true;
+                OnFreshReadCompleted();
             }
             finally
             {
@@ -2679,7 +2634,7 @@ public partial class GrabFrame : Window
         if (_currentPdfPageContent?.HasNativeText is true)
         {
             if (TableToggleButton.IsChecked is true)
-                await DrawPdfWordRectanglesAsync(searchWord);
+                await DrawPdfCellRectanglesAsync(searchWord);
             else
                 await DrawPdfRectanglesAsync(searchWord);
             return;
@@ -2868,75 +2823,6 @@ public partial class GrabFrame : Window
         }
     }
 
-    /// <summary>
-    /// Renders a native-text PDF page as per-word borders instead of per-line overlays,
-    /// so Table mode has the individual word gaps it needs to detect columns and rows.
-    /// </summary>
-    private async Task DrawPdfWordRectanglesAsync(string searchWord = "")
-    {
-        if (isDrawing || IsDragOver || _loadedPdfDocument is null || _currentPdfPageContent is null || _currentPdfPageIndex < 0)
-            return;
-
-        isDrawing = true;
-        IsOcrValid = true;
-        windowFrameImageScale = 1;
-        ocrResultOfWindow = null;
-
-        if (string.IsNullOrWhiteSpace(searchWord))
-            searchWord = SearchBar.SearchText;
-
-        ClearRenderedWordBorders();
-
-        if (frameContentImageSource is not BitmapSource bmpImg)
-        {
-            isDrawing = false;
-            reDrawTimer.Start();
-            return;
-        }
-
-        DpiScale dpi = VisualTreeHelper.GetDpi(this);
-        SyncRectanglesCanvasSizeToImage();
-        isSpaceJoining = CurrentLanguage!.IsSpaceJoining();
-
-        IReadOnlyList<PdfPageTextLine> pageWords = await _loadedPdfDocument.GetSelectableWordsAsync(_currentPdfPageIndex, CurrentLanguage);
-        if (!IsCurrentRedraw)
-            return;
-
-        using System.Drawing.Bitmap bmp = ImageMethods.BitmapSourceToBitmap(bmpImg);
-
-        foreach (PdfPageTextLine pageWord in pageWords)
-        {
-            string wordText = pageWord.IsNativeText ? pageWord.Text : GetNormalizedOcrWordText(pageWord.Text);
-            Windows.Foundation.Rect wordRect = pageWord.SourceRect;
-            SolidColorBrush backgroundBrush = GetBackgroundBrushFromOcrBitmap(1, bmp, ref wordRect);
-
-            WordBorder wordBorderBox = CreateWordBorderFromSourceRect(
-                wordRect,
-                1,
-                wordText,
-                lineNumber: 0,
-                backgroundBrush,
-                dpi,
-                1.0,
-                0.0,
-                0.0);
-
-            AddRenderedWordBorder(wordBorderBox);
-        }
-
-        if (DefaultSettings.TryToReadBarcodes)
-            TryToReadBarcodes(dpi);
-
-        isDrawing = false;
-        reSearchTimer.Start();
-
-        if (isTranslationEnabled && WinAiTranslator.IsAvailable())
-        {
-            translationTimer.Stop();
-            translationTimer.Start();
-        }
-    }
-
     private async Task DrawUiAutomationRectanglesAsync(string searchWord = "")
     {
         if (isDrawing || IsDragOver)
@@ -3073,11 +2959,27 @@ public partial class GrabFrame : Window
 
     private void EditTextBTN_Click(object? sender = null, RoutedEventArgs? e = null)
     {
+        if (isAutoGrabRunning && EditTextToggleButton.IsChecked is false)
+        {
+            // What was grabbed stays: unlike text shown live, it isn't the selection there.
+            StopAutoGrab();
+            destinationTextBox = null;
+            return;
+        }
+
         if (sender is ToggleButton toggleButton
             && toggleButton.IsChecked is false
             && destinationTextBox is not null)
         {
-            destinationTextBox.SelectedText = "";
+            // Takes the text shown live back out. A spreadsheet's hidden text box has a selection of
+            // its own that has nothing to do with it.
+            if (GetLinkedSpreadsheetWindow() is EditTextWindow spreadsheetWindow)
+                spreadsheetWindow.RemoveLiveGrabFromSpreadsheet(liveSpreadsheetBlock);
+            else
+                destinationTextBox.SelectedText = "";
+
+            liveSpreadsheetBlock.Reset();
+            mirroredDestinationText = null;
             destinationTextBox = null;
             return;
         }
@@ -3211,6 +3113,8 @@ public partial class GrabFrame : Window
             MainZoomBorder.CanZoom = true;
 
         ApplyFrozenFrameContentScale();
+
+        ShowAutoGrabState();
     }
 
     private void SyncRectanglesCanvasSizeToImage()
@@ -3430,6 +3334,8 @@ public partial class GrabFrame : Window
         GetGrabFrameSpeakSettings();
         _ = Enum.TryParse(DefaultSettings.GrabFrameScrollBehavior, out scrollBehavior);
         SetScrollBehaviorMenuItems();
+        SetFreezeBehaviorMenuItems();
+        ShowAutoGrabMode();
     }
 
     private void LoadHiddenBottomBarTools()
@@ -3442,6 +3348,7 @@ public partial class GrabFrame : Window
 
         ShowRefreshToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("Refresh");
         ShowFreezeToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("Freeze");
+        ShowAutoGrabToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("AutoGrab");
         ShowTableToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("Table");
         ShowTranslateToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("Translate");
         ShowSpeakToolMenuItem.IsChecked = !hiddenBottomBarTools.Contains("Speak");
@@ -3471,6 +3378,12 @@ public partial class GrabFrame : Window
 
         SetToolButtonVisibility(TranslateToggleButton, "Translate", translateToolAvailable);
 
+        SetToolButtonVisibility(AutoGrabToggleButton, "AutoGrab", AutoGrabMode != GrabFrameAutoGrabMode.GrabButton);
+
+        // Without its button there would be no way to see or stop it.
+        if (AutoGrabToggleButton.Visibility != Visibility.Visible)
+            StopAutoGrab();
+
         // These tools are always available, so their visibility is driven purely by the hide preference.
         SetToolButtonVisibility(TableToggleButton, "Table", true);
         SetToolButtonVisibility(SpeakToggleButton, "Speak", true);
@@ -3488,10 +3401,15 @@ public partial class GrabFrame : Window
         else
             hiddenBottomBarTools.Add(key);
 
-        DefaultSettings.GrabFrameHiddenBottomBarTools = string.Join(",", hiddenBottomBarTools);
-        DefaultSettings.Save();
+        SaveHiddenBottomBarTools();
 
         ApplyBottomBarToolVisibility();
+    }
+
+    private void SaveHiddenBottomBarTools()
+    {
+        DefaultSettings.GrabFrameHiddenBottomBarTools = string.Join(",", hiddenBottomBarTools);
+        DefaultSettings.Save();
     }
 
     private void LoadBorderStyle()
@@ -3591,20 +3509,28 @@ public partial class GrabFrame : Window
     private void GrabFrameWindow_Activated(object? sender, EventArgs e)
     {
         RectanglesCanvas.Opacity = 1;
-        if (!IsWordEditMode && !IsFreezeMode)
+        // A frame that stayed live while away still shows its words, so there is nothing to redraw.
+        bool keptWords = EffectiveFreezeBehavior != GrabFrameFreezeBehavior.FocusLost && HasRenderedOcrOverlay();
+        if (!IsWordEditMode && !IsFreezeMode && !keptWords)
             reDrawTimer.Start();
         else
             reSearchTimer.Start();
 
-        // Reflect any border change made on the Settings page while away.
+        // Reflect any change made on the Settings page while away.
         if (IsLoaded)
+        {
             LoadBorderStyle();
+            SetFreezeBehaviorMenuItems();
+            ShowAutoGrabMode();
+        }
     }
 
     private void GrabFrameWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)
     {
         if (ShouldSaveOnClose)
             Singleton<HistoryService>.Instance.SaveToHistory(this);
+
+        AddHeldAutoGrabs(evenIfActive: true);
 
         historyItem?.ClearTransientImage();
         ClearLoadedPdfDocument();
@@ -3621,7 +3547,8 @@ public partial class GrabFrame : Window
         _spacePanGraceTimer = null;
         SetSpacePanModifierState(false);
 
-        if (!IsWordEditMode && !IsFreezeMode)
+        GrabFrameFreezeBehavior freezeBehavior = EffectiveFreezeBehavior;
+        if (freezeBehavior == GrabFrameFreezeBehavior.FocusLost && !IsWordEditMode && !IsFreezeMode)
         {
             ResetGrabFrame();
             return;
@@ -3631,7 +3558,7 @@ public partial class GrabFrame : Window
         if (Keyboard.Modifiers != ModifierKeys.Alt)
             wasAltHeld = false;
 
-        if (AutoOcrCheckBox.IsChecked is true && !IsFreezeMode)
+        if (ShouldFreezeOnFocusLost(freezeBehavior, AutoOcrCheckBox.IsChecked is true, IsFreezeMode))
             FreezeGrabFrame();
     }
 
@@ -3752,6 +3679,12 @@ public partial class GrabFrame : Window
         // Source: StackOverflow, read on Sep. 10, 2021
         // https://stackoverflow.com/a/53698638/7438031
 
+        // Trackpad slides and pinches over the content never get here (see GrabFrame.Gestures.cs). Elsewhere
+        // in the window they go to whatever scrolls there, without resizing or zooming the frame. (Before
+        // Windows 11 24H2 they can't be told from a mouse wheel and land here, a step sized to each tick.)
+        if (IsTouchpadWheelOutsideContent(e))
+            return;
+
         if (WindowState == WindowState.Maximized
             || scrollBehavior == ScrollBehavior.None)
             return;
@@ -3778,7 +3711,8 @@ public partial class GrabFrame : Window
         e.Handled = true;
         double aspectRatio = (Height - 66) / (Width - 4);
 
-        float changeFraction = 0.2f;
+        // 20% per notch, as always; the small ticks of a high-resolution wheel are a fraction of that.
+        double changeFraction = 0.2 * Math.Abs(ZoomPanMath.GetWheelStepFraction(e.Delta));
         double widthDelta = Width * changeFraction;
         double offsetDelta = Width * (changeFraction / 2);
 
@@ -4125,7 +4059,7 @@ public partial class GrabFrame : Window
         reDrawTimer.Stop();
 
         ClearLoadedVisualDocumentState();
-        CancelTablePlacement(clearManualSeparators: true);
+        ForgetEditsOfPreviousContent();
         ResetGrabFrame();
         await Task.Delay(300);
 
@@ -4187,6 +4121,16 @@ public partial class GrabFrame : Window
 
             if (e.ChangedButton == MouseButton.Left)
             {
+                if (IsFromTouch(e))
+                {
+                    // The start of a tap or of a pinch; RectanglesCanvas_MouseUp places the divider for a tap.
+                    isTouchPlacementPending = true;
+                    interactionSurface.CaptureMouse();
+                    UpdateTablePlacementPreview(e.GetPosition(RectanglesCanvas));
+                    e.Handled = true;
+                    return;
+                }
+
                 e.Handled = TryCommitTablePlacement(e.GetPosition(RectanglesCanvas));
                 return;
             }
@@ -4209,6 +4153,8 @@ public partial class GrabFrame : Window
             if (shouldPanInsteadOfSelect)
                 return;
         }
+
+        NoteTableDividerPress(e);
 
         isSelecting = true;
         clickedPoint = e.GetPosition(RectanglesCanvas);
@@ -4349,15 +4295,35 @@ public partial class GrabFrame : Window
         CursorClipper.UnClipCursor();
         Mouse.Captured?.ReleaseMouseCapture();
 
+        bool isTouchPlacement = isTouchPlacementPending;
+        isTouchPlacementPending = false;
+
         if (tableEditState.IsPlacementActive)
+        {
+            if (isTouchPlacement)
+                e.Handled = TryCommitTablePlacement(e.GetPosition(RectanglesCanvas));
+
+            return;
+        }
+
+        // The placement was canceled with the finger still down: its lifting is not a click of its own.
+        if (isTouchPlacement)
             return;
 
         if (e.ChangedButton == MouseButton.Middle && scrollBehavior != ScrollBehavior.Zoom)
         {
             isMiddleDown = false;
-            if (!IsPdfDocumentLoaded)
+            // Moving the frame this way made it live; it stays so if it is never to freeze by itself.
+            if (!IsPdfDocumentLoaded && (IsFreezeMode || EffectiveFreezeBehavior != GrabFrameFreezeBehavior.Never))
                 FreezeGrabFrame();
             reDrawTimer.Start();
+            return;
+        }
+
+        // A click (not a drag) on a table divider removes it and leaves the selection alone.
+        if (movingWordBordersDictionary.Count == 0 && TryCompleteTableDividerClick(e))
+        {
+            try { RectanglesCanvas.Children.Remove(selectBorder); } catch { }
             return;
         }
 
@@ -4394,7 +4360,7 @@ public partial class GrabFrame : Window
 
     private void RedoExecuted(object sender, ExecutedRoutedEventArgs e)
     {
-        UndoRedo.Redo();
+        OnRedo();
     }
 
     private async void ReDrawTimer_Tick(object? sender, EventArgs? e)
@@ -4422,7 +4388,12 @@ public partial class GrabFrame : Window
             GrabFrameImage.Source = frameContentImageSource;
         }
 
-        if (AutoOcrCheckBox.IsChecked is false)
+        bool freezeNow = ShouldFreezeOnFirstCapture(EffectiveFreezeBehavior, hasCompletedFirstCapture, IsFreezeMode);
+        hasCompletedFirstCapture = true;
+        if (freezeNow)
+            FreezeGrabFrame();
+
+        if (!IsReadAutomatically)
             return;
 
         if (SearchBar.SearchText is string searchText)
@@ -4436,6 +4407,8 @@ public partial class GrabFrame : Window
 
     private void ContentChangeTimer_Tick(object? sender, EventArgs e)
     {
+        AddHeldAutoGrabs();
+
         // Only an unfrozen frame shows live screen content worth watching.
         if (!IsLoaded
             || IsFreezeMode
@@ -4452,17 +4425,26 @@ public partial class GrabFrame : Window
         // taken now would make an unstable baseline. Open context menus,
         // dropdowns, and tooltips render over the captured region, so they
         // would register as a content change and wrongly trigger a refresh.
-        if (AutoOcrCheckBox.IsChecked is not true
+        if (!IsReadAutomatically
             || isDrawing
             || reDrawTimer.IsEnabled
             || isSelecting
             || IsEditingAnyWordBorders
             || movingWordBordersDictionary.Count > 0
             || Mouse.Captured is not null
+            || IsLinkedEditTextWindowActive
+            || FrameMessageBorder.Visibility == Visibility.Visible
             || IsAnyPopupOpen()
             || CheckKey(VirtualKeyCodes.LeftButton)
             || CheckKey(VirtualKeyCodes.MiddleButton))
         {
+            return;
+        }
+
+        if (isAutoGrabRunning
+            && IsTimedReadDue(AutoGrabMode, Stopwatch.GetElapsedTime(lastTimedReadTimestamp), AutoGrabSeconds))
+        {
+            StartTimedRead();
             return;
         }
 
@@ -4472,17 +4454,11 @@ public partial class GrabFrame : Window
 
         using System.Drawing.Bitmap capture = ImageMethods.GetRegionOfScreenAsBitmap(contentRect, cacheResult: false);
 
-        if (!contentChangeDetector.CheckForChangeAndUpdate(capture))
-            return;
+        bool hasChanged = contentChangeDetector.CheckForChangeAndUpdate(capture);
+        unsettledChecks = contentChangeDetector.DiffersFromBaseline ? unsettledChecks + 1 : 0;
 
-        // The screen behind the frame changed; clear stale results and let the
-        // redraw timer re-capture and re-OCR (same path as moving the window).
-        // Reset the detector so the freshly drawn word borders become the next
-        // baseline instead of immediately re-triggering another refresh.
-        contentChangeDetector.Reset();
-        ResetGrabFrame();
-        reDrawTimer.Stop();
-        reDrawTimer.Start();
+        if (hasChanged || ShouldReadUnsettledScreen(isAutoGrabRunning, AutoGrabMode, unsettledChecks))
+            ReadScreenAgain();
     }
 
     /// <summary>
@@ -4519,14 +4495,22 @@ public partial class GrabFrame : Window
             return;
         }
 
-        if (!await ConfirmDiscardWordEditsAsync())
+        if (!await ConfirmDiscardWordEditsAsync(discardsTableAdjustments: true, isRefresh: true))
             return;
 
         HideFrameMessage();
         reDrawTimer.Stop();
         hasUnsavedWordEdits = false;
 
+        // Close steps recorded outside a transaction so undoing the refresh leaves them be.
+        UndoRedo.EndTransaction();
         UndoRedo.StartTransaction();
+
+        // A refresh reads the frame afresh, as turning to another page does: the dividers the
+        // user placed or removed go (undoing the refresh brings them back) and the dragged
+        // table bounds stay.
+        TableEditSnapshot tableBeforeRefresh = CaptureTableEditSnapshot();
+        CancelTablePlacement(clearManualSeparators: true, keepTableBounds: true);
 
         UndoRedo.InsertUndoRedoOperation(UndoRedoOperation.RemoveWordBorder,
         new GrabFrameOperationArgs()
@@ -4561,12 +4545,15 @@ public partial class GrabFrame : Window
             GrabFrameImage.Source = frameContentImageSource;
         }
 
-        if (AutoOcrCheckBox.IsChecked is false)
+        if (ShouldFreezeOnManualOcr(EffectiveFreezeBehavior, AutoOcrCheckBox.IsChecked is true))
             FreezeGrabFrame();
 
         if (SearchBar.SearchText is string searchText)
             await DrawRectanglesAroundWords(searchText);
 
+        // After the redraw, so undoing the refresh also puts back which boxes a PDF page's grid
+        // made.
+        RecordTableEditStep(tableBeforeRefresh);
         UndoRedo.EndTransaction();
     }
 
@@ -4808,6 +4795,11 @@ public partial class GrabFrame : Window
 
     private void ResetGrabFrame()
     {
+        // A live frame is about to be captured, and the status strip would be read as text.
+        if (!IsFreezeMode)
+            HideFrameMessage();
+
+        OnReadDiscarded();
         hasUnsavedWordEdits = false;
         CancelTablePlacement();
         RemoveTableLines();
@@ -4866,24 +4858,55 @@ public partial class GrabFrame : Window
     }
 
     /// <summary>
-    /// Gate for soft/automatic refresh paths (middle-mouse window move, etc.) that would
-    /// otherwise silently discard word borders the user has tweaked. Returns true immediately,
-    /// with no prompt, when there is nothing unsaved to lose.
+    /// Gate for refresh paths (the Refresh button, middle-mouse window move, etc.) that would
+    /// otherwise silently discard word borders or table dividers the user has tweaked. Returns
+    /// true immediately, with no prompt, when nothing would be lost. Dividers placed or removed
+    /// only count with <paramref name="discardsTableAdjustments"/>: the other paths keep them.
     /// </summary>
-    private async Task<bool> ConfirmDiscardWordEditsAsync()
+    private async Task<bool> ConfirmDiscardWordEditsAsync(bool discardsTableAdjustments = false, bool isRefresh = false)
     {
-        if (!hasUnsavedWordEdits)
+        if (!WouldDiscardEdits(hasUnsavedWordEdits, tableEditState.HasSeparatorEdits, discardsTableAdjustments))
             return true;
+
+        int addedDividers = discardsTableAdjustments ? tableEditState.AddedSeparatorCount : 0;
+        int removedDividers = discardsTableAdjustments ? tableEditState.RemovedSeparatorCount : 0;
 
         Wpf.Ui.Controls.MessageBoxResult result = await new Wpf.Ui.Controls.MessageBox
         {
             Title = "Text Grab",
-            Content = "This Grab Frame has edits that haven't been saved. Continuing will discard them and re-run OCR.\n\nContinue anyway?",
+            Content = BuildDiscardEditsMessage(hasUnsavedWordEdits, addedDividers, removedDividers, isRefresh),
             PrimaryButtonText = "Discard Edits",
             CloseButtonText = "Cancel"
         }.ShowDialogAsync();
 
         return result == Wpf.Ui.Controls.MessageBoxResult.Primary;
+    }
+
+    internal static bool WouldDiscardEdits(bool hasWordEdits, bool hasDividerEdits, bool discardsTableAdjustments) =>
+        hasWordEdits || (discardsTableAdjustments && hasDividerEdits);
+
+    /// <summary>The discard-edits prompt: what the frame has that would be lost, and what loses it.</summary>
+    internal static string BuildDiscardEditsMessage(bool hasWordEdits, int addedDividers, int removedDividers, bool isRefresh)
+    {
+        List<string> dividerChanges = [];
+        if (addedDividers > 0)
+            dividerChanges.Add($"{addedDividers} {(addedDividers == 1 ? "divider" : "dividers")} added");
+        if (removedDividers > 0)
+            dividerChanges.Add(addedDividers > 0 ? $"{removedDividers} removed" : $"{removedDividers} {(removedDividers == 1 ? "divider" : "dividers")} removed");
+
+        string tableAdjustments = $"table adjustments ({string.Join(", ", dividerChanges)})";
+        string whatWouldBeLost = (hasWordEdits, dividerChanges.Count > 0) switch
+        {
+            (true, true) => $"edits that haven't been saved and {tableAdjustments}",
+            (false, true) => tableAdjustments,
+            _ => "edits that haven't been saved",
+        };
+
+        // A refresh can itself be undone, so it undoes the table adjustments rather than losing them.
+        string undoneOrDiscarded = isRefresh && dividerChanges.Count > 0 ? "undo them" : "discard them";
+        return isRefresh
+            ? $"This Grab Frame has {whatWouldBeLost}. Refreshing will {undoneOrDiscarded} and re-run OCR.\n\nRefresh anyway?"
+            : $"This Grab Frame has {whatWouldBeLost}. Continuing will {undoneOrDiscarded} and re-run OCR.\n\nContinue anyway?";
     }
 
     private void SearchBar_SearchChanged(object? sender, EventArgs e)
@@ -4949,8 +4972,9 @@ public partial class GrabFrame : Window
 
         RotateTransform transform = new((double)ocrResultOfWindow.Angle)
         {
-            CenterX = (Width - 4) / 2,
-            CenterY = (Height - 60) / 2
+            // The canvas is sized to the image, not the window, which may be enlarged.
+            CenterX = (RectanglesCanvas.Width > 0 ? RectanglesCanvas.Width : Width - 4) / 2,
+            CenterY = (RectanglesCanvas.Height > 0 ? RectanglesCanvas.Height : Height - 60) / 2
         };
         RectanglesCanvas.RenderTransform = transform;
     }
@@ -5345,6 +5369,10 @@ public partial class GrabFrame : Window
         if (isNativePdfTextPage || ShouldRefreshOcrBordersForTableModeActivation())
         {
             await DrawRectanglesAroundWords(SearchBar.SearchText);
+
+            // The redraw replaced every box without recording it, so earlier steps point at boxes
+            // that are gone; redoing one could put them back on top of the new ones.
+            UndoRedo.Reset();
             UpdateFrameText();
             return;
         }
@@ -5370,7 +5398,7 @@ public partial class GrabFrame : Window
         {
             ClearLoadedPdfDocument();
             ClearLoadedVisualDocumentState();
-            CancelTablePlacement(clearManualSeparators: true);
+            ForgetEditsOfPreviousContent();
             ResetGrabFrame();
             await Task.Delay(300);
             BitmapImage droppedImage = new();
@@ -5453,9 +5481,9 @@ public partial class GrabFrame : Window
         UndoRedo.StartTransaction();
         foreach (WordBorder wb in wbToEdit)
         {
-            string oldWord = wb.Word;
+            string oldDisplayText = wb.DisplayText;
             wb.Word = wb.Word.TryFixToLetters();
-            UndoableWordChange(wb, oldWord, false);
+            UndoableWordChange(wb, oldDisplayText, false);
         }
         UndoRedo.EndTransaction();
     }
@@ -5470,9 +5498,9 @@ public partial class GrabFrame : Window
         UndoRedo.StartTransaction();
         foreach (WordBorder wb in wbToEdit)
         {
-            string oldWord = wb.Word;
+            string oldDisplayText = wb.DisplayText;
             wb.Word = wb.Word.TryFixToNumbers();
-            UndoableWordChange(wb, oldWord, false);
+            UndoableWordChange(wb, oldDisplayText, false);
         }
         UndoRedo.EndTransaction();
     }
@@ -5480,8 +5508,23 @@ public partial class GrabFrame : Window
     private List<WordBorderInfo> TryToPlaceTable()
     {
         RemoveTableLines();
+        ocrTableWordInfos = [];
 
-        List<WordBorderInfo> wbInfos = [.. wordBorders.Select(wb => WordBorderInfoFactory.Create(wb))];
+        if (IsPdfCellModeActive)
+        {
+            // The PDF's grid comes from the page itself; its text is in currentPdfTableRows.
+            TryToPlacePdfTable();
+            return [];
+        }
+
+        // A box that shows several lines (merged words) reads as one cell's text, its list items
+        // still on their own lines; its Word has them all run together.
+        List<WordBorderInfo> wbInfos = [.. wordBorders.Select(wb =>
+        {
+            WordBorderInfo info = WordBorderInfoFactory.Create(wb);
+            info.Word = GetTableCellText(wb);
+            return info;
+        })];
         if (wbInfos.Count == 0)
         {
             AnalyzedResultTable = null;
@@ -5519,7 +5562,9 @@ public partial class GrabFrame : Window
                 wbInfos,
                 rectCanvasSize,
                 tableEditState.ManualRowSeparators,
-                tableEditState.ManualColumnSeparators);
+                tableEditState.ManualColumnSeparators,
+                tableEditState.SuppressedRowSeparators,
+                tableEditState.SuppressedColumnSeparators);
             tableEditState.SetManualSeparators(
                 AnalyzedResultTable.ManualRowSeparators,
                 AnalyzedResultTable.ManualColumnSeparators);
@@ -5530,9 +5575,8 @@ public partial class GrabFrame : Window
             if (isBoundsOverrideApplied && tableBoundsOverride is System.Drawing.RectangleF appliedBounds)
                 AnalyzedResultTable.BoundingRect = appliedBounds;
 
-            Canvas tableLinesCanvas = ResultTableRenderer.BuildTableLines(AnalyzedResultTable, includeBoundsHandles: true);
-            RectanglesCanvas.Children.Add(tableLinesCanvas);
-            WireUpTableBoundsHandles(tableLinesCanvas);
+            ocrTableWordInfos = wbInfos;
+            DrawTableOverlay(BuildOcrTableStatusText());
         }
         catch (Exception ex)
         {
@@ -5561,6 +5605,7 @@ public partial class GrabFrame : Window
         // (it already equals the override when the override was applied), so start there to
         // avoid the outline jumping on the first drag delta.
         tableBoundsLiveRect = AnalyzedResultTable?.BoundingRect ?? tableBoundsOverride ?? default;
+        tableBoundsDragStartRect = tableBoundsLiveRect;
     }
 
     private void TableBoundsHandle_DragDelta(object sender, DragDeltaEventArgs e)
@@ -5608,11 +5653,20 @@ public partial class GrabFrame : Window
 
     private void TableBoundsHandle_DragCompleted(object sender, DragCompletedEventArgs e)
     {
-        tableBoundsOverride = tableBoundsLiveRect;
-        FreezeFrameForWordEditing();
+        System.Drawing.RectangleF draggedBounds = tableBoundsLiveRect;
+
         // Not flagged as an unsaved edit: the dragged bounds survive a refresh, so there is
-        // nothing for the discard-edits prompt to protect.
-        UpdateFrameText();
+        // nothing for the discard-edits prompt to protect. Undo still takes it back.
+        _ = RecordTableEdit(() =>
+        {
+            // A press on a handle that didn't move it changes nothing.
+            if (draggedBounds == tableBoundsDragStartRect || tableBoundsOverride == draggedBounds)
+                return false;
+
+            tableBoundsOverride = draggedBounds;
+            FreezeFrameForWordEditing();
+            return true;
+        });
     }
 
     private void RenderTableBoundsPreview(System.Drawing.RectangleF bounds)
@@ -5756,7 +5810,7 @@ public partial class GrabFrame : Window
 
     private void UndoExecuted(object sender, ExecutedRoutedEventArgs e)
     {
-        UndoRedo.Undo();
+        OnUndo();
     }
 
     private void UnfreezeGrabFrame()
@@ -5784,11 +5838,14 @@ public partial class GrabFrame : Window
         SetToolButtonVisibility(FreezeToggleButton, "Freeze", true);
         Background = new SolidColorBrush(Colors.Transparent);
         IsFreezeMode = false;
+        screenCaptureImage = null;
+        ShowAutoGrabState();
         UpdateZoomPanMode();
 
         if (scrollBehavior == ScrollBehavior.ZoomWhenFrozen)
             MainZoomBorder.CanZoom = false;
 
+        RestoreBoundsBeforeEnlarging();
         reDrawTimer.Start();
     }
 
@@ -5822,6 +5879,7 @@ public partial class GrabFrame : Window
         SetToolButtonVisibility(FreezeToggleButton, "Freeze", true);
         Background = new SolidColorBrush(Colors.Transparent);
         IsFreezeMode = false;
+        ShowAutoGrabState();
         UpdateZoomPanMode();
         Opacity = 0;
 
@@ -5898,7 +5956,6 @@ public partial class GrabFrame : Window
             // borders (including manual corrections) remain valid. Keep them and let
             // the content-change watcher re-OCR only once the screen actually changes.
             contentChangeDetector.Reset();
-            ShowFrameMessage("Frame unchanged — keeping recognized words.");
         }
     }
 
@@ -5974,11 +6031,14 @@ public partial class GrabFrame : Window
             && !(preserveLinkedSpreadsheetSelection && isDestinationSpreadsheetMode);
     }
 
-    private bool IsLinkedEditTextWindowInSpreadsheetMode()
-    {
-        return destinationTextBox is not null
-            && Window.GetWindow(destinationTextBox) is EditTextWindow { IsSpreadsheetMode: true };
-    }
+    private bool IsLinkedEditTextWindowInSpreadsheetMode() => GetLinkedSpreadsheetWindow() is not null;
+
+    /// <summary>The linked Edit Text Window while it shows its spreadsheet; null otherwise.</summary>
+    private EditTextWindow? GetLinkedSpreadsheetWindow() =>
+        destinationTextBox is not null
+        && Window.GetWindow(destinationTextBox) is EditTextWindow { IsSpreadsheetMode: true } spreadsheetWindow
+            ? spreadsheetWindow
+            : null;
 
     private void UpdateFrameText(bool preserveLinkedSpreadsheetSelection = false)
     {
@@ -5997,10 +6057,14 @@ public partial class GrabFrame : Window
                     .Where(line => line.IsSelected)
                     .Select(line => (line.Top, line.Left, line.Height, line.Text, AllowParagraphJoin: true)))];
 
-        if (TableToggleButton.IsChecked is true && wordBorders.Count > 0)
+        bool isTableText = TableToggleButton.IsChecked is true && wordBorders.Count > 0;
+        if (isTableText)
         {
             List<WordBorderInfo> infos = TryToPlaceTable();
-            ResultTable.GetTextFromTabledWordBorders(stringBuilder, infos, isSpaceJoining);
+            if (IsPdfCellModeActive)
+                stringBuilder.Append(TableTextBuilder.ToTabSeparatedText(currentPdfTableRows));
+            else
+                ResultTable.GetTextFromTabledWordBorders(stringBuilder, infos, isSpaceJoining);
         }
         else
         {
@@ -6037,17 +6101,49 @@ public partial class GrabFrame : Window
             && ShouldUpdateLinkedDestinationText(
                 IsFromEditWindow,
                 hasDestinationTextBox: true,
-                AlwaysUpdateEtwCheckBox.IsChecked is true,
+                IsMirroringToEditText,
                 EditTextToggleButton.IsChecked is true,
                 _activeGrabTemplate is not null,
                 preserveLinkedSpreadsheetSelection,
                 IsLinkedEditTextWindowInSpreadsheetMode()))
         {
-            destinationTextBox.SelectedText = FrameText;
+            // A table lands in the spreadsheet with its columns sized to it and long cells wrapped:
+            // now, or when a window in another mode next switches to spreadsheet mode.
+            if (GetLinkedSpreadsheetWindow() is EditTextWindow spreadsheetWindow)
+            {
+                ShowFrameTextInSpreadsheet(spreadsheetWindow, isTableText);
+            }
+            else
+            {
+                if (isTableText && Window.GetWindow(destinationTextBox) is EditTextWindow linkedWindow)
+                    linkedWindow.RequestSpreadsheetAutoFit();
+
+                destinationTextBox.SelectedText = FrameText;
+                liveSpreadsheetBlock.Reset();
+                mirroredDestinationText = FrameText;
+            }
         }
 
         UpdateTableEditingUiState();
         UpdateTemplateRegionOverlay();
+
+        if (isAutoGrabPending)
+        {
+            // Reading again emptied the frame for a moment; without input, nothing re-enables the Grab button.
+            CommandManager.InvalidateRequerySuggested();
+            _ = AutoGrabFrameTextAsync();
+        }
+    }
+
+    /// <summary>
+    /// Shows <see cref="FrameText"/> in the linked spreadsheet's cells, replacing what the frame showed
+    /// there before. (Its text box is hidden and its selection stale, so text written there would land in
+    /// whatever row it points at.)
+    /// </summary>
+    private void ShowFrameTextInSpreadsheet(EditTextWindow spreadsheetWindow, bool isTableText)
+    {
+        _ = spreadsheetWindow.UpdateLiveGrabInSpreadsheet(liveSpreadsheetBlock, FrameText, mirroredDestinationText, isTableText);
+        mirroredDestinationText = null;
     }
 
     private void AppendWordBordersForMode(StringBuilder sb)
@@ -6056,7 +6152,7 @@ public partial class GrabFrame : Window
         if (sorted.Count == 0)
             return;
 
-        switch (wordGroupingMode)
+        switch (EffectiveWordGrouping)
         {
             case GrabFrameWordGroupingMode.Word:
                 // Group by LineNumber; join words on the same line with a space,
@@ -6075,8 +6171,9 @@ public partial class GrabFrame : Window
                 break;
 
             case GrabFrameWordGroupingMode.Window:
-                // Single WordBorder — its Word already contains the full text.
-                sb.Append(sorted[0].Word);
+                // Normally a single WordBorder whose Word is the full text; one per line if they were
+                // drawn while auto-grab was reading line by line.
+                sb.AppendJoin(Environment.NewLine, sorted.Select(w => w.Word));
                 break;
 
             case GrabFrameWordGroupingMode.Paragraph:
@@ -6324,7 +6421,7 @@ public partial class GrabFrame : Window
     /// The text a grab of the frame's current content produces: the active Grab Template's
     /// output when one is selected, otherwise <see cref="FrameText"/>.
     /// </summary>
-    private async Task<string> ResolveGrabOutputTextAsync()
+    private async Task<string> ResolveGrabOutputTextAsync(bool recordTemplateUse = true)
     {
         if (_activeGrabTemplate is null)
             return FrameText;
@@ -6344,7 +6441,7 @@ public partial class GrabFrame : Window
                 _activeGrabTemplate, captureRect, CurrentLanguage);
         }
 
-        if (!string.IsNullOrWhiteSpace(outputText))
+        if (recordTemplateUse && !string.IsNullOrWhiteSpace(outputText))
             GrabTemplateManager.RecordUsage(_activeGrabTemplate.Id);
 
         return outputText;
@@ -6356,13 +6453,36 @@ public partial class GrabFrame : Window
     /// </summary>
     private void DeliverGrabbedText(string outputText, bool replaceDestinationSelection)
     {
+        if (isAutoGrabRunning)
+        {
+            // Grabbing by hand meanwhile adds to the end too, and doesn't close the frame.
+            AddToLinkedWindow(outputText, isTable: TableToggleButton.IsChecked is true && _activeGrabTemplate is null);
+            return;
+        }
+
         if (destinationTextBox is not null)
         {
+            if (GetLinkedSpreadsheetWindow() is EditTextWindow spreadsheetWindow)
+            {
+                DeliverToSpreadsheet(spreadsheetWindow, outputText, replaceDestinationSelection);
+
+                if (CloseOnGrabMenuItem.IsChecked)
+                    Close();
+                return;
+            }
+
             if (replaceDestinationSelection)
+            {
+                // Read as a table, and sized to fit, when the window next switches to spreadsheet mode.
+                if (IsGrabbedTextATable)
+                    (Window.GetWindow(destinationTextBox) as EditTextWindow)?.RequestSpreadsheetAutoFit();
+
                 destinationTextBox.SelectedText = outputText;
+            }
 
             destinationTextBox.Select(destinationTextBox.SelectionStart + destinationTextBox.SelectionLength, 0);
             destinationTextBox.AppendText(Environment.NewLine);
+            mirroredDestinationText = null;
             UpdateFrameText();
 
             if (CloseOnGrabMenuItem.IsChecked)
@@ -6385,30 +6505,33 @@ public partial class GrabFrame : Window
         if (string.IsNullOrWhiteSpace(FrameText))
             return;
 
-        string trimmedSingleLineFrameText = FrameText.MakeStringSingleLine();
+        DeliverGrabbedText(FrameText.MakeStringSingleLine(), replaceDestinationSelection: AlwaysUpdateEtwCheckBox.IsChecked is false);
+    }
 
-        if (destinationTextBox is not null)
+    /// <summary>
+    /// Whether a grab is tab-separated rows: from table mode, unless a Grab Template writes its own text.
+    /// </summary>
+    private bool IsGrabbedTextATable =>
+        TableToggleButton.IsChecked is true && wordBorders.Count > 0 && _activeGrabTemplate is null;
+
+    /// <summary>
+    /// A grab into a linked spreadsheet: the rows already shown live become its own, or, when the frame
+    /// isn't mirrored (<paramref name="insertText"/>), <paramref name="outputText"/> is added as cells.
+    /// </summary>
+    private void DeliverToSpreadsheet(EditTextWindow spreadsheetWindow, string outputText, bool insertText)
+    {
+        bool isTableText = IsGrabbedTextATable;
+
+        if (insertText)
         {
-            if (AlwaysUpdateEtwCheckBox.IsChecked is false)
-                destinationTextBox.SelectedText = trimmedSingleLineFrameText;
-
-            destinationTextBox.Select(destinationTextBox.SelectionStart + destinationTextBox.SelectionLength, 0);
-            destinationTextBox.AppendText(Environment.NewLine);
-            UpdateFrameText();
-
-            if (CloseOnGrabMenuItem.IsChecked)
-                Close();
-            return;
+            spreadsheetWindow.RemoveLiveGrabFromSpreadsheet(liveSpreadsheetBlock);
+            _ = spreadsheetWindow.TryInsertGrabbedTextIntoSpreadsheet(outputText, isTable: isTableText);
         }
-
-        if (!DefaultSettings.NeverAutoUseClipboard)
-            try { Clipboard.SetDataObject(trimmedSingleLineFrameText, true); } catch { }
-
-        if (DefaultSettings.ShowToast)
-            NotificationUtilities.ShowToast(trimmedSingleLineFrameText);
-
-        if (CloseOnGrabMenuItem.IsChecked)
-            Close();
+        else
+        {
+            ShowFrameTextInSpreadsheet(spreadsheetWindow, isTableText);
+            liveSpreadsheetBlock.Commit();
+        }
     }
 
     private void ScrollBehaviorMenuItem_Click(object sender, RoutedEventArgs e)
@@ -6800,6 +6923,9 @@ public partial class GrabFrame : Window
                         wb.Word = originalText;
                 }
                 originalTexts.Clear();
+
+                // Setting the words in code doesn't refresh the text that Grab and Copy use.
+                UpdateFrameText();
 
                 // Dispose the translation model to free resources when not in use
                 WinAiTranslator.ReleaseModel();

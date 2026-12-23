@@ -12,6 +12,16 @@ public static class GrabFrameViewScaleUtilities
     public const double MinimumLoadedDocumentWindowWidth = 800;
     public const double ScaleStep = 0.25;
 
+    public const double ComfortableGrabHeight = 360;
+    public const double ComfortableGrabWidth = 640;
+    public const double MaximumSmallGrabScale = 4.0;
+    /// <summary>Narrower than this, the frame starts hiding its bottom bar controls.</summary>
+    public const double MinimumEnlargedWindowWidth = 480;
+    /// <summary>Anything shorter than this on a side is a click, not a drawn region.</summary>
+    public const double MinimumEnlargeableGrabLength = 6;
+    /// <summary>A smaller gain than this isn't worth moving the frame off what was captured.</summary>
+    public const double MinimumSmallGrabScale = 1.25;
+
     public static double CoerceScale(double scale)
     {
         if (!double.IsFinite(scale))
@@ -37,15 +47,50 @@ public static class GrabFrameViewScaleUtilities
             targetWidth,
             targetHeight);
 
-        if (!workArea.IsGood())
-            return desiredRect;
+        return ScreenPlacement.FitWithin(desiredRect, workArea);
+    }
 
-        double width = Math.Min(desiredRect.Width, workArea.Width);
-        double height = Math.Min(desiredRect.Height, workArea.Height);
-        double left = Math.Clamp(desiredRect.Left, workArea.Left, workArea.Right - width);
-        double top = Math.Clamp(desiredRect.Top, workArea.Top, workArea.Bottom - height);
+    /// <summary>
+    /// How much to enlarge a capture (sized in DIPs) so it is comfortable to read and edit: up to
+    /// <see cref="MaximumSmallGrabScale"/>, within the comfortable size. Returns 1 for a capture that is
+    /// already big enough, or too small to be more than a click.
+    /// </summary>
+    public static double GetSmallGrabScale(Size captureSize)
+    {
+        if (captureSize.IsEmpty
+            || captureSize.Width < MinimumEnlargeableGrabLength
+            || captureSize.Height < MinimumEnlargeableGrabLength)
+        {
+            return 1;
+        }
 
-        return new Rect(left, top, width, height);
+        double scale = Math.Min(
+            ComfortableGrabWidth / captureSize.Width,
+            ComfortableGrabHeight / captureSize.Height);
+
+        return scale < MinimumSmallGrabScale ? 1 : Math.Min(scale, MaximumSmallGrabScale);
+    }
+
+    /// <summary>
+    /// The window bounds that keep the content area centered on <paramref name="captureRect"/> with the
+    /// capture shown at <paramref name="scale"/>. All values must be in the same units.
+    /// </summary>
+    /// <param name="frameEdges">The space the window's own controls take up on each side of the content.</param>
+    public static Rect GetWindowRectAroundCapture(Rect captureRect, double scale, Thickness frameEdges, Size minimumWindowSize)
+    {
+        double edgesWidth = frameEdges.Left + frameEdges.Right;
+        double edgesHeight = frameEdges.Top + frameEdges.Bottom;
+        double width = Math.Max((captureRect.Width * scale) + edgesWidth, minimumWindowSize.Width);
+        double height = Math.Max((captureRect.Height * scale) + edgesHeight, minimumWindowSize.Height);
+
+        double centerX = captureRect.Left + (captureRect.Width / 2.0);
+        double centerY = captureRect.Top + (captureRect.Height / 2.0);
+
+        return new Rect(
+            centerX - ((width - edgesWidth) / 2.0) - frameEdges.Left,
+            centerY - ((height - edgesHeight) / 2.0) - frameEdges.Top,
+            width,
+            height);
     }
 
     public static double StepScale(double currentScale, int direction)

@@ -22,12 +22,18 @@ public class OutputUtilities
             // instead of splicing raw text at a stale cursor position (which corrupts whatever
             // row happens to sit there). Applies regardless of whether table mode produced
             // real column structure or a single plain-text value.
-            if (Window.GetWindow(destinationTextBox) is EditTextWindow { IsSpreadsheetMode: true } destinationEtw
-                && destinationEtw.TryInsertGrabbedTextIntoSpreadsheet(grabbedText))
+            EditTextWindow? destinationEtw = Window.GetWindow(destinationTextBox) as EditTextWindow;
+            if (destinationEtw is { IsSpreadsheetMode: true }
+                && destinationEtw.TryInsertGrabbedTextIntoSpreadsheet(grabbedText, isTable: isTable))
             {
                 destinationTextBox.Focus();
                 return;
             }
+
+            // A table grab into a window in another mode is sized to fit when it next switches to
+            // spreadsheet mode, so its long cells aren't cut off there.
+            if (isTable)
+                destinationEtw?.RequestSpreadsheetAutoFit();
 
             // Do it this way instead of append text because it inserts the text at the cursor
             // Then puts the cursor at the end of the newly added text

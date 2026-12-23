@@ -23,6 +23,8 @@ internal class AddWordBorder : Operation, IUndoRedoOperation
 
     public UndoRedoOperation GetUndoRedoOperation() => UndoRedoOperation.AddWordBorder;
 
+    public IEnumerable<WordBorder> GetWordBorders() => [WordBorder];
+
     public void Undo()
     {
         Canvas.Children.Remove(WordBorder);

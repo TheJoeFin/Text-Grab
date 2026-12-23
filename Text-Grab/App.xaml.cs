@@ -96,6 +96,7 @@ public partial class App : System.Windows.Application
             case TextGrabMode.GrabFrame:
                 GrabFrame gf = new();
                 gf.Show();
+                gf.Activate();
                 break;
             case TextGrabMode.EditText:
                 EditTextWindow manipulateTextWindow = new();

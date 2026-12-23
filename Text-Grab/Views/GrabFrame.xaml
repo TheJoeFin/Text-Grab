@@ -351,6 +351,12 @@
                             IsChecked="{Binding IsChecked, ElementName=TableToggleButton, Mode=TwoWay}" />
                         <MenuItem x:Name="EditTableMenuItem" Header="Table">
                             <MenuItem
+                                x:Name="CopyTableMenuItem"
+                                Click="CopyTableMenuItem_Click"
+                                Header="Copy Table"
+                                ToolTip="Copy the table's cells, to paste as a table" />
+                            <Separator />
+                            <MenuItem
                                 x:Name="AddTableRowMenuItem"
                                 Click="AddTableRowMenuItem_Click"
                                 Header="Add Row" />
@@ -358,6 +364,45 @@
                                 x:Name="AddTableColumnMenuItem"
                                 Click="AddTableColumnMenuItem_Click"
                                 Header="Add Column" />
+                            <MenuItem
+                                x:Name="ResetTableDividersMenuItem"
+                                Click="ResetTableDividersMenuItem_Click"
+                                Header="Reset Dividers"
+                                ToolTip="Undo every added and removed divider and the dragged table bounds" />
+                            <MenuItem
+                                x:Name="MergeWordsIntoCellsMenuItem"
+                                Click="MergeWordsIntoCellsMenuItem_Click"
+                                Header="Merge Words into Cells"
+                                ToolTip="Join the boxes that share a cell into one box per cell" />
+                            <Separator />
+                            <MenuItem x:Name="TableGridSourceMenuItem" Header="Find Grid From">
+                                <MenuItem
+                                    x:Name="TableGridAutoMenuItem"
+                                    Click="TableGridSourceMenuItem_Click"
+                                    Header="Automatic"
+                                    IsCheckable="True"
+                                    Tag="Auto"
+                                    ToolTip="The PDF's table lines when it has them, otherwise how the text lines up" />
+                                <MenuItem
+                                    x:Name="TableGridRulingLinesMenuItem"
+                                    Click="TableGridSourceMenuItem_Click"
+                                    Header="PDF Lines"
+                                    IsCheckable="True"
+                                    Tag="RulingLines"
+                                    ToolTip="The cell borders drawn in the PDF" />
+                                <MenuItem
+                                    x:Name="TableGridTextAlignmentMenuItem"
+                                    Click="TableGridSourceMenuItem_Click"
+                                    Header="Text Alignment"
+                                    IsCheckable="True"
+                                    Tag="TextAlignment"
+                                    ToolTip="Gaps between columns and rows of text" />
+                            </MenuItem>
+                            <MenuItem
+                                x:Name="SkipEmptyTableRowsMenuItem"
+                                Click="SkipEmptyTableRowsMenuItem_Click"
+                                Header="Skip Empty Rows"
+                                IsCheckable="True" />
                             <Separator />
                             <MenuItem
                                 x:Name="CancelTablePlacementMenuItem"
@@ -391,7 +436,7 @@
                             InputGestureText="Del" />
                         <Separator />
                     </MenuItem>
-                    <MenuItem Header="View">
+                    <MenuItem AutomationProperties.AutomationId="GrabFrame.Menu.View" Header="View">
                         <ui:MenuItem
                             x:Name="NoScrollBehaviorMenuItem"
                             Click="ScrollBehaviorMenuItem_Click"
@@ -416,6 +461,75 @@
                             Header="Zoom when frozen"
                             IsCheckable="True"
                             Tag="ZoomWhenFrozen" />
+                        <Separator />
+                        <MenuItem AutomationProperties.AutomationId="GrabFrame.Menu.FreezeBehavior" Header="Freeze Behavior">
+                            <MenuItem
+                                x:Name="FreezeNeverMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.Freeze.Never"
+                                Click="FreezeBehaviorMenuItem_Click"
+                                Header="Never automatically"
+                                IsCheckable="True"
+                                Tag="Never" />
+                            <MenuItem
+                                x:Name="FreezeFocusLostMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.Freeze.FocusLost"
+                                Click="FreezeBehaviorMenuItem_Click"
+                                Header="When focus is lost (default)"
+                                IsCheckable="True"
+                                Tag="FocusLost" />
+                            <MenuItem
+                                x:Name="FreezeFrameLoadedMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.Freeze.FrameLoaded"
+                                Click="FreezeBehaviorMenuItem_Click"
+                                Header="When the frame loads"
+                                IsCheckable="True"
+                                Tag="FrameLoaded" />
+                            <Separator />
+                            <MenuItem
+                                x:Name="UnfreezeOnMoveMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.Freeze.UnfreezeOnMove"
+                                Click="UnfreezeOnMoveMenuItem_Click"
+                                Header="Unfreeze when moved"
+                                IsCheckable="True" />
+                        </MenuItem>
+                        <MenuItem AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab" Header="Auto-Grab">
+                            <MenuItem
+                                x:Name="AutoGrabButtonOnlyMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab.GrabButton"
+                                Click="AutoGrabModeMenuItem_Click"
+                                Header="Off, Grab button only (default)"
+                                IsCheckable="True"
+                                Tag="GrabButton" />
+                            <Separator />
+                            <MenuItem
+                                x:Name="AutoGrabTimerMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab.Timer"
+                                Click="AutoGrabModeMenuItem_Click"
+                                Header="On a timer"
+                                IsCheckable="True"
+                                Tag="Timer" />
+                            <MenuItem
+                                x:Name="AutoGrabImageChangedMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab.ImageChanged"
+                                Click="AutoGrabModeMenuItem_Click"
+                                Header="When the image changes"
+                                IsCheckable="True"
+                                Tag="ImageChanged" />
+                            <MenuItem
+                                x:Name="AutoGrabTextChangedMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab.TextChanged"
+                                Click="AutoGrabModeMenuItem_Click"
+                                Header="When any text changes"
+                                IsCheckable="True"
+                                Tag="TextChanged" />
+                            <MenuItem
+                                x:Name="AutoGrabNewTextMenuItem"
+                                AutomationProperties.AutomationId="GrabFrame.Menu.AutoGrab.NewText"
+                                Click="AutoGrabModeMenuItem_Click"
+                                Header="New text only"
+                                IsCheckable="True"
+                                Tag="NewText" />
+                        </MenuItem>
                         <Separator />
                         <MenuItem
                             x:Name="ScaleUpMenuItem"
@@ -919,34 +1033,79 @@
                             </Button>
                         </Grid>
                     </Border>
+                </Grid>
+            </Border>
+            <!--
+                Status strip for short messages. Edge to edge in the toolbar's colors and joined to it, so it reads as part of
+                Text Grab and not of the app underneath. It covers the last lines of the content for a moment rather than take
+                a row of its own: resizing the content would move the words and make a live frame read the screen again.
+            -->
+            <Border
+                x:Name="FrameMessageBorder"
+                Grid.Row="1"
+                VerticalAlignment="Bottom"
+                AutomationProperties.AutomationId="GrabFrame.Status"
+                Visibility="Collapsed">
+                <Grid>
+                    <!--  Clicks go through to the content, except on the close button.  -->
                     <Border
-                        x:Name="FrameMessageBorder"
-                        MaxWidth="420"
-                        Margin="16,16,16,20"
-                        Padding="12,8"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Bottom"
-                        AutomationProperties.AutomationId="GrabFrame.Status"
-                        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                        Padding="12,6,40,6"
+                        Background="{ui:ThemeResource ApplicationBackgroundBrush}"
                         BorderBrush="{ui:ThemeResource ControlStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        IsHitTestVisible="False"
-                        Visibility="Collapsed">
-                        <Border.Effect>
-                            <DropShadowEffect
-                                BlurRadius="12"
-                                Direction="270"
-                                Opacity="0.35"
-                                ShadowDepth="3"
-                                Color="Black" />
-                        </Border.Effect>
-                        <TextBlock
-                            x:Name="FrameMessageTextBlock"
-                            AutomationProperties.AutomationId="GrabFrame.StatusText"
-                            TextAlignment="Center"
-                            TextWrapping="Wrap" />
+                        BorderThickness="0,1,0,0"
+                        IsHitTestVisible="False">
+                        <DockPanel>
+                            <ui:SymbolIcon
+                                Margin="0,0,8,0"
+                                VerticalAlignment="Top"
+                                DockPanel.Dock="Left"
+                                FontSize="16"
+                                Foreground="{ui:ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Symbol="Info24" />
+                            <TextBlock
+                                x:Name="FrameMessageTextBlock"
+                                VerticalAlignment="Center"
+                                AutomationProperties.AutomationId="GrabFrame.StatusText"
+                                FontSize="12"
+                                Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                TextWrapping="Wrap" />
+                        </DockPanel>
                     </Border>
+                    <Button
+                        x:Name="FrameMessageCloseButton"
+                        Width="24"
+                        Height="24"
+                        Margin="0,3,8,0"
+                        Padding="0"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        AutomationProperties.AutomationId="GrabFrame.StatusCloseButton"
+                        AutomationProperties.Name="Close message"
+                        Click="FrameMessageCloseButton_Click"
+                        Style="{StaticResource SymbolButton}"
+                        ToolTip="Close message">
+                        <Grid Width="22" Height="22">
+                            <!--
+                                Empties over the time the message stays up. Dashes are measured in stroke widths: the line runs
+                                along a circle 20 across and is 2 wide, so once around is 10 pi.
+                            -->
+                            <Ellipse
+                                x:Name="FrameMessageCountdownRing"
+                                RenderTransformOrigin="0.5,0.5"
+                                Stroke="{ui:ThemeResource AccentTextFillColorPrimaryBrush}"
+                                StrokeDashArray="31.416 31.416"
+                                StrokeThickness="2">
+                                <Ellipse.RenderTransform>
+                                    <RotateTransform Angle="-90" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <ui:SymbolIcon
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                FontSize="11"
+                                Symbol="Dismiss24" />
+                        </Grid>
+                    </Button>
                 </Grid>
             </Border>
             <!--  Template Save Panel (collapsed by default, shown when Save as Template is toggled)  -->
@@ -1026,6 +1185,13 @@
                             IsCheckable="True"
                             IsChecked="True"
                             Tag="Freeze" />
+                        <MenuItem
+                            x:Name="ShowAutoGrabToolMenuItem"
+                            Click="ToggleBottomBarToolMenuItem_Click"
+                            Header="Auto-Grab"
+                            IsCheckable="True"
+                            IsChecked="True"
+                            Tag="AutoGrab" />
                         <MenuItem
                             x:Name="ShowTableToolMenuItem"
                             Click="ToggleBottomBarToolMenuItem_Click"
@@ -1215,6 +1381,20 @@
                         </ToggleButton>
 
                         <ToggleButton
+                            x:Name="AutoGrabToggleButton"
+                            Width="30"
+                            Height="30"
+                            Margin="6,0,0,0"
+                            AutomationProperties.AutomationId="GrabFrame.AutoGrabToggle"
+                            AutomationProperties.Name="Auto-grab to Edit Text Window"
+                            Click="AutoGrabToggleButton_Click"
+                            Style="{StaticResource ToggleSymbolButton}"
+                            ToolTip="Start auto-grab: add text to the end of the Edit Text Window as it is read"
+                            Visibility="Collapsed">
+                            <ui:SymbolIcon Symbol="ArrowRepeatAll24" />
+                        </ToggleButton>
+
+                        <ToggleButton
                             x:Name="TableToggleButton"
                             Width="30"
                             Height="30"
@@ -1227,6 +1407,11 @@
                             <ToggleButton.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem
+                                        x:Name="TableToggleCopyTableMenuItem"
+                                        Click="CopyTableMenuItem_Click"
+                                        Header="Copy Table" />
+                                    <Separator />
+                                    <MenuItem
                                         x:Name="TableToggleAddRowMenuItem"
                                         Click="AddTableRowMenuItem_Click"
                                         Header="Add Row" />
@@ -1234,6 +1419,14 @@
                                         x:Name="TableToggleAddColumnMenuItem"
                                         Click="AddTableColumnMenuItem_Click"
                                         Header="Add Column" />
+                                    <MenuItem
+                                        x:Name="TableToggleResetDividersMenuItem"
+                                        Click="ResetTableDividersMenuItem_Click"
+                                        Header="Reset Dividers" />
+                                    <MenuItem
+                                        x:Name="TableToggleMergeWordsIntoCellsMenuItem"
+                                        Click="MergeWordsIntoCellsMenuItem_Click"
+                                        Header="Merge Words into Cells" />
                                     <Separator />
                                     <MenuItem
                                         x:Name="TableToggleCancelPlacementMenuItem"

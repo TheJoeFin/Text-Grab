@@ -21,6 +21,7 @@ public enum UndoRedoOperation
     ChangeWord,
     RemoveWordBorder,
     ResizeWordBorder,
+    ChangeState,
 }
 
 public interface IUndoRedoOperation
@@ -32,6 +33,12 @@ public interface IUndoRedoOperation
     UndoRedoOperation GetUndoRedoOperation();
 
     uint TransactionId { get; }
+
+    /// <summary>The word boxes the operation holds, some of which may be off the canvas.</summary>
+    IEnumerable<WordBorder> GetWordBorders() => [];
+
+    /// <summary>Scales the positions the operation itself remembers, when the canvas is scaled.</summary>
+    void ScaleStoredPositions(double widthScale, double heightScale) { }
 }
 
 public struct GrabFrameOperationArgs
@@ -48,9 +55,9 @@ public struct GrabFrameOperationArgs
 
     public Rect NewSize { get; set; }
 
-    public string OldWord { get; set; }
+    public string OldDisplayText { get; set; }
 
-    public string NewWord { get; set; }
+    public string NewDisplayText { get; set; }
 
     public Image DestinationImage { get; set; }
 

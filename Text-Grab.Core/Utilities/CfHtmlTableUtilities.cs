@@ -70,16 +70,8 @@ public static class CfHtmlTableUtilities
     {
         string fragment = ExtractHtmlFragment(cfHtml);
         List<List<string>> table = ParseHtmlTableToGrid(fragment);
-        if (table.Count == 0)
-            return string.Empty;
-
-        StringBuilder sb = new();
-        for (int r = 0; r < table.Count; r++)
-        {
-            if (r > 0) sb.Append('\n');
-            sb.Append(string.Join("\t", table[r]));
-        }
-        return sb.ToString();
+        // Quoted where needed, so a cell with several lines stays one cell.
+        return TableTextBuilder.ToTabSeparatedText(table, "\n");
     }
 
     private static string ExtractHtmlFragment(string cfHtml)
@@ -293,7 +285,10 @@ public static class CfHtmlTableUtilities
         if (string.IsNullOrEmpty(html))
             return string.Empty;
 
-        html = Regex.Replace(html, @"<br\s*/?>", " ", RegexOptions.IgnoreCase);
+        // Line breaks in the markup are only space; a <br> (which Excel writes with attributes) is
+        // the cell's own line break.
+        html = Regex.Replace(html, @"[ \t]*[\r\n]\s*", " ");
+        html = Regex.Replace(html, @" ?<br\b[^>]*> ?", "\n", RegexOptions.IgnoreCase);
         html = Regex.Replace(html, @"<[^>]*>", string.Empty);
         html = WebUtility.HtmlDecode(html);
 

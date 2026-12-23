@@ -121,6 +121,32 @@ public enum ScrollBehavior
     ZoomWhenFrozen = 3,
 }
 
+/// <summary>When a Grab Frame showing the live screen freezes by itself.</summary>
+public enum GrabFrameFreezeBehavior
+{
+    // Stays live until the user freezes it.
+    Never = 0,
+    // Freezes when another window is activated (default).
+    FocusLost = 1,
+    // Freezes once, on its first capture after opening.
+    FrameLoaded = 2,
+}
+
+/// <summary>When a Grab Frame with auto-grab running sends its text to the Edit Text Window by itself.</summary>
+public enum GrabFrameAutoGrabMode
+{
+    // Only the Grab button grabs (default).
+    GrabButton = 0,
+    // Everything, at a set interval.
+    Timer = 1,
+    // Everything, each time the image behind the frame changes.
+    ImageChanged = 2,
+    // Everything, when the text differs from what was last grabbed.
+    TextChanged = 3,
+    // Only lines that have not been grabbed yet.
+    NewText = 4,
+}
+
 public enum GrabFrameBorderStyle
 {
     // Follow the app light/dark theme (current behavior).

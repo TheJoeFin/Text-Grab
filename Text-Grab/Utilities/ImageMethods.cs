@@ -186,6 +186,13 @@ public static class ImageMethods
 
     public static Bitmap BitmapSourceToBitmap(BitmapSource source)
     {
+        // CopyPixels copies the source's own bytes without converting them. An image opened from a file keeps
+        // its format (a gray or palette PNG has one byte per pixel, some images three), so those are converted
+        // to 32 bits first; copied as they are, each row's bytes fill only part of the row and the picture comes
+        // out squeezed. The 32-bit BGRA formats are copied as before.
+        if (source.Format != PixelFormats.Pbgra32 && source.Format != PixelFormats.Bgra32)
+            source = new FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
+
         Bitmap bmp = new(
           source.PixelWidth,
           source.PixelHeight,

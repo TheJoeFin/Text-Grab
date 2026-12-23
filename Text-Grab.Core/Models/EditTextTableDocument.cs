@@ -25,7 +25,9 @@ public enum EtwStructuredTextFormat
     Xml
 }
 
-public sealed record EditTextTableWrappedCell(int RowIndex, int ColumnIndex);
+/// <param name="IsAutoFit">Wrapped by <see cref="EditTextTableDocument.AutoFitColumns"/>, which works its own
+/// wraps out again each time, rather than by the user, whose wraps stay.</param>
+public sealed record EditTextTableWrappedCell(int RowIndex, int ColumnIndex, bool IsAutoFit = false);
 
 public sealed class EditTextTableDocument
 {
@@ -58,6 +60,13 @@ public sealed class EditTextTableDocument
 
     public List<double?> ColumnWidths { get; set; } = [];
 
+    /// <summary>
+    /// The width <see cref="AutoFitColumns"/> last gave each column (null for none), to tell those
+    /// from widths the user set. Parallel to <see cref="ColumnWidths"/>, so a column takes it along
+    /// when it moves, and undo puts it back.
+    /// </summary>
+    public List<double?> AutoFitColumnWidths { get; set; } = [];
+
     public List<double?> RowHeights { get; set; } = [];
 
     public List<EditTextTableWrappedCell> WrappedCells { get; set; } = [];
@@ -84,6 +93,75 @@ public sealed class EditTextTableDocument
             ?? TryCreateXmlDocument(safeText, newlineSequence, minimumRowCount, minimumColumnCount)
             ?? TryCreateHeuristicDelimitedDocument(safeText, newlineSequence, minimumRowCount, minimumColumnCount)
             ?? CreatePlainTextDocument(safeText, newlineSequence, minimumRowCount, minimumColumnCount);
+
+        document.EnsureMinimumSize();
+        return document;
+    }
+
+    /// <summary>
+    /// The document for text known to be a tab-separated table, such as a table grab. Unlike
+    /// <see cref="CreateFromText"/> it doesn't have to look like one: a table of one column keeps
+    /// its cells whole, quoted ones with line breaks included.
+    /// </summary>
+    public static EditTextTableDocument CreateFromTabSeparatedText(
+        string? text,
+        int minimumRowCount = DefaultMinimumRowCount,
+        int minimumColumnCount = DefaultMinimumColumnCount)
+    {
+        string safeText = text ?? string.Empty;
+        List<List<string>> rows = safeText.Length == 0 ? [] : ParseDelimitedText(safeText, '\t');
+        return CreateTabSeparatedDocument(safeText, rows, minimumRowCount, minimumColumnCount);
+    }
+
+    /// <summary>
+    /// The document for lines of text among which a one-column table may have been written, such as
+    /// a table grab in a text editor. Only quotes the table's writer would have put there are read:
+    /// those around a value that needs them (<see cref="NeedsQuotes"/>). A line that is simply in
+    /// quotes ("No way.") keeps them. Returns null when there are none to read, so the text is no
+    /// different from plain lines.
+    /// </summary>
+    public static EditTextTableDocument? TryCreateFromTextWithQuotedCells(
+        string? text,
+        int minimumRowCount = DefaultMinimumRowCount,
+        int minimumColumnCount = DefaultMinimumColumnCount)
+    {
+        if (string.IsNullOrEmpty(text))
+            return null;
+
+        bool hasQuotedCells = false;
+        List<List<string>> rows = ParseDelimitedText(text, '\t', value =>
+        {
+            bool isWrittenAsCell = NeedsQuotes(value, '\t');
+            hasQuotedCells |= isWrittenAsCell;
+            return isWrittenAsCell;
+        });
+
+        return hasQuotedCells
+            ? CreateTabSeparatedDocument(text, rows, minimumRowCount, minimumColumnCount)
+            : null;
+    }
+
+    private static EditTextTableDocument CreateTabSeparatedDocument(
+        string safeText,
+        List<List<string>> rows,
+        int minimumRowCount,
+        int minimumColumnCount)
+    {
+        TrimParserAddedTerminalRow(safeText, rows);
+        int columnCount = rows.Count == 0 ? 1 : rows.Max(row => row.Count);
+
+        EditTextTableDocument document = new()
+        {
+            Format = EtwStructuredTextFormat.Tsv,
+            Delimiter = "\t",
+            NewLineSequence = DetectNewLineSequence(safeText),
+            ColumnNames = BuildGenericColumnNames(columnCount),
+            Rows = rows,
+            RowCount = rows.Count,
+            ColumnCount = columnCount,
+            MinimumRowCount = minimumRowCount,
+            MinimumColumnCount = minimumColumnCount,
+        };
 
         document.EnsureMinimumSize();
         return document;
@@ -118,21 +196,124 @@ public sealed class EditTextTableDocument
     /// Splits tab/newline delimited text (e.g. clipboard or OCR table output) into a grid of
     /// cell values, one string array per row. Trims the trailing empty row artifact produced by
     /// a final newline.
+    /// <para>
+    /// A field that starts with a double quote is read the way spreadsheets write it: up to the
+    /// closing quote, so it can hold tabs and line breaks, with "" standing for one quote. A quote
+    /// anywhere else is ordinary text.
+    /// </para>
     /// </summary>
-    public static List<string[]> ParseTabSeparatedRows(string? text)
+    /// <param name="readQuotedFields">False for text that isn't a table, such as grabbed prose, where
+    /// a leading quote is always ordinary text.</param>
+    public static List<string[]> ParseTabSeparatedRows(string? text, bool readQuotedFields = true)
     {
         if (string.IsNullOrEmpty(text))
             return [];
 
-        string[] lines = text.Split('\n');
         List<string[]> rows = [];
-        foreach (string line in lines)
-            rows.Add(line.TrimEnd('\r').Split('\t'));
+        List<string> currentRow = [];
+        StringBuilder currentField = new();
+        int index = 0;
+
+        while (index <= text.Length)
+        {
+            bool isFieldStart = readQuotedFields && currentField.Length == 0;
+            if (isFieldStart && index < text.Length && text[index] == '"'
+                && TryReadQuotedField(text, index, '\t', out string quotedValue, out int nextIndex))
+            {
+                currentField.Append(quotedValue);
+                index = nextIndex;
+                continue;
+            }
+
+            if (index == text.Length)
+            {
+                currentRow.Add(currentField.ToString().TrimEnd('\r'));
+                rows.Add([.. currentRow]);
+                break;
+            }
+
+            char character = text[index];
+            if (character == '\t')
+            {
+                currentRow.Add(currentField.ToString());
+                currentField.Clear();
+            }
+            else if (character == '\n')
+            {
+                currentRow.Add(currentField.ToString().TrimEnd('\r'));
+                currentField.Clear();
+                rows.Add([.. currentRow]);
+                currentRow = [];
+            }
+            else
+            {
+                currentField.Append(character);
+            }
+
+            index++;
+        }
 
         while (rows.Count > 1 && rows[^1].Length == 1 && rows[^1][0].Length == 0)
             rows.RemoveAt(rows.Count - 1);
 
         return rows;
+    }
+
+    /// <summary>
+    /// Reads a quoted field starting at the opening quote at <paramref name="start"/>. Succeeds
+    /// only when the closing quote is followed by <paramref name="delimiter"/>, a line break or the
+    /// end of the text, so a field that merely starts with a quote mark ("Hi" she said) is left as
+    /// plain text. With <paramref name="allowTrailingSpace"/> there may be spaces after the closing
+    /// quote; <paramref name="nextIndex"/> is then the first of them.
+    /// </summary>
+    private static bool TryReadQuotedField(
+        string text,
+        int start,
+        char delimiter,
+        out string value,
+        out int nextIndex,
+        bool allowTrailingSpace = false)
+    {
+        StringBuilder builder = new();
+        int index = start + 1;
+
+        while (index < text.Length)
+        {
+            char character = text[index];
+            if (character != '"')
+            {
+                builder.Append(character);
+                index++;
+                continue;
+            }
+
+            if (index + 1 < text.Length && text[index + 1] == '"')
+            {
+                builder.Append('"');
+                index += 2;
+                continue;
+            }
+
+            int afterQuote = index + 1;
+            int fieldEnd = afterQuote;
+            while (allowTrailingSpace && fieldEnd < text.Length && text[fieldEnd] == ' ')
+                fieldEnd++;
+
+            bool endsField = fieldEnd == text.Length
+                || text[fieldEnd] == delimiter
+                || text[fieldEnd] is '\n' or '\r';
+
+            if (!endsField)
+                break;
+
+            value = builder.ToString();
+            nextIndex = afterQuote;
+            return true;
+        }
+
+        value = string.Empty;
+        nextIndex = start;
+        return false;
     }
 
     /// <summary>
@@ -157,6 +338,35 @@ public sealed class EditTextTableDocument
         }
 
         return 0;
+    }
+
+    /// <summary>Writes <paramref name="gridRows"/> with its first cell at the given one, growing the document to fit.</summary>
+    public void WriteGrid(IReadOnlyList<string[]> gridRows, int startRow, int startColumn)
+    {
+        ArgumentNullException.ThrowIfNull(gridRows);
+        if (gridRows.Count == 0)
+            return;
+
+        int requiredRows = startRow + gridRows.Count;
+        int requiredColumns = startColumn + gridRows.Max(row => row.Length);
+        RowCount = Math.Max(RowCount, requiredRows);
+        ColumnCount = Math.Max(ColumnCount, requiredColumns);
+        MinimumRowCount = Math.Max(MinimumRowCount, requiredRows);
+        MinimumColumnCount = Math.Max(MinimumColumnCount, requiredColumns);
+        EnsureMinimumSize();
+
+        for (int row = 0; row < gridRows.Count; row++)
+        {
+            for (int column = 0; column < gridRows[row].Length; column++)
+                Rows[startRow + row][startColumn + column] = gridRows[row][column];
+        }
+
+        // One column of plain text has no way to write a cell with several lines; a table does.
+        if (Format == EtwStructuredTextFormat.PlainText
+            && gridRows.Any(row => row.Any(cell => cell.IndexOfAny(['\r', '\n']) >= 0)))
+        {
+            Format = EtwStructuredTextFormat.Tsv;
+        }
     }
 
     public string SerializeToText()
@@ -201,6 +411,7 @@ public sealed class EditTextTableDocument
                 : cell)];
         ColumnNames.Insert(insertIndex, nameToInsert);
         ColumnWidths.Insert(insertIndex, null);
+        AutoFitColumnWidths.Insert(insertIndex, null);
         foreach (List<string> row in Rows)
             row.Insert(insertIndex, string.Empty);
 
@@ -241,6 +452,8 @@ public sealed class EditTextTableDocument
         ColumnNames.RemoveAt(columnIndex);
         if (columnIndex < ColumnWidths.Count)
             ColumnWidths.RemoveAt(columnIndex);
+        if (columnIndex < AutoFitColumnWidths.Count)
+            AutoFitColumnWidths.RemoveAt(columnIndex);
         foreach (List<string> row in Rows)
         {
             if (columnIndex < row.Count)
@@ -278,6 +491,7 @@ public sealed class EditTextTableDocument
         ColumnNames.RemoveAt(fromIndex);
         ColumnNames.Insert(toIndex, columnName);
         MoveListItem(ColumnWidths, fromIndex, toIndex);
+        MoveListItem(AutoFitColumnWidths, fromIndex, toIndex);
 
         foreach (List<string> row in Rows)
         {
@@ -318,9 +532,10 @@ public sealed class EditTextTableDocument
         MinimumColumnCount = Math.Max(1, originalMinimumRowCount);
         ColumnNames = BuildGenericColumnNames(Math.Max(1, ColumnCount));
         ColumnWidths = [];
+        AutoFitColumnWidths = [];
         RowHeights = [];
         WrappedCells = [.. WrappedCells
-            .Select(cell => new EditTextTableWrappedCell(cell.ColumnIndex, cell.RowIndex))];
+            .Select(cell => cell with { RowIndex = cell.ColumnIndex, ColumnIndex = cell.RowIndex })];
         EnsureMinimumSize();
     }
 
@@ -357,6 +572,12 @@ public sealed class EditTextTableDocument
         while (ColumnWidths.Count > requiredColumns)
             ColumnWidths.RemoveAt(ColumnWidths.Count - 1);
 
+        while (AutoFitColumnWidths.Count < requiredColumns)
+            AutoFitColumnWidths.Add(null);
+
+        while (AutoFitColumnWidths.Count > requiredColumns)
+            AutoFitColumnWidths.RemoveAt(AutoFitColumnWidths.Count - 1);
+
         foreach (List<string> row in Rows)
             while (row.Count < requiredColumns)
                 row.Add(string.Empty);
@@ -382,7 +603,10 @@ public sealed class EditTextTableDocument
         source.EnsureMinimumSize();
 
         for (int columnIndex = 0; columnIndex < Math.Min(ColumnWidths.Count, source.ColumnWidths.Count); columnIndex++)
+        {
             ColumnWidths[columnIndex] = source.ColumnWidths[columnIndex];
+            AutoFitColumnWidths[columnIndex] = source.AutoFitColumnWidths[columnIndex];
+        }
 
         for (int rowIndex = 0; rowIndex < Math.Min(RowHeights.Count, source.RowHeights.Count); rowIndex++)
             RowHeights[rowIndex] = source.RowHeights[rowIndex];
@@ -412,7 +636,7 @@ public sealed class EditTextTableDocument
     public bool IsCellWrapped(int rowIndex, int columnIndex)
     {
         EnsureMinimumSize();
-        return WrappedCells.Contains(new EditTextTableWrappedCell(rowIndex, columnIndex));
+        return WrappedCells.Any(cell => cell.RowIndex == rowIndex && cell.ColumnIndex == columnIndex);
     }
 
     public void SetCellWrap(int rowIndex, int columnIndex, bool shouldWrap)
@@ -427,18 +651,120 @@ public sealed class EditTextTableDocument
             return;
         }
 
-        EditTextTableWrappedCell wrappedCell = new(rowIndex, columnIndex);
+        // Either way this takes the place of a wrap from auto-fitting.
+        WrappedCells.RemoveAll(cell => cell.RowIndex == rowIndex && cell.ColumnIndex == columnIndex);
         if (shouldWrap)
+            WrappedCells.Add(new EditTextTableWrappedCell(rowIndex, columnIndex));
+
+        NormalizeWrappedCells();
+    }
+
+    /// <summary>
+    /// The columns with a width of their own: neither <paramref name="defaultWidth"/> nor the one
+    /// <see cref="AutoFitColumns"/> gave them.
+    /// </summary>
+    public HashSet<int> GetManuallySizedColumns(double defaultWidth)
+    {
+        EnsureMinimumSize();
+
+        const double tolerance = 1;
+        HashSet<int> columns = [];
+        for (int columnIndex = 0; columnIndex < ColumnWidths.Count; columnIndex++)
         {
-            if (!WrappedCells.Contains(wrappedCell))
-                WrappedCells.Add(wrappedCell);
+            if (ColumnWidths[columnIndex] is not double width || Math.Abs(width - defaultWidth) <= tolerance)
+                continue;
+
+            if (AutoFitColumnWidths[columnIndex] is double autoFitWidth && Math.Abs(width - autoFitWidth) <= tolerance)
+                continue;
+
+            columns.Add(columnIndex);
         }
-        else
+
+        return columns;
+    }
+
+    /// <summary>
+    /// Sizes each column with text to its widest line (plus <paramref name="cellPadding"/>), between
+    /// <paramref name="minimumWidth"/> and <paramref name="maximumWidth"/>, and wraps the cells that
+    /// hold a line break or are still wider than their column, so their rows grow to show all of
+    /// the text. Columns in <paramref name="columnsToKeep"/> keep their width, and their cells wrap
+    /// to it; empty columns keep theirs too. Cells an earlier call wrapped that no longer need it
+    /// are unwrapped; ones the user wrapped stay wrapped. Returns the columns it sized.
+    /// </summary>
+    public List<int> AutoFitColumns(
+        Func<string, double> measureTextWidth,
+        double minimumWidth,
+        double maximumWidth,
+        double cellPadding,
+        IReadOnlyCollection<int>? columnsToKeep = null)
+    {
+        ArgumentNullException.ThrowIfNull(measureTextWidth);
+        EnsureMinimumSize();
+
+        List<int> fittedColumns = [];
+        int rowLimit = Math.Min(RowCount, Rows.Count);
+
+        // The cells may hold other text by now: those that still need to wrap are added again below.
+        WrappedCells.RemoveAll(cell => cell.IsAutoFit);
+
+        for (int columnIndex = 0; columnIndex < ColumnCount && columnIndex < ColumnWidths.Count; columnIndex++)
         {
-            WrappedCells.RemoveAll(cell => cell == wrappedCell);
+            double[] lineWidths = new double[rowLimit];
+            double widestLine = 0;
+            for (int rowIndex = 0; rowIndex < rowLimit; rowIndex++)
+            {
+                string cell = columnIndex < Rows[rowIndex].Count ? Rows[rowIndex][columnIndex] ?? string.Empty : string.Empty;
+                if (cell.Length == 0)
+                    continue;
+
+                lineWidths[rowIndex] = MeasureWidestLine(cell, measureTextWidth);
+                widestLine = Math.Max(widestLine, lineWidths[rowIndex]);
+            }
+
+            if (widestLine <= 0)
+                continue;
+
+            double width;
+            if (columnsToKeep?.Contains(columnIndex) is true)
+            {
+                width = ColumnWidths[columnIndex] ?? minimumWidth;
+            }
+            else
+            {
+                width = Math.Clamp(widestLine + cellPadding, minimumWidth, Math.Max(minimumWidth, maximumWidth));
+                ColumnWidths[columnIndex] = width;
+                AutoFitColumnWidths[columnIndex] = width;
+                fittedColumns.Add(columnIndex);
+            }
+
+            for (int rowIndex = 0; rowIndex < rowLimit; rowIndex++)
+            {
+                string cell = columnIndex < Rows[rowIndex].Count ? Rows[rowIndex][columnIndex] ?? string.Empty : string.Empty;
+                bool needsWrap = cell.Contains('\n') || cell.Contains('\r') || lineWidths[rowIndex] + cellPadding > width + 0.5;
+                if (!needsWrap)
+                    continue;
+
+                // Added in bulk: SetCellWrap tidies the whole list for each cell.
+                WrappedCells.Add(new EditTextTableWrappedCell(rowIndex, columnIndex, IsAutoFit: true));
+                if (rowIndex < RowHeights.Count)
+                    RowHeights[rowIndex] = null;
+            }
         }
 
         NormalizeWrappedCells();
+        return fittedColumns;
+    }
+
+    private static double MeasureWidestLine(string cell, Func<string, double> measureTextWidth)
+    {
+        double widest = 0;
+        foreach (string line in cell.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n', '\r'))
+        {
+            if (line.Length > 0)
+                widest = Math.Max(widest, measureTextWidth(line));
+        }
+
+        return widest;
     }
 
     private string SerializePlainText()
@@ -491,9 +817,11 @@ public sealed class EditTextTableDocument
                 && cell.RowIndex < maxRowCount
                 && cell.ColumnIndex >= 0
                 && cell.ColumnIndex < maxColumnCount)
-            .Distinct()
             .OrderBy(cell => cell.RowIndex)
-            .ThenBy(cell => cell.ColumnIndex)];
+            .ThenBy(cell => cell.ColumnIndex)
+            .ThenBy(cell => cell.IsAutoFit)
+            // The first of each cell's: the user's own wrap, if there is one.
+            .DistinctBy(cell => (cell.RowIndex, cell.ColumnIndex))];
     }
 
     private string SerializeDelimitedText(char delimiter)
@@ -753,42 +1081,35 @@ public sealed class EditTextTableDocument
         return lines.Select(line => new List<string> { line }).ToList();
     }
 
-    private static List<List<string>> ParseDelimitedText(string text, char delimiter)
+    /// <summary>
+    /// Splits delimited text into rows of fields. A field that starts with a double quote and
+    /// closes with one right before a delimiter, a line break or the end is read as one value, so
+    /// it can hold delimiters and line breaks, with "" standing for one quote. Any other quote is
+    /// ordinary text, so a stray one (5" screws) cannot swallow the rest of the table.
+    /// Hand-written lists often have spaces around the quotes (1, "Smith, John" , 30): those are
+    /// allowed and kept in the value. Tab-separated text is written by programs, this one included,
+    /// which quote only from the very start of a field, so there a space makes the quotes text.
+    /// </summary>
+    /// <param name="isQuotedValue">Whether to read a quoted field as the value given; if not, its
+    /// quotes are ordinary text. Null reads them all.</param>
+    private static List<List<string>> ParseDelimitedText(string text, char delimiter, Func<string, bool>? isQuotedValue = null)
     {
+        bool allowSpaceAroundQuotes = delimiter != '\t';
         List<List<string>> rows = [];
         List<string> currentRow = [];
         StringBuilder currentField = new();
-        bool insideQuotes = false;
 
         for (int index = 0; index < text.Length; index++)
         {
             char character = text[index];
 
-            if (insideQuotes)
+            if (character == '"'
+                && IsAtFieldStart()
+                && TryReadQuotedField(text, index, delimiter, out string quotedValue, out int nextIndex, allowSpaceAroundQuotes)
+                && isQuotedValue?.Invoke(quotedValue) is not false)
             {
-                if (character == '"')
-                {
-                    if (index + 1 < text.Length && text[index + 1] == '"')
-                    {
-                        currentField.Append('"');
-                        index++;
-                    }
-                    else
-                    {
-                        insideQuotes = false;
-                    }
-                }
-                else
-                {
-                    currentField.Append(character);
-                }
-
-                continue;
-            }
-
-            if (character == '"')
-            {
-                insideQuotes = true;
+                currentField.Append(quotedValue);
+                index = nextIndex - 1;
                 continue;
             }
 
@@ -819,6 +1140,20 @@ public sealed class EditTextTableDocument
         rows.Add(currentRow);
 
         return rows;
+
+        bool IsAtFieldStart()
+        {
+            if (currentField.Length > 0 && !allowSpaceAroundQuotes)
+                return false;
+
+            for (int i = 0; i < currentField.Length; i++)
+            {
+                if (currentField[i] != ' ')
+                    return false;
+            }
+
+            return true;
+        }
     }
 
     private static bool LooksStructured(List<List<string>> rows)
@@ -884,15 +1219,16 @@ public sealed class EditTextTableDocument
             rows.RemoveAt(rows.Count - 1);
     }
 
+    /// <summary>Whether a value has to be quoted to read back as one field with the same text.</summary>
+    private static bool NeedsQuotes(string value, char delimiter) =>
+        value.Contains(delimiter)
+        || value.Contains('"')
+        || value.Contains('\r')
+        || value.Contains('\n');
+
     private static string EscapeDelimitedValue(string value, char delimiter)
     {
-        bool needsQuotes =
-            value.Contains(delimiter)
-            || value.Contains('"')
-            || value.Contains('\r')
-            || value.Contains('\n');
-
-        if (!needsQuotes)
+        if (!NeedsQuotes(value, delimiter))
             return value;
 
         return $"\"{value.Replace("\"", "\"\"")}\"";

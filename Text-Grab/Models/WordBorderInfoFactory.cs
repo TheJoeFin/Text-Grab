@@ -19,6 +19,7 @@ public static class WordBorderInfoFactory
                 ? wordBorder.DisplayText
                 : string.Empty,
             DisplayLineHeight = wordBorder.DisplayLineHeight,
+            DisplayFontSize = wordBorder.DisplayFontSize,
             KeepSingleLineOutput = wordBorder.KeepSingleLineOutput,
             LineNumber = wordBorder.LineNumber,
             ResultColumnID = wordBorder.ResultColumnID,

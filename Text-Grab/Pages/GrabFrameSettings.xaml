@@ -19,11 +19,108 @@
         <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="Capture behavior" />
 
         <controls:SettingsCard
-            Description="Freeze and run OCR automatically after dragging the frame. When off, a manual OCR button is shown instead of the Refresh button."
+            Description="Run OCR when the frame opens, moves, or the content behind it changes. When off, a manual OCR button is shown instead of the Refresh button."
             HeaderText="Automatically run OCR on capture"
             Icon="{ui:SymbolIcon ScanText24}">
             <ui:ToggleSwitch x:Name="GrabFrameAutoOcrCheckBox" AutomationProperties.AutomationId="Settings.GrabFrame.AutoOcrToggle" Click="GrabFrameAutoOcrCheckBox_Click" />
         </controls:SettingsCard>
+
+        <controls:SettingsExpander
+            Description="Controls when a frame over the live screen freezes by itself. The Freeze button, edits and zooming always freeze it."
+            HeaderText="Freeze behavior"
+            Icon="{ui:SymbolIcon Pause24}">
+            <StackPanel>
+                <RadioButton
+                    x:Name="NeverFreezeRadio"
+                    AutomationProperties.AutomationId="Settings.GrabFrame.Freeze.Never"
+                    Click="FreezeBehaviorRadio_Click"
+                    GroupName="GfFreezeBehavior">
+                    Never automatically — the frame stays live until you freeze it
+                </RadioButton>
+                <RadioButton
+                    x:Name="FocusLostFreezeRadio"
+                    AutomationProperties.AutomationId="Settings.GrabFrame.Freeze.FocusLost"
+                    Click="FreezeBehaviorRadio_Click"
+                    GroupName="GfFreezeBehavior">
+                    When focus is lost — freezes when you switch to another window (default)
+                </RadioButton>
+                <RadioButton
+                    x:Name="FrameLoadedFreezeRadio"
+                    AutomationProperties.AutomationId="Settings.GrabFrame.Freeze.FrameLoaded"
+                    Click="FreezeBehaviorRadio_Click"
+                    GroupName="GfFreezeBehavior">
+                    When the frame loads — freezes once, right after opening
+                </RadioButton>
+            </StackPanel>
+        </controls:SettingsExpander>
+
+        <controls:SettingsCard
+            Description="Dragging a frozen frame makes it live again. Opened images and PDFs, and frames with unsaved edits, stay frozen."
+            HeaderText="Unfreeze when moved"
+            Icon="{ui:SymbolIcon ArrowMove24}">
+            <ui:ToggleSwitch x:Name="GrabFrameUnfreezeOnMoveCheckBox" AutomationProperties.AutomationId="Settings.GrabFrame.UnfreezeOnMoveToggle" Click="GrabFrameUnfreezeOnMoveCheckBox_Click" />
+        </controls:SettingsCard>
+
+        <controls:SettingsExpander
+            Description="Adds text to the end of an Edit Text Window as the frame reads it. Choosing a mode shows an Auto-Grab button on the frame, which starts and stops it. While it runs the frame doesn't freeze by itself or close after a grab."
+            HeaderText="Auto-grab"
+            Icon="{ui:SymbolIcon ArrowRepeatAll24}">
+            <StackPanel>
+                <RadioButton
+                    x:Name="ButtonOnlyAutoGrabRadio"
+                    AutomationProperties.AutomationId="Settings.GrabFrame.AutoGrab.GrabButton"
+                    Click="AutoGrabModeRadio_Click"
+                    GroupName="GfAutoGrabMode">
+                    Off — only the Grab button grabs (default)
+                </RadioButton>
+                <RadioButton
+                    x:Name="TimerAutoGrabRadio"
+                    AutomationProperties.AutomationId="Settings.GrabFrame.AutoGrab.Timer"
+                    Click="AutoGrabModeRadio_Click"
+                    GroupName="GfAutoGrabMode">
+                    On a timer — grabs everything at a set interval
+                </RadioButton>
+                <StackPanel
+                    x:Name="AutoGrabSecondsPanel"
+                    Margin="28,4,0,8"
+                    Orientation="Horizontal">
+                    <TextBlock VerticalAlignment="Center" Text="Seconds between grabs:" />
+                    <ui:NumberBox
+                        x:Name="AutoGrabSecondsBox"
+                        Width="150"
+                        Margin="12,0,0,0"
+                        AutomationProperties.AutomationId="Settings.GrabFrame.AutoGrabSeconds"
+                        AutomationProperties.Name="Seconds between grabs"
+                        LargeChange="10"
+                        MaxDecimalPlaces="0"
+                        Maximum="3600"
+                        Minimum="1"
+                        SmallChange="1"
+                        ValueChanged="AutoGrabSecondsBox_ValueChanged" />
+                </StackPanel>
+                <RadioButton
+                    x:Name="ImageChangedAutoGrabRadio"
+                    AutomationProperties.AutomationId="Settings.GrabFrame.AutoGrab.ImageChanged"
+                    Click="AutoGrabModeRadio_Click"
+                    GroupName="GfAutoGrabMode">
+                    When the image changes — grabs everything once the change settles
+                </RadioButton>
+                <RadioButton
+                    x:Name="TextChangedAutoGrabRadio"
+                    AutomationProperties.AutomationId="Settings.GrabFrame.AutoGrab.TextChanged"
+                    Click="AutoGrabModeRadio_Click"
+                    GroupName="GfAutoGrabMode">
+                    When any text changes — grabs everything, ignoring small OCR differences
+                </RadioButton>
+                <RadioButton
+                    x:Name="NewTextAutoGrabRadio"
+                    AutomationProperties.AutomationId="Settings.GrabFrame.AutoGrab.NewText"
+                    Click="AutoGrabModeRadio_Click"
+                    GroupName="GfAutoGrabMode">
+                    New text only — grabs only lines not grabbed yet, for captions, chats and logs
+                </RadioButton>
+            </StackPanel>
+        </controls:SettingsExpander>
 
         <controls:SettingsCard
             Description="When grabbing, replace the current selection in the Edit Text Window with captured text. When off, text is appended instead."
@@ -37,6 +134,13 @@
             HeaderText="Close Grab Frame after grabbing text"
             Icon="{ui:SymbolIcon DismissSquare24}">
             <ui:ToggleSwitch x:Name="CloseFrameOnGrabCheckBox" AutomationProperties.AutomationId="Settings.GrabFrame.CloseAfterGrabToggle" Click="CloseFrameOnGrabCheckBox_Click" />
+        </controls:SettingsCard>
+
+        <controls:SettingsCard
+            Description="When a small region opens in a Grab Frame, make the frame bigger so the capture is easier to read and edit. When off, the frame opens at the size of the region."
+            HeaderText="Enlarge small grabs"
+            Icon="{ui:SymbolIcon ZoomIn24}">
+            <ui:ToggleSwitch x:Name="GrabFrameEnlargeSmallGrabsCheckBox" AutomationProperties.AutomationId="Settings.GrabFrame.EnlargeSmallGrabsToggle" Click="GrabFrameEnlargeSmallGrabsCheckBox_Click" />
         </controls:SettingsCard>
 
         <controls:SettingsExpander

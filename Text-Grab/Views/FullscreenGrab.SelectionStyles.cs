@@ -1002,25 +1002,12 @@ public partial class FullscreenGrab
             : null;
         GrabFrame grabFrame = frozenImage is not null ? new GrabFrame(frozenImage, uiAutomationSnapshot) : new GrabFrame();
 
-        DpiScale dpi = VisualTreeHelper.GetDpi(this);
-        Rect selectionRect = new(
-            selection.CaptureRegion.X / dpi.DpiScaleX,
-            selection.CaptureRegion.Y / dpi.DpiScaleY,
-            selection.CaptureRegion.Width / dpi.DpiScaleX,
-            selection.CaptureRegion.Height / dpi.DpiScaleY);
-
-        grabFrame.Left = selectionRect.Left - (2 / dpi.PixelsPerDip);
-        grabFrame.Top = selectionRect.Top - (48 / dpi.PixelsPerDip);
+        grabFrame.OpenOverCapture(selection.CaptureRegion);
 
         if (destinationTextBox is not null)
             grabFrame.DestinationTextBox = destinationTextBox;
 
         grabFrame.TableToggleButton.IsChecked = TableToggleButton.IsChecked;
-        if (selectionRect.Width > 20 && selectionRect.Height > 20)
-        {
-            grabFrame.Width = selectionRect.Width + 4;
-            grabFrame.Height = selectionRect.Height + 74;
-        }
 
         grabFrame.Show();
         grabFrame.Activate();
