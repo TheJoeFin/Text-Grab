@@ -113,6 +113,7 @@
         <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
         <!-- Microsoft.Recognizers.Text erroneously declares a dependency on the NuGet.CommandLine
              build tool. Exclude all its assets so nuget.exe never flows into the app output. -->
+        <PackageReference Include="NCalcAsync" Version="7.6.0" />
         <PackageReference Include="NuGet.CommandLine" Version="8.0.0" ExcludeAssets="all" PrivateAssets="all">
           <IncludeAssets>none</IncludeAssets>
         </PackageReference>
