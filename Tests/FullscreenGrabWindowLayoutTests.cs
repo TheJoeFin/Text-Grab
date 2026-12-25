@@ -5,6 +5,24 @@ namespace Tests;
 
 public class FullscreenGrabWindowLayoutTests
 {
+    [Fact]
+    public void GetLaunchSnapshotCrop_UsesDisplayRelativePixelsOnLeftMonitor()
+    {
+        System.Drawing.Rectangle display = new(-1920, 0, 1920, 1080);
+        System.Drawing.Rectangle window = new(-1880, 0, 1880, 1040);
+        Assert.Equal(new Int32Rect(40, 0, 1880, 1040),
+            FullscreenGrab.GetLaunchSnapshotCrop(display, window, 1920, 1080));
+    }
+
+    [Fact]
+    public void GetLaunchSnapshotCrop_FallsBackWhenWindowOrSnapshotDoesNotMatchDisplay()
+    {
+        System.Drawing.Rectangle display = new(0, 0, 1920, 1080);
+        Assert.True(FullscreenGrab.GetLaunchSnapshotCrop(display, new System.Drawing.Rectangle(-1, 0, 1920, 1080), 1920, 1080).IsEmpty);
+        Assert.True(FullscreenGrab.GetLaunchSnapshotCrop(display, display, 1919, 1080).IsEmpty);
+        Assert.True(FullscreenGrab.GetLaunchSnapshotCrop(display, System.Drawing.Rectangle.Empty, 1920, 1080).IsEmpty);
+    }
+
     [Theory]
     [InlineData(40, 40)]
     [InlineData(1920, 1080)]
