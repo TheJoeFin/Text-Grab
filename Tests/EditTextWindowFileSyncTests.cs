@@ -12,6 +12,8 @@ using Text_Grab.Models;
 using Text_Grab.Services;
 using Text_Grab.Tests.Core;
 using Text_Grab.Utilities;
+using Wpf.Ui.Appearance;
+using Wpf.Ui.Markup;
 using static Tests.EditTextWindowTestHost;
 
 namespace Tests;
@@ -178,6 +180,56 @@ public sealed class EditTextWindowFileSyncTests : IDisposable
         {
             AppUtilities.TextGrabSettings.UseHistory = useHistory;
         }
+    }
+
+    /// <summary>However narrow the window is, the buttons can be reached and there is room left to edit in.</summary>
+    [WpfTheory]
+    [InlineData(200, 350)]
+    [InlineData(350, 220)]
+    [InlineData(480, 160)]
+    [InlineData(600, 140)]
+    [InlineData(800, 120)]
+    [InlineData(1400, 80)]
+    public void ANotice_FitsTheWindow(double width, double tallest)
+    {
+        EditTextWindow window = CreateWindow("text");
+        window.Resources.MergedDictionaries.Add(new ThemesDictionary { Theme = ApplicationTheme.Light });
+        window.Resources.MergedDictionaries.Add(new ControlsDictionary());
+
+        // The longest texts and the most buttons that are shown together.
+        ShowNotice("HistoryNotice", "This text also changed somewhere else. Your version is now saved as a separate history item.",
+            "Open", "Use", "Dismiss");
+        ShowNotice("FileNotice", "meeting notes.txt was changed outside this window, in the same places as your unsaved edits. Your text here hasn't changed.",
+            "Open", "Use", "Keep", "Dismiss");
+        LayOut(window, width);
+
+        CheckNotice("HistoryNotice");
+        CheckNotice("FileNotice");
+
+        void ShowNotice(string notice, string text, params string[] buttons)
+        {
+            ((TextBlock)window.FindName($"{notice}Text")).Text = text;
+            foreach (ButtonBase button in Buttons(notice))
+                button.Visibility = buttons.Any(name => button.Name == $"{notice}{name}Button") ? Visibility.Visible : Visibility.Collapsed;
+            Bar(notice).Visibility = Visibility.Visible;
+        }
+
+        void CheckNotice(string notice)
+        {
+            Border bar = Bar(notice);
+            Assert.InRange(bar.ActualHeight, 30, tallest);
+            foreach (ButtonBase button in Buttons(notice).Where(button => button.Visibility == Visibility.Visible))
+            {
+                Rect bounds = button.TransformToAncestor(bar).TransformBounds(new Rect(button.RenderSize));
+                Assert.True(bounds.Width > 20 && bounds.Height > 20, $"{button.Name} has no size.");
+                Assert.True(new Rect(bar.RenderSize).Contains(bounds), $"{button.Name} is cut off: {bounds} in {bar.RenderSize}.");
+            }
+        }
+
+        Border Bar(string notice) => (Border)window.FindName($"{notice}Bar");
+
+        IEnumerable<ButtonBase> Buttons(string notice) => new[] { "Open", "Use", "SaveAsNew", "Close", "Keep", "Save", "Dismiss" }
+            .Select(name => window.FindName($"{notice}{name}Button")).OfType<ButtonBase>();
     }
 
     [WpfFact]
