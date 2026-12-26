@@ -68,10 +68,28 @@ public partial class EditTextWindow
         ApplyMarkdownWrapSetting();
         SetMargins(MarginsMenuItem.IsChecked is true);
         isApplyingMarkdownDocument = false;
+        ResetHistoryEditorBaseline();
     }
 
-    /// <summary>Copies the rendered document, serialized back to Markdown, into the text.</summary>
+    /// <summary>
+    /// Copies the rendered document, serialized back to Markdown, into the text. This can rewrite the text
+    /// of a document nobody edited; an edit goes through <see cref="CopyMarkdownEditToText"/>.
+    /// </summary>
     private void SyncMarkdownTextFromDocument() => SessionImpl.SyncTextFromEditor(EtwEditorMode.Markdown);
+
+    /// <summary><see cref="SyncMarkdownTextFromDocument"/>, after an edit the user made to the document.</summary>
+    private void CopyMarkdownEditToText()
+    {
+        isCopyingMarkdownEdit = true;
+        try
+        {
+            SyncMarkdownTextFromDocument();
+        }
+        finally
+        {
+            isCopyingMarkdownEdit = false;
+        }
+    }
 
     private void ApplyMarkdownTheme()
     {
@@ -251,7 +269,7 @@ public partial class EditTextWindow
             isApplyingMarkdownDocument = false;
         }
 
-        SyncMarkdownTextFromDocument();
+        CopyMarkdownEditToText();
         UpdateMarkdownFormattingBar();
         UpdateLineAndColumnText();
         ScheduleMarkdownTableLayout();
@@ -272,7 +290,7 @@ public partial class EditTextWindow
         if (isApplyingMarkdownDocument)
             return;
 
-        SyncMarkdownTextFromDocument();
+        CopyMarkdownEditToText();
         if (editorMode == EtwEditorMode.Markdown)
             UpdateMarkdownFormattingBar();
         UpdateLineAndColumnText();
@@ -303,7 +321,7 @@ public partial class EditTextWindow
             || !MarkdownFlowDocumentUtilities.IsTaskListCheckBox(source))
             return;
 
-        SyncMarkdownTextFromDocument();
+        CopyMarkdownEditToText();
         UpdateLineAndColumnText();
     }
 

@@ -149,6 +149,13 @@ public partial class EditTextWindow
             UpdateLineAndColumnText();
     }
 
+    /// <summary>The language to save with the text: null outside code mode, and "" for plain text.</summary>
+    /// <remarks>
+    /// Plain text is saved as "", not null, so restoring keeps it rather than detecting a language.
+    /// </remarks>
+    private string? CodeLanguageToSave() =>
+        editorMode == EtwEditorMode.Code && isCodeLanguageSet ? codeLanguageName ?? string.Empty : null;
+
     /// <summary>
     /// Takes up the language <paramref name="history"/> was saved with, "" being plain text. An item
     /// saved with none leaves the language as it is.
@@ -279,11 +286,7 @@ public partial class EditTextWindow
         menu.Items.Clear();
 
         MenuItem detect = new() { Header = "_Detect Automatically" };
-        detect.Click += (_, _) =>
-        {
-            SetCodeLanguage(DetectCodeLanguage());
-            SetEditorMode(EtwEditorMode.Code);
-        };
+        detect.Click += (_, _) => ChooseCodeLanguage(DetectCodeLanguage());
         menu.Items.Add(detect);
         menu.Items.Add(new Separator());
 
@@ -300,12 +303,16 @@ public partial class EditTextWindow
             IsCheckable = true,
             Tag = languageName ?? string.Empty,
         };
-        item.Click += (_, _) =>
-        {
-            SetCodeLanguage(languageName);
-            SetEditorMode(EtwEditorMode.Code);
-        };
+        item.Click += (_, _) => ChooseCodeLanguage(languageName);
         return item;
+    }
+
+    /// <summary>The person picked a language from a menu. It is saved with the text, so it counts as an edit.</summary>
+    private void ChooseCodeLanguage(string? languageName)
+    {
+        SetCodeLanguage(languageName);
+        SetEditorMode(EtwEditorMode.Code);
+        NoteHistoryEdit();
     }
 
     private void UpdateCodeLanguageMenuChecks(ItemsControl menu)

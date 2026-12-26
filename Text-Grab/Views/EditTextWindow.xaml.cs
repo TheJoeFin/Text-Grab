@@ -54,7 +54,7 @@ namespace Text_Grab;
 public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
 {
     private const string EditTextWindowTitle = "Edit Text";
-    private const double SpreadsheetDefaultColumnWidth = 120;
+    private const double SpreadsheetDefaultColumnWidth = EditTextTableDocument.DefaultColumnWidth;
     private const double HorizontalWheelScrollStep = 48;
     private const int WmMouseHWheel = 0x020E;
     private const string SaveDocumentFilter = "Spreadsheet documents (*.csv;*.tsv;*.tab)|*.csv;*.tsv;*.tab|Markdown documents (*.md;*.markdown)|*.md;*.markdown|Text documents (*.txt)|*.txt|All files (*.*)|*.*";
@@ -98,7 +98,6 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
     /// <summary>Cancels an in-progress audio-file transcription; non-null only while one is running.</summary>
     private CancellationTokenSource? _transcriptionCts;
     private CancellationTokenSource? cancellationTokenForDirOCR;
-    private string historyId = string.Empty;
     private int numberOfContextMenuItems;
     private string? OpenedFilePath;
     private bool placedFromFileBounds;
@@ -139,6 +138,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
     private bool hasPendingFileEdits = false;
     private bool isShowingPendingFileClosePrompt = false;
     private bool allowCloseAfterPendingFilePrompt = false;
+    private bool closeWithoutSaving = false;
     private bool isRestoringSpreadsheetUndoState = false;
     // Cached clipboard state to avoid slow COM calls on every CanExecute query
     private bool _cachedClipboardHasOcrContent = true;
@@ -212,7 +212,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
         tableDocument = EditTextTableDocument.TryDeserialize(historyInfo.EditTextTableDocumentJson);
         RestoreCodeLanguage(historyInfo);
 
-        historyId = historyInfo.ID;
+        SetHistoryOrigin(historyInfo);
         UseHistoryBottomBarPreference(historyInfo);
 
         if (historyInfo.PositionRect != System.Drawing.RectangleF.Empty)
@@ -432,6 +432,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
 
+        EtwEditorMode previousMode = editorMode;
         if (_resumePosition is not null && _resumeMode != mode)
             HideResumeReadingBookmark();
 
@@ -503,6 +504,14 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
         UpdateSpreadsheetModeUi();
         UpdateEnableSpellCheckMenuItemVisibility();
         UpdateLineAndColumnText();
+
+        // The mode is saved with the text. A version in the new mode can be shown now.
+        if (previousMode != editorMode)
+        {
+            NoteHistoryEdit();
+            QueueHistoryRefresh();
+        }
+
         EditorModeChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -573,11 +582,17 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
         else if (editorMode == EtwEditorMode.Markdown)
             SyncMarkdownTextFromDocument();
 
+        return CreateHistoryItem();
+    }
+
+    /// <summary><see cref="AsHistoryItem"/>, from the text as it is: nothing is copied from the editor first.</summary>
+    private HistoryInfo CreateHistoryItem()
+    {
         int calcPaneWidth = CalcPaneWidthToSave();
 
-        HistoryInfo historyInfo = new()
+        return new HistoryInfo()
         {
-            ID = historyId,
+            ID = historyBinding.EnsureId(),
             LanguageTag = LanguageUtilities.GetCurrentInputLanguage().LanguageTag,
             LanguageKind = LanguageKind.Global,
             CaptureDateTime = DateTimeOffset.Now,
@@ -586,19 +601,12 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
             CalcPaneWidth = calcPaneWidth,
             HasCalcPaneOpen = ShowCalcPaneMenuItem.IsChecked is true,
             EditorMode = editorMode,
-            // Plain text is saved as "", not null, so restoring keeps it rather than detecting a language.
-            CodeLanguage = editorMode == EtwEditorMode.Code && isCodeLanguageSet ? codeLanguageName ?? string.Empty : null,
+            CodeLanguage = CodeLanguageToSave(),
             EditTextTableDocumentJson = tableDocument?.SerializeToJson(),
             BottomBarFileExtension = BottomBarPreferencePath is string path ? System.IO.Path.GetExtension(path) : null,
             LayoutId = LayoutIdToSave(),
+            SyncRevision = historyBinding.SyncRevision,
         };
-
-        if (string.IsNullOrWhiteSpace(historyId))
-            historyId = Guid.NewGuid().ToString();
-
-        historyInfo.ID = historyId;
-
-        return historyInfo;
     }
 
     internal void LimitNumberOfCharsPerLine(int numberOfChars, SpotInLine spotInLine)
@@ -1552,6 +1560,9 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
             prevWindowState = null;
         }
 
+        // Before the editors are brought in step below, so they see an edited document.
+        NoteHistoryTextChanged();
+
         ApplySpellCheckMode();
 
         UpdateLineAndColumnText();
@@ -2167,6 +2178,8 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
         foreach (Editing.Panes.IEditorPane pane in Panes)
             pane.OnWindowActivated();
 
+        CheckOpenedFileOnActivation();
+
         // Pick up a spell-check mode changed from the settings page while this window was open.
         if (Enum.TryParse(DefaultSettings.EtwSpellCheckMode, out SpellCheckMode settingsMode)
             && settingsMode != spellCheckMode)
@@ -2191,6 +2204,8 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
     private void Window_Closed(object sender, EventArgs e)
     {
         _isClosed = true;
+        StopHistorySync();
+        StopFileSync();
         HideResumeReadingBookmark();
         UnsubscribeFromSpeechMenu();
         ++_liveTranscriptionRequest;
@@ -2270,7 +2285,10 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
 
         SaveReadingPosition();
 
-        if (allowCloseAfterPendingFilePrompt)
+        bool discardsText = closeWithoutSaving;
+        closeWithoutSaving = false;
+        bool wasAsked = allowCloseAfterPendingFilePrompt || discardsText;
+        if (wasAsked)
         {
             allowCloseAfterPendingFilePrompt = false;
         }
@@ -2287,7 +2305,21 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
 
-        SaveWindowTextToHistoryIfNeeded();
+        if (!discardsText && !SaveWindowTextToHistoryIfNeeded())
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        // After the save, which can be what finds out that the item was deleted.
+        if (!wasAsked && HasUnsavedDeletedHistoryItem)
+        {
+            e.Cancel = true;
+            isShowingPendingFileClosePrompt = true;
+            _ = HandleDeletedHistoryItemClosePromptAsync();
+            return;
+        }
+
         SaveFileViewState();
 
         string windowSizeAndPosition = WindowUtilities.GetWindowBoundsString(this);
@@ -2392,9 +2424,11 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
             UpdateSpreadsheetModeUi();
 
         // A history item's text is already in place; once the editor has laid out, offer to resume it.
-        if (!string.IsNullOrEmpty(historyId))
+        if (!string.IsNullOrEmpty(historyBinding.Id))
             _ = Dispatcher.BeginInvoke(ShowResumeReadingBookmarkIfNeeded, DispatcherPriority.ApplicationIdle);
 
+        StartHistorySync(Singleton<HistoryService>.Instance, TimeProvider.System);
+        StartFileSync(TimeProvider.System);
         ShowPendingLayoutNotice();
     }
 

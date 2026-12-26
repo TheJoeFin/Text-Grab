@@ -44,6 +44,9 @@ public partial class App : System.Windows.Application
     private static readonly Settings _defaultSettings = AppUtilities.TextGrabSettings;
     private static RegistryMonitor? _themeRegistryMonitor;
     private static RegistryKey? _themeRegistryKey;
+    private HistorySyncPipeHost? _historySyncPipeHost;
+    private HistoryWriterPresence? _historyWriterPresence;
+    private bool _exiting;
 
     #endregion Fields
 
@@ -664,9 +667,19 @@ public partial class App : System.Windows.Application
 
         StopWatchingTheme();
 
+        // Stop taking changes from the sync hub before the last history write. This doesn't wait
+        // for a connected client.
+        _exiting = true;
+        _historySyncPipeHost?.Dispose();
+        _historySyncPipeHost = null;
+
         HistoryService historyService = Singleton<HistoryService>.Instance;
         historyService.WriteHistory();
         historyService.Dispose();
+
+        // After the last write: until then, this process still counts as using the history.
+        _historyWriterPresence?.Dispose();
+        _historyWriterPresence = null;
     }
 
     private async void appStartup(object sender, StartupEventArgs e)
@@ -680,6 +693,7 @@ public partial class App : System.Windows.Application
 
         NumberOfRunningInstances = Process.GetProcessesByName("Text-Grab").Length;
         Current.DispatcherUnhandledException += CurrentDispatcherUnhandledException;
+        RegisterHistoryWriter();
 
         // Per-user protocol and file association registration for unpackaged installs
         // (packaged installs register these via the MSIX manifest).
@@ -711,6 +725,7 @@ public partial class App : System.Windows.Application
             handledArgument = await HandleStartupArgs(e.Args);
 
         WatchTheme();
+        StartHistorySyncPipe();
 
         if (handledArgument || suppressDefaultLaunch)
         {
@@ -743,6 +758,64 @@ public partial class App : System.Windows.Application
 
         if (_automationProfile is not null)
             Current.Dispatcher.BeginInvoke(() => Shutdown(-1));
+    }
+
+    /// <summary>
+    /// Lets the other Text Grab processes using this history folder know about this one, and this one
+    /// about them (docs/sync/H3-Open-Editor-Sync.md). Every launch path does it, before any window opens:
+    /// open windows are only kept in step with history while there is one process.
+    /// </summary>
+    private async void RegisterHistoryWriter()
+    {
+        try
+        {
+            string historyPath = await FileUtilities.GetPathToHistory();
+            if (_exiting)
+                return;
+
+            _historyWriterPresence = HistoryWriterPresence.Register(historyPath);
+            Singleton<HistoryService>.Instance.IsOnlyHistoryWriter = _historyWriterPresence.IsAlone;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Could not register as a history writer. {ex.GetType().Name}");
+        }
+    }
+
+    /// <summary>
+    /// Lets Text Grab Sync change history over a named pipe only this user can open
+    /// (docs/sync/H2-History-Sync-Pipe.md). Every launch path starts it. When another Text Grab
+    /// process already hosts it, this one takes over after that process exits. It doesn't hold up
+    /// startup: the history folder is looked up in the background.
+    /// </summary>
+    private async void StartHistorySyncPipe()
+    {
+        if (_automationProfile is { AllowsSystemIntegration: false })
+            return;
+
+        try
+        {
+            string historyPath = await FileUtilities.GetPathToHistory();
+            if (_exiting)
+                return;
+
+            Dispatcher dispatcher = Dispatcher;
+            _historySyncPipeHost = new HistorySyncPipeHost(
+                HistorySyncPipeHost.GetPipeName(historyPath),
+                Singleton<HistoryService>.Instance,
+                call => dispatcher.InvokeAsync(call).Task,
+                () => new HistorySyncHello(
+                    historyPath,
+                    HistorySyncJournalUtilities.GetJournalPath(),
+                    _defaultSettings.UseHistory,
+                    PackageIdentity.IsPackaged(),
+                    AppUtilities.GetAppVersion()));
+            _historySyncPipeHost.Start();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Could not start the history sync pipe. {ex}");
+        }
     }
 
     private bool HandleNotifyIcon()

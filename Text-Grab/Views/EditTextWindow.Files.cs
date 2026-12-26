@@ -357,6 +357,17 @@ public partial class EditTextWindow
                 SessionImpl.SyncTextFromActiveEditor();
                 SetOpenedFileState(shouldTrackOpenedFile ? pathOfFileToOpen : null);
             }
+
+            if (shouldTrackOpenedFile)
+            {
+                // The file is the document now, so saving it to history must not replace the item shown before.
+                UnbindFromHistory();
+
+                // The editor may already hold it written another way. It may also have changed since it was read.
+                openedFileText = TextContent;
+                QueueOpenedFileCheck();
+            }
+
             Singleton<HistoryService>.Instance.RecordRecentFile(pathOfFileToOpen, KindOpened);
             ShowResumeReadingBookmarkIfNeeded();
         }
@@ -555,9 +566,16 @@ public partial class EditTextWindow
     {
         SessionImpl.SyncTextFromActiveEditor();
 
-        string fileText = Session.Text;
         string? targetFilePath = saveAs ? null : OpenedFilePath;
 
+        // The file's folder may have been deleted or moved since, so ask for another place.
+        if (!string.IsNullOrEmpty(targetFilePath) && !Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(targetFilePath))))
+            targetFilePath = null;
+
+        if (!string.IsNullOrEmpty(targetFilePath) && !TakeFileChangesBeforeSaving(targetFilePath))
+            return false;
+
+        string fileText = Session.Text;
         if (string.IsNullOrEmpty(targetFilePath))
         {
             Microsoft.Win32.SaveFileDialog dialog = new()
@@ -598,6 +616,18 @@ public partial class EditTextWindow
             RestoreBottomBarForFileType();
         savedFileText = string.IsNullOrWhiteSpace(openedFilePath) ? string.Empty : Session.Text;
         hasPendingFileEdits = false;
+
+        // The text has a file now, so what happens to its history item no longer needs an answer here.
+        if (!string.IsNullOrWhiteSpace(openedFilePath))
+        {
+            if (historyBinding.IsDetached)
+                UnbindFromHistory();
+
+            CancelHistoryAutosave();
+            HideHistoryNotice();
+        }
+
+        ResetOpenedFileSync();
         UpdateWindowTitle();
     }
 
@@ -613,7 +643,8 @@ public partial class EditTextWindow
         if (isLoadingOpenedFile)
             return;
 
-        hasPendingFileEdits = ShouldShowPendingFileEdits(OpenedFilePath, savedFileText, Session.Text);
+        // With its file gone, the text is saved nowhere, edited or not.
+        hasPendingFileEdits = isOpenedFileMissing || ShouldShowPendingFileEdits(OpenedFilePath, savedFileText, Session.Text);
         UpdateWindowTitle();
     }
 
@@ -627,7 +658,9 @@ public partial class EditTextWindow
         Wpf.Ui.Controls.ContentDialog promptDialog = new(PendingFileCloseDialogHost)
         {
             Title = $"Save changes to {fileName}?",
-            Content = "You have pending edits. Save the file, discard the changes, or keep the current version in Text Grab history.",
+            Content = isOpenedFileMissing
+                ? "The file was deleted or moved, or can't be reached. Save it again, discard the text, or keep it in Text Grab history."
+                : "You have pending edits. Save the file, discard the changes, or keep the current version in Text Grab history.",
             PrimaryButtonText = "Save",
             SecondaryButtonText = "Don't Save",
             CloseButtonText = "Save to History",
@@ -654,18 +687,63 @@ public partial class EditTextWindow
         return PendingFileCloseAction.Cancel;
     }
 
-    private void SaveWindowTextToHistoryIfNeeded()
+    /// <summary>Returns false when the text could not be added to history and the window must stay open.</summary>
+    internal bool SaveWindowTextToHistoryIfNeeded()
     {
-        if (string.IsNullOrEmpty(OpenedFilePath)
-            && !string.IsNullOrWhiteSpace(Session.Text))
-            Singleton<HistoryService>.Instance.SaveToHistory(this);
+        if (!DefaultSettings.UseHistory || !string.IsNullOrEmpty(OpenedFilePath) || historyBinding.IsDetached)
+            return true;
+
+        if (UsesHistoryCheckpoints())
+            return TrySaveHistoryCheckpointOnClose();
+
+        if (string.IsNullOrWhiteSpace(Session.Text) || CurrentHistoryService.TrySaveToHistory(this))
+            return true;
+
+        // An item that was only looked at has nothing to lose.
+        CopySpreadsheetEditsIntoText();
+        return !historyBinding.HasLocalEdits(GetHistoryContentHash) || KeepOpenUnsaved();
     }
 
-    private void SaveWindowTextToHistoryNow()
+    /// <summary>
+    /// Saves the text to history because the person asked for it. Returns false when it hasn't reached the disk,
+    /// so this window may hold the only copy that lasts.
+    /// </summary>
+    internal bool SaveWindowTextToHistoryNow()
     {
-        Singleton<HistoryService>.Instance.SaveToHistory(this);
-        Singleton<HistoryService>.Instance.WriteHistory();
+        // Nothing is kept then, and trying again wouldn't change that.
+        if (!DefaultSettings.UseHistory)
+            return true;
+
+        bool isNewItem = historyBinding.Base is null || !UsesHistoryCheckpoints();
+        if (!isNewItem)
+        {
+            HistoryCheckpointAction? action = SaveHistoryCheckpoint();
+            if (action is null)
+                return false;
+
+            isNewItem = action == HistoryCheckpointAction.Detached;
+        }
+
+        if (isNewItem)
+        {
+            // The person asked for this save, so a deleted item's text goes to a new one.
+            if (historyBinding.IsDetached)
+                UnbindFromHistory();
+
+            if (!CurrentHistoryService.TrySaveToHistory(this))
+                return false;
+        }
+
+        if (!CurrentHistoryService.TryWriteTextHistory())
+            return false;
+
+        if (historyNotice == HistoryNotice.CloseNotSaved)
+            HideHistoryNotice();
+        return true;
     }
+
+    /// <summary><b>Save to History</b> in the prompt on closing. Returns false when the window must stay open.</summary>
+    internal bool SaveToHistoryBeforeClosing() => SaveWindowTextToHistoryNow() || KeepOpenUnsaved();
 
     private async Task HandlePendingFileClosePromptAsync()
     {
@@ -680,7 +758,8 @@ public partial class EditTextWindow
                 case PendingFileCloseAction.DontSave:
                     break;
                 case PendingFileCloseAction.SaveToHistory:
-                    SaveWindowTextToHistoryNow();
+                    if (!SaveToHistoryBeforeClosing())
+                        return;
                     break;
                 case PendingFileCloseAction.Cancel:
                 default:

@@ -1042,15 +1042,155 @@
                 </Button>
             </StackPanel>
         </Grid>
-        <controls:MarkdownFormattingBar
-            x:Name="MarkdownToolbar"
-            x:FieldModifier="private"
-            Grid.Row="2"
-            AutomationProperties.AutomationId="EditText.MarkdownToolbar"
-            FormatRequested="ApplyMarkdownFormat"
-            TableRequested="InsertMarkdownTable"
-            TocToggleRequested="MarkdownToolbar_TocToggleRequested"
-            Visibility="Collapsed" />
+        <StackPanel Grid.Row="2">
+            <controls:MarkdownFormattingBar
+                x:Name="MarkdownToolbar"
+                x:FieldModifier="private"
+                AutomationProperties.AutomationId="EditText.MarkdownToolbar"
+                FormatRequested="ApplyMarkdownFormat"
+                TableRequested="InsertMarkdownTable"
+                TocToggleRequested="MarkdownToolbar_TocToggleRequested"
+                Visibility="Collapsed" />
+            <!--
+                Shown when this window's history item changed or was deleted somewhere else, or couldn't be saved. The editor
+                stays usable. In this bar and the next, the buttons go below the text when they don't fit beside it.
+            -->
+            <Border
+                x:Name="HistoryNoticeBar"
+                Padding="12,4"
+                AutomationProperties.AutomationId="EditText.HistoryNotice"
+                Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <WrapPanel>
+                        <TextBlock
+                            x:Name="HistoryNoticeText"
+                            Margin="0,4,12,4"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="EditText.HistoryNotice.Text"
+                            AutomationProperties.LiveSetting="Polite"
+                            Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                            TextWrapping="Wrap" />
+                        <WrapPanel VerticalAlignment="Center">
+                            <ui:Button
+                                x:Name="HistoryNoticeOpenButton"
+                                Margin="0,2,4,2"
+                                Padding="8,4"
+                                AutomationProperties.AutomationId="EditText.HistoryNotice.Open"
+                                Click="HistoryNoticeOpenButton_Click"
+                                Content="Open in new window"
+                                ToolTip="Show the version in history in another window" />
+                            <ui:Button
+                                x:Name="HistoryNoticeUseButton"
+                                Margin="0,2,4,2"
+                                Padding="8,4"
+                                AutomationProperties.AutomationId="EditText.HistoryNotice.Use"
+                                Click="HistoryNoticeUseButton_Click"
+                                Content="Use that version"
+                                ToolTip="Show the version in history here. Your version is saved as a separate history item first." />
+                            <ui:Button
+                                x:Name="HistoryNoticeSaveAsNewButton"
+                                Margin="0,2,4,2"
+                                Padding="8,4"
+                                AutomationProperties.AutomationId="EditText.HistoryNotice.SaveAsNew"
+                                Click="HistoryNoticeSaveAsNewButton_Click"
+                                Content="Save as new history item" />
+                            <ui:Button
+                                x:Name="HistoryNoticeCloseButton"
+                                Margin="0,2,4,2"
+                                Padding="8,4"
+                                AutomationProperties.AutomationId="EditText.HistoryNotice.Close"
+                                Click="HistoryNoticeCloseButton_Click"
+                                Content="Close without saving"
+                                ToolTip="Close this window and lose the changes that aren't saved" />
+                        </WrapPanel>
+                    </WrapPanel>
+                    <ui:Button
+                        x:Name="HistoryNoticeDismissButton"
+                        Grid.Column="1"
+                        Margin="0,2"
+                        Padding="8,4"
+                        VerticalAlignment="Top"
+                        AutomationProperties.AutomationId="EditText.HistoryNotice.Dismiss"
+                        AutomationProperties.Name="Dismiss"
+                        Click="HistoryNoticeDismissButton_Click"
+                        ToolTip="Dismiss">
+                        <ui:SymbolIcon Symbol="Dismiss16" />
+                    </ui:Button>
+                </Grid>
+            </Border>
+            <!--  Shown when another app changed or deleted the opened file and it's up to the user what to do. The editor stays usable.  -->
+            <Border
+                x:Name="FileNoticeBar"
+                Padding="12,4"
+                AutomationProperties.AutomationId="EditText.FileNotice"
+                Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <WrapPanel>
+                        <TextBlock
+                            x:Name="FileNoticeText"
+                            Margin="0,4,12,4"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="EditText.FileNotice.Text"
+                            AutomationProperties.LiveSetting="Polite"
+                            Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                            TextWrapping="Wrap" />
+                        <WrapPanel VerticalAlignment="Center">
+                            <ui:Button
+                                x:Name="FileNoticeOpenButton"
+                                Margin="0,2,4,2"
+                                Padding="8,4"
+                                AutomationProperties.AutomationId="EditText.FileNotice.Open"
+                                Click="FileNoticeOpenButton_Click"
+                                Content="Open in new window"
+                                ToolTip="Show the file's version in another window, to compare" />
+                            <ui:Button
+                                x:Name="FileNoticeUseButton"
+                                Margin="0,2,4,2"
+                                Padding="8,4"
+                                AutomationProperties.AutomationId="EditText.FileNotice.Use"
+                                Click="FileNoticeUseButton_Click"
+                                Content="Use the file's version" />
+                            <ui:Button
+                                x:Name="FileNoticeKeepButton"
+                                Margin="0,2,4,2"
+                                Padding="8,4"
+                                AutomationProperties.AutomationId="EditText.FileNotice.Keep"
+                                Click="FileNoticeKeepButton_Click"
+                                Content="Keep my version" />
+                            <ui:Button
+                                x:Name="FileNoticeSaveButton"
+                                Margin="0,2,4,2"
+                                Padding="8,4"
+                                AutomationProperties.AutomationId="EditText.FileNotice.Save"
+                                Click="FileNoticeSaveButton_Click"
+                                Content="Save the file again" />
+                        </WrapPanel>
+                    </WrapPanel>
+                    <ui:Button
+                        x:Name="FileNoticeDismissButton"
+                        Grid.Column="1"
+                        Margin="0,2"
+                        Padding="8,4"
+                        VerticalAlignment="Top"
+                        AutomationProperties.AutomationId="EditText.FileNotice.Dismiss"
+                        AutomationProperties.Name="Dismiss"
+                        Click="FileNoticeDismissButton_Click"
+                        ToolTip="Dismiss">
+                        <ui:SymbolIcon Symbol="Dismiss16" />
+                    </ui:Button>
+                </Grid>
+            </Border>
+        </StackPanel>
         <!--  The editor area. With the pane layout on (v5 E4a), ReadingEditorHost moves into a DockingManager that takes this grid's place.  -->
         <Grid x:Name="EditorAreaGrid" Grid.Row="3">
             <Grid.ColumnDefinitions>
@@ -1183,6 +1323,7 @@
                     PreviewMouseLeftButtonDown="SpreadsheetDataGrid_PreviewMouseLeftButtonDown"
                     PreviewMouseRightButtonDown="SpreadsheetDataGrid_PreviewMouseRightButtonDown"
                     RowBackground="Transparent"
+                    RowEditEnding="SpreadsheetDataGrid_RowEditEnding"
                     RowHeaderStyle="{DynamicResource DataGridRowHeaderStyleDark}"
                     RowHeaderWidth="48"
                     RowStyle="{DynamicResource DataGridRowStyleDark}"

@@ -193,6 +193,16 @@
         <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="Behavior" />
 
         <controls:SettingsCard
+            Description="After five seconds without an edit, documents that aren't open from a file are saved to history. In Spreadsheet mode, finish editing the row first. History must be on, and only one instance of Text Grab can be running. If you use Text Grab Sync, drafts can reach your phone before you close the window. Update Text Grab Sync on this PC before turning this on."
+            HeaderText="Save open text to history while you work"
+            Icon="{ui:SymbolIcon History24}">
+            <ui:ToggleSwitch
+                x:Name="EtwAutosaveToHistoryCheckBox"
+                AutomationProperties.AutomationId="Settings.EditText.AutosaveToHistoryToggle"
+                Click="EtwAutosaveToHistoryCheckBox_Click" />
+        </controls:SettingsCard>
+
+        <controls:SettingsCard
             Description="Convert Unix (LF) and classic Mac (CR) line endings to Windows (CRLF) when pasting text."
             HeaderText="Normalize to Windows line endings on paste"
             Icon="{ui:SymbolIcon TextParagraph24}">

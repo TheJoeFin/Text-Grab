@@ -486,10 +486,18 @@ public partial class EditTextWindow
         Session.Text = history.TextContent;
         tableDocument = EditTextTableDocument.TryDeserialize(history.EditTextTableDocumentJson);
         RestoreCodeLanguage(history);
+        bool isGridShown = SpreadsheetDataGrid.Visibility == Visibility.Visible;
         editorMode = history.EditorMode;
         SetEditorMode(editorMode);
 
-        historyId = history.ID;
+        // A grid that was already showing still has the widths, heights and wrapping of the sheet before.
+        if (isGridShown && editorMode == EtwEditorMode.Spreadsheet)
+        {
+            EnsureSpreadsheetDocumentFromText();
+            RebuildSpreadsheetTable();
+        }
+
+        SetHistoryOrigin(history);
         _ = Dispatcher.BeginInvoke(ShowResumeReadingBookmarkIfNeeded, DispatcherPriority.ApplicationIdle);
     }
 

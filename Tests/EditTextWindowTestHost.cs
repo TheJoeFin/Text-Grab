@@ -61,12 +61,12 @@ internal static class EditTextWindowTestHost
     /// Measures and arranges the window's content at a fixed size. Without a layout pass, a text box
     /// records no undo units and the data grid generates no rows, so neither behaves as it does on screen.
     /// </summary>
-    public static void LayOut(EditTextWindow window)
+    public static void LayOut(EditTextWindow window, double width = 1000, double height = 700)
     {
         BuildPaneHost(window);
         FrameworkElement root = (FrameworkElement)window.Content;
-        root.Measure(new Size(1000, 700));
-        root.Arrange(new Rect(0, 0, 1000, 700));
+        root.Measure(new Size(width, height));
+        root.Arrange(new Rect(0, 0, width, height));
         root.UpdateLayout();
     }
 

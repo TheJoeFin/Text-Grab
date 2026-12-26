@@ -89,6 +89,22 @@ public class HistoryInfo : IEquatable<HistoryInfo>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LayoutId { get; set; }
 
+    /// <summary>
+    /// Opaque version marker set by the sync pipe (H2). Text Grab never reads it. A window copies it
+    /// from the history item it opened to the item it saves, so the sync hub can tell which version an
+    /// edit started from. Omitted when null; older builds drop it, and the hub copes with that.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SyncRevision { get; set; }
+
+    /// <summary>
+    /// Which checkpoint of which open Edit Text Window this item's content is (sync H3), or null when it
+    /// isn't one. Only true of the exact content it was saved with, so anything that replaces the content
+    /// must drop it. Omitted when null; older builds drop it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HistorySyncDraft? SyncDraft { get; set; }
+
     [JsonIgnore]
     public ILanguage OcrLanguage
     {
@@ -155,11 +171,8 @@ public class HistoryInfo : IEquatable<HistoryInfo>
 
     public void ClearTransientImage()
     {
-        // Do not Dispose() here — the bitmap may still be in use by a
-        // fire-and-forget SaveImageFile task (the packaged path is async).
-        // Nulling the reference lets the GC collect once all consumers finish.
-        // The HistoryService.DisposeCachedBitmap() path handles deterministic
-        // cleanup of the captured fullscreen bitmap via its GDI handle.
+        // The bitmap may be shared, e.g. with the fullscreen capture cache.
+        // Drop this reference without disposing the owner's bitmap.
         ImageContent = null;
     }
 

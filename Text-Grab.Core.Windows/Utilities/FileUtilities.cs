@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using Windows.Storage;
@@ -13,6 +15,8 @@ namespace Text_Grab.Utilities;
 
 public class FileUtilities
 {
+    private const string HistoryFolderName = "history";
+
     public static Task<Bitmap?> GetImageFileAsync(string fileName, FileStorageKind storageKind)
     {
         if (AutomationProfile.Current is not null)
@@ -110,6 +114,22 @@ public class FileUtilities
         return GetFolderPathUnpackaged("", FileStorageKind.WithHistory);
     }
 
+    /// <summary>
+    /// The folder <see cref="FileStorageKind.WithExe"/> files are saved in: LocalState when
+    /// packaged, the exe's folder when unpackaged, and the profile's data folder under an
+    /// automation profile. In the first two it is the history folder's parent.
+    /// </summary>
+    internal static string GetPathToLocalDataFolder()
+    {
+        if (AutomationProfile.Current is AutomationProfile profile)
+            return profile.DataDirectory;
+
+        if (PackageIdentity.IsPackaged())
+            return ApplicationData.Current.LocalFolder.Path;
+
+        return GetFolderPathUnpackaged("", FileStorageKind.WithExe);
+    }
+
     public static Task<string> GetTextFileAsync(string fileName, FileStorageKind storageKind)
     {
         if (AutomationProfile.Current is not null)
@@ -121,8 +141,15 @@ public class FileUtilities
         return GetTextFileUnpackaged(fileName, storageKind);
     }
 
+    /// <summary>
+    /// Saves an image. For <see cref="FileStorageKind.WithHistory"/>, the caller can dispose
+    /// the bitmap as soon as this method returns, even if publication is still pending.
+    /// </summary>
     public static Task<bool> SaveImageFile(Bitmap image, string filename, FileStorageKind storageKind)
     {
+        if (storageKind == FileStorageKind.WithHistory)
+            return SaveHistoryImageFile(image, filename);
+
         if (AutomationProfile.Current is not null)
             return SaveImageFileUnpackaged(image, filename, storageKind);
 
@@ -134,6 +161,11 @@ public class FileUtilities
 
     public static Task<bool> SaveTextFile(string textContent, string filename, FileStorageKind storageKind)
     {
+        // UTF-8 with no BOM, as both the packaged and unpackaged saves already wrote it. Both
+        // readers also accept a BOM.
+        if (storageKind == FileStorageKind.WithHistory)
+            return SaveHistoryFile(Encoding.UTF8.GetBytes(textContent), filename);
+
         if (AutomationProfile.Current is not null)
             return SaveTextFileUnpackaged(textContent, filename, storageKind);
 
@@ -141,6 +173,84 @@ public class FileUtilities
             return SaveTextFilePackaged(textContent, filename, storageKind);
 
         return SaveTextFileUnpackaged(textContent, filename, storageKind);
+    }
+
+    /// <summary>
+    /// The encoder a history image is saved with. Unchanged by sync H1, only written out: a
+    /// packaged build saved with <see cref="ImageFormat.Bmp"/>; an unpackaged build, or an
+    /// automation profile, called <c>image.Save(path)</c>, which uses the image's raw format, or
+    /// PNG when that format has no encoder (a screen capture's <see cref="ImageFormat.MemoryBmp"/>).
+    /// </summary>
+    private static ImageCodecInfo GetHistoryImageEncoder(Bitmap image, bool packaged)
+    {
+        ImageCodecInfo[] encoders = ImageCodecInfo.GetImageEncoders();
+        ImageCodecInfo? FindEncoder(Guid formatId) => encoders.FirstOrDefault(encoder => encoder.FormatID == formatId);
+
+        if (packaged)
+            return FindEncoder(ImageFormat.Bmp.Guid)!;
+
+        return FindEncoder(image.RawFormat.Guid) ?? FindEncoder(ImageFormat.Png.Guid)!;
+    }
+
+    private static Task<bool> SaveHistoryImageFile(Bitmap image, string filename)
+    {
+        try
+        {
+            // The writer creates the directory. Do not await a StorageFolder lookup with a borrowed bitmap.
+            bool packaged = AutomationProfile.Current is null && PackageIdentity.IsPackaged();
+            string historyFolder = packaged
+                ? Path.Combine(ApplicationData.Current.LocalFolder.Path, HistoryFolderName)
+                : GetFolderPathUnpackaged("", FileStorageKind.WithHistory);
+            return SaveHistoryImageFile(image, filename, historyFolder, packaged);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        {
+            Debug.WriteLine($"Failed to locate the folder for history image '{filename}'. {ex}");
+            return Task.FromResult(false);
+        }
+    }
+
+    internal static async Task<bool> SaveHistoryImageFile(Bitmap image, string filename, string historyFolder, bool packaged)
+    {
+        Bitmap? deferredImage = null;
+        try
+        {
+            ImageCodecInfo encoder = GetHistoryImageEncoder(image, packaged);
+            return await SafeFileWriter.WriteAsync(historyFolder, filename, path =>
+            {
+                using Bitmap? ownedImage = deferredImage;
+                deferredImage = null;
+                using FileStream stream = new(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+                (ownedImage ?? image).Save(stream, encoder, null);
+                stream.Flush(flushToDisk: true);
+                return Task.CompletedTask;
+            },
+            // Only a lease wait can defer encoding past the call. The caller may dispose its bitmap then.
+            beforeLeaseWait: () => deferredImage = (Bitmap)image.Clone()).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or ExternalException)
+        {
+            Debug.WriteLine($"Failed to save history image '{filename}'. {ex}");
+            return false;
+        }
+        finally
+        {
+            deferredImage?.Dispose();
+        }
+    }
+
+    private static async Task<bool> SaveHistoryFile(byte[] contents, string filename)
+    {
+        try
+        {
+            string historyFolder = await GetPathToHistory().ConfigureAwait(false);
+            return await SafeFileWriter.WriteBytesAsync(historyFolder, filename, contents).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Failed to save history file '{filename}'. {ex}");
+            return false;
+        }
     }
 
     private static string GetImageExtensionsFilterPattern()
@@ -259,7 +369,7 @@ public class FileUtilities
         if (string.IsNullOrEmpty(executableDirectory))
             return defaultFallback;
 
-        string historyDirectory = Path.Combine(executableDirectory, "history");
+        string historyDirectory = Path.Combine(executableDirectory, HistoryFolderName);
 
         switch (storageKind)
         {
@@ -288,7 +398,7 @@ public class FileUtilities
                 return ApplicationData.Current.LocalFolder;
             case FileStorageKind.WithHistory:
                 ApplicationData currentAppData = ApplicationData.Current;
-                StorageFolder storageFolder = await currentAppData.LocalFolder.CreateFolderAsync("history", CreationCollisionOption.OpenIfExists);
+                StorageFolder storageFolder = await currentAppData.LocalFolder.CreateFolderAsync(HistoryFolderName, CreationCollisionOption.OpenIfExists);
                 return storageFolder;
             default:
                 break;

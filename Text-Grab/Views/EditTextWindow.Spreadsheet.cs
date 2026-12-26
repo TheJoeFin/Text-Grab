@@ -584,6 +584,8 @@ public partial class EditTextWindow
         if (tableDocument is null)
             return;
 
+        // The editor of a cell goes with the cell, without the grid saying that the edit ended.
+        DetachSpreadsheetCellEditor();
         DetachSpreadsheetColumnWidthTracking();
         isApplyingSpreadsheetLayout = true;
         spreadsheetTable.BeginInit();
@@ -628,6 +630,71 @@ public partial class EditTextWindow
 
         SpreadsheetDataGrid.Items.Refresh();
         isApplyingSpreadsheetLayout = false;
+    }
+
+    /// <summary>
+    /// Brings a grid that is in use in step with the table document, which must be at least as large. Keeps
+    /// the current and selected cells by position, the scroll position, and the focus wherever it is.
+    /// </summary>
+    private void ShowSpreadsheetDocumentInPlace()
+    {
+        if (tableDocument is null)
+            return;
+
+        tableDocument.EnsureMinimumSize();
+
+        // With the same columns, only the cells that differ are written. The grid keeps everything else.
+        if (tableDocument.ColumnNames.SequenceEqual(spreadsheetTable.Columns.Cast<DataColumn>().Select(column => column.ColumnName)))
+        {
+            for (int rowIndex = 0; rowIndex < tableDocument.Rows.Count; rowIndex++)
+            {
+                object[] cells = [.. tableDocument.Rows[rowIndex].Select(cell => cell ?? string.Empty)];
+                if (rowIndex >= spreadsheetTable.Rows.Count)
+                {
+                    spreadsheetTable.Rows.Add(cells);
+                    continue;
+                }
+
+                DataRow row = spreadsheetTable.Rows[rowIndex];
+                for (int columnIndex = 0; columnIndex < cells.Length; columnIndex++)
+                {
+                    if (!Equals(row[columnIndex], cells[columnIndex]))
+                        row[columnIndex] = cells[columnIndex];
+                }
+            }
+
+            return;
+        }
+
+        List<(int RowIndex, int ColumnIndex)> selectedCells = GetSelectedSpreadsheetCellCoordinates();
+        (int? currentRow, int? currentColumn) = (GetSpreadsheetCurrentRowIndex(), GetSpreadsheetCurrentColumnIndex());
+        bool hadFocus = SpreadsheetDataGrid.IsKeyboardFocusWithin;
+        ScrollViewer? viewer = WindowUtilities.GetScrollViewer(SpreadsheetDataGrid);
+        (double vertical, double horizontal) = (viewer?.VerticalOffset ?? 0, viewer?.HorizontalOffset ?? 0);
+
+        RebuildSpreadsheetTable();
+
+        if (currentRow is int rowToRestore && currentColumn is int columnToRestore)
+            SpreadsheetDataGrid.CurrentCell = CellAt(rowToRestore, columnToRestore);
+
+        // The handler looks at every selected cell, so it runs once, for all of them.
+        SpreadsheetDataGrid.SelectedCellsChanged -= SpreadsheetDataGrid_SelectedCellsChanged;
+        SpreadsheetDataGrid.SelectedCells.Clear();
+        foreach ((int rowIndex, int columnIndex) in selectedCells)
+            SpreadsheetDataGrid.SelectedCells.Add(CellAt(rowIndex, columnIndex));
+
+        SpreadsheetDataGrid.SelectedCellsChanged += SpreadsheetDataGrid_SelectedCellsChanged;
+        UpdateSelectedSpreadsheetCellCoordinates();
+
+        if (hadFocus)
+            SpreadsheetDataGrid.Focus();
+
+        SpreadsheetDataGrid.UpdateLayout();
+        viewer?.ScrollToVerticalOffset(vertical);
+        viewer?.ScrollToHorizontalOffset(horizontal);
+
+        DataGridCellInfo CellAt(int rowIndex, int columnIndex) =>
+            new(SpreadsheetDataGrid.Items[rowIndex], SpreadsheetDataGrid.Columns[columnIndex]);
     }
 
     /// <summary>
@@ -681,6 +748,21 @@ public partial class EditTextWindow
             {
                 CaptureCommittedSpreadsheetEditIfPending();
                 UpdateLineAndColumnText();
+            },
+            DispatcherPriority.Background);
+    }
+
+    private void SpreadsheetDataGrid_RowEditEnding(object sender, DataGridRowEditEndingEventArgs e)
+    {
+        if (e.EditAction != DataGridEditAction.Commit || e.Row.Item is not DataRowView row)
+            return;
+
+        // The grid raises this before it commits the row, so wait for it to update the data.
+        Dispatcher.BeginInvoke(
+            () =>
+            {
+                if (!e.Cancel && editorMode == EtwEditorMode.Spreadsheet && row.Row.RowState != DataRowState.Detached)
+                    NoteHistoryEdit();
             },
             DispatcherPriority.Background);
     }
@@ -1617,7 +1699,7 @@ public partial class EditTextWindow
 
     private void EnterSpreadsheetMode_Click(object sender, RoutedEventArgs e) => SetEditorMode(EtwEditorMode.Spreadsheet);
 
-    private void SyncSpreadsheetDocumentFromTable(bool writeText = true)
+    private void SyncSpreadsheetDocumentFromTable(bool writeText = true, DataRowVersion rowVersion = DataRowVersion.Default)
     {
         tableDocument ??= EditTextTableDocument.CreateFromText(Session.Text);
 
@@ -1629,7 +1711,7 @@ public partial class EditTextWindow
             .Cast<DataRow>()
             .Select(row => spreadsheetTable.Columns
                 .Cast<DataColumn>()
-                .Select(column => row[column]?.ToString() ?? string.Empty)
+                .Select(column => row[column, rowVersion]?.ToString() ?? string.Empty)
                 .ToList())];
 
         int furthestNonEmptyRowIndex = -1;

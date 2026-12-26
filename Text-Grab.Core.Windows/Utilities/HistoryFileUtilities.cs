@@ -3,8 +3,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Text_Grab.Models;
@@ -43,6 +47,20 @@ public static class HistoryFileUtilities
 
     private const string WordBorderInfoFileSuffix = ".wordborders.json";
 
+    private const string TextHistoryIndex = "HistoryTextOnly.json";
+    private const string ImageHistoryIndex = "HistoryWithImage.json";
+
+    /// <summary>How old a <see cref="SafeFileWriter"/> leftover must be before it is cleaned up.</summary>
+    private static readonly TimeSpan StaleTempFileAge = TimeSpan.FromHours(1);
+
+    /// <summary><c>{destination}.{id}.tmp</c> or <c>{destination}.{id}.bak.tmp</c>, as <see cref="SafeFileWriter"/> names them.</summary>
+    private static readonly Regex SafeFileLeftoverName = new(
+        @"^(?<destination>.+)\.[0-9a-f]{8}(?<backup>\.bak)?\.tmp$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Set once <see cref="DeleteStaleTempFiles()"/> has run in this process.</summary>
+    private static int _staleTempFilesChecked;
+
     private static readonly AsyncLocal<bool> HistoryLanguageKindFallbackUsed = new();
 
     private static readonly JsonSerializerOptions HistoryJsonOptions = new()
@@ -60,9 +78,16 @@ public static class HistoryFileUtilities
 
     #region Loading and writing
 
-    internal static async Task<(List<HistoryInfo> HistoryItems, bool NeedsRewrite)> LoadHistoryAsync(string fileName)
+    internal static async Task<(List<HistoryInfo> HistoryItems, bool NeedsRewrite)> LoadHistoryAsync(
+        string fileName, bool waitForRecoveryLease = true)
     {
-        string rawText = await FileUtilities.GetTextFileAsync($"{fileName}.json", FileStorageKind.WithHistory);
+        if (Interlocked.Exchange(ref _staleTempFilesChecked, 1) == 0)
+            DeleteStaleTempFiles();
+
+        string indexName = $"{fileName}.json";
+        string? rawText = IsHistoryIndex(indexName)
+            ? await ReadOrRecoverHistoryIndexAsync(indexName, waitForRecoveryLease).ConfigureAwait(false)
+            : await FileUtilities.GetTextFileAsync(indexName, FileStorageKind.WithHistory).ConfigureAwait(false);
 
         if (string.IsNullOrWhiteSpace(rawText))
             return ([], false);
@@ -88,9 +113,142 @@ public static class HistoryFileUtilities
         return ([], false);
     }
 
-    internal static (List<HistoryInfo> HistoryItems, bool NeedsRewrite) LoadHistoryBlocking(string fileName)
+    internal static (List<HistoryInfo> HistoryItems, bool NeedsRewrite) LoadHistoryBlocking(
+        string fileName, bool waitForRecoveryLease = true)
     {
-        return Task.Run(() => LoadHistoryAsync(fileName)).GetAwaiter().GetResult();
+        return Task.Run(() => LoadHistoryAsync(fileName, waitForRecoveryLease)).GetAwaiter().GetResult();
+    }
+
+    private static bool IsHistoryIndex(string fileName) =>
+        string.Equals(fileName, TextHistoryIndex, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(fileName, ImageHistoryIndex, StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<string?> ReadOrRecoverHistoryIndexAsync(string indexName, bool waitForRecoveryLease)
+    {
+        try
+        {
+            string historyFolder = await FileUtilities.GetPathToHistory().ConfigureAwait(false);
+            string destination = Path.Combine(historyFolder, indexName);
+            string? contents = await ReadHistoryIndexAsync(destination).ConfigureAwait(false);
+            if (contents is not null)
+                return contents;
+
+            using Mutex lease = (waitForRecoveryLease
+                ? await SafeFileWriter.AcquireDestinationLeaseAsync(destination).ConfigureAwait(false)
+                : SafeFileWriter.TryAcquireDestinationLease(destination))
+                ?? throw new IOException($"Could not acquire the lease to recover history index '{destination}'.");
+
+            // A writer may have published the index since the first open missed it.
+            return await ReadHistoryIndexAsync(destination).ConfigureAwait(false)
+                ?? RecoverMissingHistoryIndex(historyFolder, indexName, destination);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"Could not load history index '{indexName}'. {ex}");
+            throw;
+        }
+    }
+
+    private static async Task<string?> ReadHistoryIndexAsync(string destination)
+    {
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 4096, useAsync: true);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+
+        using (stream)
+        using (StreamReader reader = new(stream))
+            return await reader.ReadToEndAsync().ConfigureAwait(false);
+    }
+
+    private static string? RecoverMissingHistoryIndex(string historyFolder, string indexName, string destination)
+    {
+        List<SafeFileLeftover> candidates;
+        try
+        {
+            candidates = [.. GetSafeFileLeftovers(historyFolder, $"{indexName}.*.tmp")
+                .Where(file => string.Equals(file.DestinationName, indexName, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(file => file.IsBackup)
+                .ThenByDescending(file => file.LastWriteTimeUtc)];
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
+        }
+
+        if (candidates.Count == 0)
+            return null;
+
+        // Clear History records its intent before deleting the folder. Don't resurrect a backup
+        // (or temp) that a reader prevented it from deleting.
+        DateTime? clearedBeforeUtc = HistorySyncJournalUtilities.Load().ClearedBefore?.UtcDateTime;
+        string? recoveredContents = null;
+        bool hasUnreadableBackup = false;
+        foreach (SafeFileLeftover candidate in candidates)
+        {
+            if (clearedBeforeUtc is DateTime cleared && candidate.LastWriteTimeUtc <= cleared)
+                continue;
+
+            string contents = File.ReadAllText(candidate.Path);
+            if (!IsCompleteHistoryIndex(contents))
+            {
+                Debug.WriteLine($"Ignoring incomplete history index '{candidate.Path}'.");
+                hasUnreadableBackup |= candidate.IsBackup;
+                continue;
+            }
+
+            File.Move(candidate.Path, destination);
+            recoveredContents = contents;
+            break;
+        }
+
+        if (recoveredContents is null && hasUnreadableBackup)
+            throw new IOException($"No complete copy of history index '{destination}' could be recovered.");
+
+        DateTime cutoffUtc = DateTime.UtcNow - StaleTempFileAge;
+        DeleteLeftovers(candidates.Where(file => file.LastWriteTimeUtc < cutoffUtc));
+        return recoveredContents;
+    }
+
+    private static bool IsCompleteHistoryIndex(string contents)
+    {
+        try
+        {
+            List<HistoryInfo?>? items = JsonSerializer.Deserialize<List<HistoryInfo?>>(contents, HistoryJsonOptions);
+            return items is not null && items.All(item => item is not null);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        finally
+        {
+            HistoryLanguageKindFallbackUsed.Value = false;
+        }
+    }
+
+    /// <summary>
+    /// Reads one history item shaped like an element of a history file, with the options the files
+    /// are read with: enums as names or numbers, the tolerant <see cref="LanguageKind"/> converter,
+    /// and unknown properties ignored. Returns null for a JSON <c>null</c>.
+    /// </summary>
+    /// <exception cref="JsonException">A property has the wrong type.</exception>
+    internal static HistoryInfo? DeserializeHistoryItem(JsonElement element)
+    {
+        try
+        {
+            return element.Deserialize<HistoryInfo>(HistoryJsonOptions);
+        }
+        finally
+        {
+            HistoryLanguageKindFallbackUsed.Value = false;
+        }
     }
 
     private static (List<HistoryInfo> HistoryItems, bool NeedsRewrite) LoadHistoryWithRecovery(string rawText, string fileName)
@@ -140,22 +298,76 @@ public static class HistoryFileUtilities
         }
     }
 
-    internal static void WriteHistoryFiles(List<HistoryInfo> history, string fileName, int maxNumberToSave)
+    /// <returns>Whether the file was saved. A failed save leaves the previous file whole.</returns>
+    internal static bool WriteHistoryFiles(List<HistoryInfo> history, string fileName, int maxNumberToSave)
     {
-        string historyAsJson = JsonSerializer
-            .Serialize(history
-                .OrderBy(x => x.CaptureDateTime)
-                .TakeLast(maxNumberToSave),
-            HistoryJsonOptions);
+        HistoryInfo[] snapshot = SnapshotHistoryForWrite(history, maxNumberToSave);
+        return Task.Run(() => WriteHistorySnapshotAsync(snapshot, fileName)).GetAwaiter().GetResult() is not null;
+    }
 
+    internal static HistoryInfo[] SnapshotHistoryForWrite(List<HistoryInfo> history, int maxNumberToSave) =>
+        history.OrderBy(item => item.CaptureDateTime).TakeLast(maxNumberToSave).Select(CopyPersistedRow).ToArray();
+
+    internal static HistoryInfo CopyPersistedRow(HistoryInfo item)
+    {
+        HistoryInfo copy = item.ShallowCopy();
+        copy.ClearTransientImage();
+        copy.ManualTableColumnSeparators = item.ManualTableColumnSeparators?.ToList();
+        copy.ManualTableRowSeparators = item.ManualTableRowSeparators?.ToList();
+        return copy;
+    }
+
+    /// <returns>The published snapshot's stamp, or null if it could not be saved.</returns>
+    internal static async Task<HistoryFileStamp?> WriteHistorySnapshotAsync(
+        HistoryInfo[] snapshot, string fileName, HistoryFileStamp? expectedStamp = null)
+    {
+        string indexName = $"{fileName}.json";
         try
         {
-            SaveHistoryTextFileBlocking(historyAsJson, $"{fileName}.json");
+            string folder = await FileUtilities.GetPathToHistory().ConfigureAwait(false);
+            HistoryFileStamp stamp = default;
+            bool published = await SafeFileWriter.WriteAsync(folder, indexName, path =>
+            {
+                // The publication lease is held here. Another writer may have won since we read the index.
+                if (expectedStamp is HistoryFileStamp expected && expected != GetFileStamp(Path.Combine(folder, indexName)))
+                    throw new IOException($"History index '{indexName}' changed before publication.");
+
+                using (FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    JsonSerializer.Serialize(stream, snapshot, HistoryJsonOptions);
+                    stream.Flush(flushToDisk: true);
+                }
+
+                // Stamp our file, not a version another process could publish after the lease ends.
+                FileInfo temp = new(path);
+                stamp = new HistoryFileStamp(temp.LastWriteTimeUtc, temp.Length);
+                return Task.CompletedTask;
+            }).ConfigureAwait(false);
+
+            if (published)
+                return stamp;
+
+            Debug.WriteLine($"Failed to save history json file '{indexName}'.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException)
         {
-            Debug.WriteLine($"Failed to save history json file. {ex.Message}");
+            Debug.WriteLine($"Failed to save history json file '{indexName}'. {ex}");
         }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Which version of a history file is on disk, to notice one that another process wrote. A missing
+    /// file has a stamp of its own.
+    /// </summary>
+    internal static HistoryFileStamp GetHistoryFileStamp(string fileName) =>
+        GetFileStamp(Path.Combine(GetHistoryPathBlocking(), $"{fileName}.json"));
+
+    private static HistoryFileStamp GetFileStamp(string path)
+    {
+        FileInfo file = new(path);
+        return file.Exists ? new HistoryFileStamp(file.LastWriteTimeUtc, file.Length) : default;
     }
 
     #endregion Loading and writing
@@ -224,17 +436,21 @@ public static class HistoryFileUtilities
 
     #region Word border sidecar files
 
+    /// <returns>Whether a successful sidecar migration changed what belongs in the index.</returns>
     internal static bool EnsureWordBorderSidecarFiles(IEnumerable<HistoryInfo> historyItems)
     {
-        bool migratedAnyWordBorderData = false;
+        bool indexChanged = false;
 
         foreach (HistoryInfo historyItem in historyItems)
         {
-            if (PersistWordBorderData(historyItem))
-                migratedAnyWordBorderData = true;
+            string? fileName = historyItem.WordBorderInfoFileName;
+            string? inlineJson = historyItem.WordBorderInfoJson;
+            if (PersistWordBorderData(historyItem)
+                && (fileName != historyItem.WordBorderInfoFileName || inlineJson != historyItem.WordBorderInfoJson))
+                indexChanged = true;
         }
 
-        return migratedAnyWordBorderData;
+        return indexChanged;
     }
 
     internal static void PersistWordBorderData(IEnumerable<HistoryInfo> historyItems)
@@ -362,59 +578,51 @@ public static class HistoryFileUtilities
 
     #region Deleting artifacts
 
-    internal static void DeleteHistoryArtifacts(HistoryInfo historyItem)
+    /// <returns>False when cleanup must be deferred because the published index could not be verified.</returns>
+    internal static bool TryDeleteUnreferencedImageHistoryArtifacts(IReadOnlyCollection<string> artifacts,
+        IReadOnlyList<HistoryInfo> retained, HistoryFileStamp publishedIndex, bool sweepUnusedWordBorders)
     {
-        DeleteHistoryFile(historyItem.ImagePath);
-        DeleteHistoryFile(historyItem.WordBorderInfoFileName);
-    }
+        if (artifacts.Count == 0 && !sweepUnusedWordBorders)
+            return true;
 
-    internal static void DeleteUnusedWordBorderFiles(IEnumerable<HistoryInfo> historyItems)
-    {
-        string historyBasePath = GetHistoryPathBlocking();
-
-        if (!Directory.Exists(historyBasePath))
-            return;
-
-        HashSet<string> expectedFileNames = [.. historyItems
-            .Select(historyItem => historyItem.WordBorderInfoFileName)
-            .Where(fileName => !string.IsNullOrWhiteSpace(fileName))
-            .Select(fileName => Path.GetFileName(fileName!))];
-
-        string[] wordBorderInfoFiles = Directory.GetFiles(historyBasePath, $"*{WordBorderInfoFileSuffix}");
-
-        foreach (string wordBorderInfoFile in wordBorderInfoFiles)
+        string historyFolder = GetHistoryPathBlocking();
+        string index = Path.Combine(historyFolder, ImageHistoryIndex);
+        // Keep another writer from replacing the index between checking it and unlinking its files.
+        using Mutex? lease = SafeFileWriter.TryAcquireDestinationLease(index);
+        if (lease is null || GetFileStamp(index) != publishedIndex)
         {
-            string fileName = Path.GetFileName(wordBorderInfoFile);
+            Debug.WriteLine("Deferring artifact cleanup because the published image history index could not be verified.");
+            return false;
+        }
 
-            if (!expectedFileNames.Contains(fileName))
-            {
-                try
-                {
-                    File.Delete(wordBorderInfoFile);
-                }
-                catch (IOException ex)
-                {
-                    Debug.WriteLine($"Failed to delete word border info file '{wordBorderInfoFile}': {ex}");
-                }
-                catch (UnauthorizedAccessException ex)
-                {
-                    Debug.WriteLine($"Access denied when deleting word border info file '{wordBorderInfoFile}': {ex}");
-                }
-            }
+        HashSet<string> referencedNames = new(StringComparer.OrdinalIgnoreCase);
+        foreach (HistoryInfo item in retained)
+        {
+            referencedNames.Add(Path.GetFileName(item.ImagePath));
+            if (Path.GetFileName(item.WordBorderInfoFileName) is string wordBorders)
+                referencedNames.Add(wordBorders);
+        }
+
+        foreach (string artifact in artifacts)
+            DeleteIfUnreferenced(artifact);
+        if (sweepUnusedWordBorders && Directory.Exists(historyFolder))
+        {
+            foreach (string artifact in Directory.GetFiles(historyFolder, $"*{WordBorderInfoFileSuffix}"))
+                DeleteIfUnreferenced(artifact);
+        }
+
+        return true;
+
+        void DeleteIfUnreferenced(string artifact)
+        {
+            string name = Path.GetFileName(artifact);
+            if (!string.IsNullOrWhiteSpace(name) && !referencedNames.Contains(name))
+                DeleteHistoryFile(Path.Combine(historyFolder, name));
         }
     }
 
-    private static void DeleteHistoryFile(string? historyFileName)
+    private static void DeleteHistoryFile(string filePath)
     {
-        if (string.IsNullOrWhiteSpace(historyFileName))
-            return;
-
-        string historyBasePath = GetHistoryPathBlocking();
-        string filePath = Path.Combine(historyBasePath, Path.GetFileName(historyFileName));
-
-        if (!File.Exists(filePath))
-            return;
-
         try
         {
             File.Delete(filePath);
@@ -429,9 +637,154 @@ public static class HistoryFileUtilities
         }
     }
 
+    /// <summary>
+    /// Cleans up after a <see cref="SafeFileWriter"/> save that stopped halfway, for example
+    /// because the app was closed: <c>.tmp</c> leftovers more than an hour old in the history
+    /// folder, and the journal's own leftovers beside it. Runs once per process, from the first
+    /// <see cref="LoadHistoryAsync"/>. I/O errors are logged, never thrown.
+    /// </summary>
+    internal static void DeleteStaleTempFiles()
+    {
+        try
+        {
+            DeleteStaleTempFiles(GetHistoryPathBlocking(), FileUtilities.GetPathToLocalDataFolder());
+        }
+        catch (Exception ex)
+        {
+            // Cleanup must never stop history from loading.
+            Debug.WriteLine($"Failed to clean up stale history temp files. {ex}");
+        }
+    }
+
+    /// <summary>
+    /// Deletes old leftovers when their destination exists. Leftovers for missing indexes and the
+    /// sync journal are retained for their loaders, which check all copies regardless of age. For
+    /// other destinations, the newest stale backup or parseable JSON temp is put back before cleanup.
+    /// </summary>
+    /// <remarks>
+    /// In the journal's folder only the journal's leftovers are touched: an unpackaged install's
+    /// exe folder isn't Text Grab's alone.
+    /// </remarks>
+    internal static void DeleteStaleTempFiles(string historyFolder, string journalFolder)
+    {
+        DateTime cutoffUtc = DateTime.UtcNow - StaleTempFileAge;
+        DeleteStaleTempFiles(historyFolder, "*.tmp", cutoffUtc);
+        DeleteStaleTempFiles(journalFolder, $"{HistorySyncJournalUtilities.FileName}.*.tmp", cutoffUtc);
+    }
+
+    private static void DeleteStaleTempFiles(string folder, string searchPattern, DateTime cutoffUtc)
+    {
+        List<IGrouping<string, SafeFileLeftover>> leftoversByDestination;
+        try
+        {
+            if (!Directory.Exists(folder))
+                return;
+
+            leftoversByDestination = [.. GetSafeFileLeftovers(folder, searchPattern)
+                .Where(file => file.LastWriteTimeUtc < cutoffUtc)
+                .GroupBy(file => file.DestinationName, StringComparer.OrdinalIgnoreCase)];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"Failed to look for stale temp files in '{folder}'. {ex}");
+            return;
+        }
+
+        foreach (IGrouping<string, SafeFileLeftover> leftovers in leftoversByDestination)
+        {
+            try
+            {
+                string destination = Path.Combine(folder, leftovers.Key);
+                using Mutex? lease = SafeFileWriter.TryAcquireDestinationLease(destination);
+                if (lease is not null)
+                    DeleteStaleTempFilesOf(destination, [.. leftovers]);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"Failed to clean up stale temp files for '{leftovers.Key}'. {ex}");
+            }
+        }
+    }
+
+    internal static IEnumerable<SafeFileLeftover> GetSafeFileLeftovers(string folder, string searchPattern) =>
+        Directory.EnumerateFiles(folder, searchPattern)
+            .Select(path => (Path: path, Match: SafeFileLeftoverName.Match(Path.GetFileName(path))))
+            .Where(file => file.Match.Success)
+            .Select(file => new SafeFileLeftover(
+                file.Path,
+                file.Match.Groups["destination"].Value,
+                file.Match.Groups["backup"].Success,
+                File.GetLastWriteTimeUtc(file.Path)));
+
+    private static void DeleteStaleTempFilesOf(string destination, List<SafeFileLeftover> leftovers)
+    {
+        SafeFileLeftover? restored = null;
+
+        if (!File.Exists(destination))
+        {
+            string fileName = Path.GetFileName(destination);
+            if (IsHistoryIndex(fileName)
+                || string.Equals(fileName, HistorySyncJournalUtilities.FileName, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            restored = leftovers.Where(file => file.IsBackup).MaxBy(file => file.LastWriteTimeUtc);
+
+            if (restored is null && string.Equals(Path.GetExtension(destination), ".json", StringComparison.OrdinalIgnoreCase))
+            {
+                restored = leftovers
+                    .Where(file => !file.IsBackup && ParsesAsJson(file.Path))
+                    .MaxBy(file => file.LastWriteTimeUtc);
+            }
+
+            // Throws if the move fails, so nothing is deleted while the destination is missing.
+            if (restored is not null)
+                File.Move(restored.Path, destination);
+        }
+
+        DeleteLeftovers(leftovers.Where(file => file != restored));
+    }
+
+    private static void DeleteLeftovers(IEnumerable<SafeFileLeftover> leftovers)
+    {
+        foreach (SafeFileLeftover leftover in leftovers)
+        {
+            try
+            {
+                File.Delete(leftover.Path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"Failed to delete stale temp file '{leftover.Path}'. {ex}");
+            }
+        }
+    }
+
+    private static bool ParsesAsJson(string path)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { AllowTrailingCommas = true });
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    internal sealed record SafeFileLeftover(string Path, string DestinationName, bool IsBackup, DateTime LastWriteTimeUtc);
+
     #endregion Deleting artifacts
 
     #region Path and file helpers
+
+    /// <summary>
+    /// The hash that names locks and pipes for one history folder: the SHA-256 of the folder's full
+    /// path, upper-cased, as UTF-8, in upper-case hex. <c>HistoryService.WithRecentFilesLock</c>
+    /// computes the same value, and so does the sync hub, which needs it to find the pipe (H2).
+    /// </summary>
+    internal static string GetHistoryPathHash(string historyPath) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(historyPath).ToUpperInvariant())));
 
     private static string GetHistoryPathBlocking()
     {

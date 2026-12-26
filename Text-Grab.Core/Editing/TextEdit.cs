@@ -36,6 +36,21 @@ public readonly record struct TextEdit(TextSpan Removed, string Inserted)
             newText.Substring(prefix, newText.Length - prefix - suffix));
     }
 
+    /// <summary>
+    /// Where <paramref name="offset"/> of the text before this edit is in the text after it. Inside what was
+    /// removed, that is as near as the inserted text reaches.
+    /// </summary>
+    /// <param name="afterInsertion">When text is only inserted, exactly at the offset, whether to end up after it.</param>
+    public int MapOffset(int offset, bool afterInsertion = false)
+    {
+        if (offset < Removed.Start || (offset == Removed.Start && !(afterInsertion && Removed.Length == 0)))
+            return offset;
+
+        return offset >= Removed.End
+            ? offset + Inserted.Length - Removed.Length
+            : Math.Min(offset, Removed.Start + Inserted.Length);
+    }
+
     /// <summary>Applies this edit to <paramref name="text"/>.</summary>
     public string ApplyTo(string text)
     {
