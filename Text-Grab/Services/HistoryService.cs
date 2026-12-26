@@ -566,6 +566,26 @@ public partial class HistoryService : IDisposable
         MarkHistoryDirty(HistorySyncList.Text);
     }
 
+    /// <summary>
+    /// <see cref="SaveToHistory(EditTextWindow)"/>, or false when history can't be read right now, so that the
+    /// text wasn't added to it.
+    /// </summary>
+    internal bool TrySaveToHistory(EditTextWindow etwToSave)
+    {
+        if (DefaultSettings.UseHistory && !TryLoadTextHistory())
+            return false;
+
+        SaveToHistory(etwToSave);
+        return true;
+    }
+
+    /// <summary>Writes history now. Returns false when a text item hasn't reached the disk; it is tried again later.</summary>
+    internal bool TryWriteTextHistory()
+    {
+        WriteHistory();
+        return !_textHistoryDirty;
+    }
+
     public void WriteHistory()
     {
         if (_historyWrite is HistoryWrite write)
@@ -902,6 +922,20 @@ public partial class HistoryService : IDisposable
         // Before reading, so a write that lands in between still shows as a change.
         HistoryFileStamp stamp = HistoryFileUtilities.GetHistoryFileStamp(nameof(HistoryTextOnly));
         SetLoadedTextHistory(HistoryFileUtilities.LoadHistoryBlocking(nameof(HistoryTextOnly)), stamp);
+    }
+
+    private bool TryLoadTextHistory()
+    {
+        try
+        {
+            EnsureTextHistoryLoaded();
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"Could not read the text history to save to it. {ex}");
+            return false;
+        }
     }
 
     private void SetLoadedTextHistory((List<HistoryInfo> Items, bool NeedsRewrite) loaded, HistoryFileStamp stamp)

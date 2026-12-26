@@ -1052,7 +1052,7 @@
                 TocToggleRequested="MarkdownToolbar_TocToggleRequested"
                 Visibility="Collapsed" />
             <!--
-                Shown when this window's history item changed or was deleted somewhere else. The editor
+                Shown when this window's history item changed or was deleted somewhere else, or couldn't be saved. The editor
                 stays usable. In this bar and the next, the buttons go below the text when they don't fit beside it.
             -->
             <Border
@@ -1098,7 +1098,16 @@
                                 Padding="8,4"
                                 AutomationProperties.AutomationId="EditText.HistoryNotice.SaveAsNew"
                                 Click="HistoryNoticeSaveAsNewButton_Click"
-                                Content="Save as new history item" />                        </WrapPanel>
+                                Content="Save as new history item" />
+                            <ui:Button
+                                x:Name="HistoryNoticeCloseButton"
+                                Margin="0,2,4,2"
+                                Padding="8,4"
+                                AutomationProperties.AutomationId="EditText.HistoryNotice.Close"
+                                Click="HistoryNoticeCloseButton_Click"
+                                Content="Close without saving"
+                                ToolTip="Close this window and lose the changes that aren't saved" />
+                        </WrapPanel>
                     </WrapPanel>
                     <ui:Button
                         x:Name="HistoryNoticeDismissButton"

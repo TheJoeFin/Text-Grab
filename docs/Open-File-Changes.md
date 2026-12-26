@@ -20,6 +20,9 @@ a newer version through `Views/EditTextWindow.ShowInPlace.cs`.
   new window** (to compare), **Use the file's version** (unsaved edits go to history first, if history is on)
   and **Keep my version** (saving then replaces the file). Dismissing the bar decides nothing: it stays away
   until the file changes again or is saved.
+- **Edits are only replaced once they are safe.** If they can't be written to history, **Use the file's version**
+  leaves them in the window and says so. In the same way, **Save to History** in the prompt on closing keeps the
+  window open.
 - **Saving looks at the file first.** A change that nobody has seen here is merged, or asked about, before the
   file is written. A file that another app has locked, or keeps writing, isn't saved until it can be read. This
   also covers **Save** in the prompt on closing: the window then stays open.

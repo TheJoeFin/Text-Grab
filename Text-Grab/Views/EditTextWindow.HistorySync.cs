@@ -43,6 +43,7 @@ public partial class EditTextWindow
         /// <summary>The user asked for the newer version, but the edits here couldn't be saved first.</summary>
         CopyNotSaved,
 
+        /// <summary>The user closed the window, but its text couldn't be saved. It stays open until it can be, or until they say so.</summary>
         CloseNotSaved,
 
         Deleted,
@@ -329,15 +330,19 @@ public partial class EditTextWindow
 
         HistoryCheckpointAction? action = SaveHistoryCheckpoint(commitSpreadsheetEdits: false);
         if (action is null && historyBinding.HasLocalEdits(GetHistoryContentHash))
-        {
-            ShowHistoryNotice(HistoryNotice.CloseNotSaved);
-            RestartHistoryAutosave();
-            return false;
-        }
+            return KeepOpenUnsaved();
 
         if (action == HistoryCheckpointAction.Unchanged)
             CurrentHistoryService.SaveViewState(historyBinding, CreateHistoryItem());
         return true;
+    }
+
+    /// <summary>Says why the window doesn't close: its text couldn't be saved. Always false, for the caller to return.</summary>
+    private bool KeepOpenUnsaved()
+    {
+        ShowHistoryNotice(HistoryNotice.CloseNotSaved);
+        RestartHistoryAutosave();
+        return false;
     }
 
     private string GetHistoryContentHash() =>
@@ -525,6 +530,7 @@ public partial class EditTextWindow
         HistoryNoticeUseButton.Content = notice == HistoryNotice.SavedAsCopy ? "Use the newer version" : "Use that version";
         HistoryNoticeDismissButton.Visibility = isDeleted ? Visibility.Collapsed : Visibility.Visible;
         HistoryNoticeSaveAsNewButton.Visibility = isDeleted ? Visibility.Visible : Visibility.Collapsed;
+        HistoryNoticeCloseButton.Visibility = notice == HistoryNotice.CloseNotSaved ? Visibility.Visible : Visibility.Collapsed;
         HistoryNoticeBar.Visibility = Visibility.Visible;
         UIElementAutomationPeer.FromElement(HistoryNoticeText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
@@ -538,6 +544,13 @@ public partial class EditTextWindow
     }
 
     private void HistoryNoticeDismissButton_Click(object sender, RoutedEventArgs e) => HideHistoryNotice();
+
+    /// <summary>History may stay out of reach, so a window that can't save to it can still be closed.</summary>
+    private void HistoryNoticeCloseButton_Click(object sender, RoutedEventArgs e)
+    {
+        closeWithoutSaving = true;
+        Close();
+    }
 
     /// <summary>Opens the version in history in a window of its own, to compare. This window stays as it is.</summary>
     private void HistoryNoticeOpenButton_Click(object sender, RoutedEventArgs e)

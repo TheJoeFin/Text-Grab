@@ -687,7 +687,7 @@ public partial class EditTextWindow
         return PendingFileCloseAction.Cancel;
     }
 
-    /// <summary>Returns false when a history draft could not be queued and the window must stay open.</summary>
+    /// <summary>Returns false when the text could not be added to history and the window must stay open.</summary>
     internal bool SaveWindowTextToHistoryIfNeeded()
     {
         if (!DefaultSettings.UseHistory || !string.IsNullOrEmpty(OpenedFilePath) || historyBinding.IsDetached)
@@ -696,25 +696,54 @@ public partial class EditTextWindow
         if (UsesHistoryCheckpoints())
             return TrySaveHistoryCheckpointOnClose();
 
-        if (!string.IsNullOrWhiteSpace(Session.Text))
-            CurrentHistoryService.SaveToHistory(this);
-        return true;
+        if (string.IsNullOrWhiteSpace(Session.Text) || CurrentHistoryService.TrySaveToHistory(this))
+            return true;
+
+        // An item that was only looked at has nothing to lose.
+        CopySpreadsheetEditsIntoText();
+        return !historyBinding.HasLocalEdits(GetHistoryContentHash) || KeepOpenUnsaved();
     }
 
-    internal void SaveWindowTextToHistoryNow()
+    /// <summary>
+    /// Saves the text to history because the person asked for it. Returns false when it hasn't reached the disk,
+    /// so this window may hold the only copy that lasts.
+    /// </summary>
+    internal bool SaveWindowTextToHistoryNow()
     {
-        if (historyBinding.Base is null || !UsesHistoryCheckpoints()
-            || SaveHistoryCheckpoint() == HistoryCheckpointAction.Detached)
+        // Nothing is kept then, and trying again wouldn't change that.
+        if (!DefaultSettings.UseHistory)
+            return true;
+
+        bool isNewItem = historyBinding.Base is null || !UsesHistoryCheckpoints();
+        if (!isNewItem)
+        {
+            HistoryCheckpointAction? action = SaveHistoryCheckpoint();
+            if (action is null)
+                return false;
+
+            isNewItem = action == HistoryCheckpointAction.Detached;
+        }
+
+        if (isNewItem)
         {
             // The person asked for this save, so a deleted item's text goes to a new one.
             if (historyBinding.IsDetached)
                 UnbindFromHistory();
 
-            CurrentHistoryService.SaveToHistory(this);
+            if (!CurrentHistoryService.TrySaveToHistory(this))
+                return false;
         }
 
-        CurrentHistoryService.WriteHistory();
+        if (!CurrentHistoryService.TryWriteTextHistory())
+            return false;
+
+        if (historyNotice == HistoryNotice.CloseNotSaved)
+            HideHistoryNotice();
+        return true;
     }
+
+    /// <summary><b>Save to History</b> in the prompt on closing. Returns false when the window must stay open.</summary>
+    internal bool SaveToHistoryBeforeClosing() => SaveWindowTextToHistoryNow() || KeepOpenUnsaved();
 
     private async Task HandlePendingFileClosePromptAsync()
     {
@@ -729,7 +758,8 @@ public partial class EditTextWindow
                 case PendingFileCloseAction.DontSave:
                     break;
                 case PendingFileCloseAction.SaveToHistory:
-                    SaveWindowTextToHistoryNow();
+                    if (!SaveToHistoryBeforeClosing())
+                        return;
                     break;
                 case PendingFileCloseAction.Cancel:
                 default:

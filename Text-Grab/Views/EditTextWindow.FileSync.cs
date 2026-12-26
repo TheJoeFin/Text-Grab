@@ -53,6 +53,9 @@ public partial class EditTextWindow
         /// <summary>The user tried to save while another app had the file locked, or kept writing it.</summary>
         InUse,
 
+        /// <summary>The user asked for the file's version, but the edits here couldn't be saved to history first.</summary>
+        EditsNotKept,
+
         Missing,
     }
 
@@ -466,6 +469,7 @@ public partial class EditTextWindow
             FileNotice.Conflict => $"{fileName} was changed outside this window, in the same places as your unsaved edits. Your text here hasn't changed.",
             FileNotice.NotSaved => $"{fileName} was changed outside this window, so your version wasn't saved over it. Choose which one to keep.",
             FileNotice.InUse => $"{fileName} is in use by another app, so your text wasn't saved. Try again in a moment.",
+            FileNotice.EditsNotKept => $"Your edits couldn't be saved to history, so they weren't replaced by the version in {fileName}. Try again in a moment.",
             _ => $"{fileName} was deleted or moved, or can't be reached. Your text is still here.",
         };
 
@@ -509,7 +513,10 @@ public partial class EditTextWindow
 
     private void FileNoticeUseButton_Click(object sender, RoutedEventArgs e) => UseFileVersion();
 
-    /// <summary>Shows the file's version in this window. Unsaved edits go to history first.</summary>
+    /// <summary>
+    /// Shows the file's version in this window. Unsaved edits go to history first, and have to have reached the
+    /// disk before they are replaced.
+    /// </summary>
     internal void UseFileVersion()
     {
         if (newerFileText is not string fileText)
@@ -523,7 +530,11 @@ public partial class EditTextWindow
         if (hasPendingFileEdits && DefaultSettings.UseHistory && !string.IsNullOrWhiteSpace(Session.Text))
         {
             bool hadHistoryItem = historyBinding.Base is not null;
-            SaveWindowTextToHistoryNow();
+            if (!SaveWindowTextToHistoryNow())
+            {
+                ShowFileNotice(FileNotice.EditsNotKept);
+                return;
+            }
 
             // Edits that are kept this way another time are another item.
             if (!hadHistoryItem)

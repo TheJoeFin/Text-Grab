@@ -27,6 +27,7 @@ public sealed class EditTextWindowFileSyncTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), $"text-grab-file-sync-{Guid.NewGuid():N}");
     private readonly string files;
+    private readonly string textHistoryFile;
     private readonly IDisposable profileScope;
     private readonly ManualTimeProvider clock = new();
     private readonly List<EditTextWindow> windows = [];
@@ -40,6 +41,7 @@ public sealed class EditTextWindowFileSyncTests : IDisposable
         profileScope = AutomationProfile.OverrideCurrentForTests(profile);
         files = Path.Combine(root, "files");
         Directory.CreateDirectory(files);
+        textHistoryFile = Path.Combine(profile.HistoryDirectory, "HistoryTextOnly.json");
     }
 
     public void Dispose()
@@ -178,6 +180,46 @@ public sealed class EditTextWindowFileSyncTests : IDisposable
         }
         finally
         {
+            AppUtilities.TextGrabSettings.UseHistory = useHistory;
+        }
+    }
+
+    /// <summary>
+    /// Another program has the history file open in a way that it can't be read, or can't be replaced. The
+    /// window then holds the only copy of the edits.
+    /// </summary>
+    [WpfTheory]
+    [InlineData(FileShare.None)]
+    [InlineData(FileShare.Read)]
+    public async Task UsingTheFilesVersion_ReplacesNothing_UntilTheEditsAreInHistory(FileShare othersMay)
+    {
+        bool useHistory = AppUtilities.TextGrabSettings.UseHistory;
+        AppUtilities.TextGrabSettings.UseHistory = true;
+        Directory.CreateDirectory(Path.GetDirectoryName(textHistoryFile)!);
+        File.WriteAllText(textHistoryFile, "[]");
+        using HistoryService service = new();
+        (EditTextWindow window, string path) = await Conflict();
+        window.StartHistorySync(service, clock);
+        try
+        {
+            using (File.Open(textHistoryFile, FileMode.Open, FileAccess.Read, othersMay))
+                Click(window, "FileNoticeUseButton");
+
+            Assert.Equal("mine\r\ntwo\r\n", RawText(window));
+            Assert.Contains("couldn't be saved to history", NoticeText(window));
+            AssertUnsaved(window);
+
+            Click(window, "FileNoticeUseButton");
+
+            AssertNoNotice(window);
+            AssertSaved(window);
+            Assert.Equal(File.ReadAllText(path), RawText(window));
+            using HistoryService reopened = new();
+            Assert.Equal("mine\r\ntwo\r\n", Assert.Single(reopened.GetEditWindows()).TextContent);
+        }
+        finally
+        {
+            window.StopHistorySync();
             AppUtilities.TextGrabSettings.UseHistory = useHistory;
         }
     }

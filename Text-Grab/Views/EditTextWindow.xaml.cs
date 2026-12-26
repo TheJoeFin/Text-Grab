@@ -138,6 +138,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
     private bool hasPendingFileEdits = false;
     private bool isShowingPendingFileClosePrompt = false;
     private bool allowCloseAfterPendingFilePrompt = false;
+    private bool closeWithoutSaving = false;
     private bool isRestoringSpreadsheetUndoState = false;
     // Cached clipboard state to avoid slow COM calls on every CanExecute query
     private bool _cachedClipboardHasOcrContent = true;
@@ -2284,8 +2285,10 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
 
         SaveReadingPosition();
 
-        bool wasAsked = allowCloseAfterPendingFilePrompt;
-        if (allowCloseAfterPendingFilePrompt)
+        bool discardsText = closeWithoutSaving;
+        closeWithoutSaving = false;
+        bool wasAsked = allowCloseAfterPendingFilePrompt || discardsText;
+        if (wasAsked)
         {
             allowCloseAfterPendingFilePrompt = false;
         }
@@ -2302,7 +2305,7 @@ public partial class EditTextWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
 
-        if (!SaveWindowTextToHistoryIfNeeded())
+        if (!discardsText && !SaveWindowTextToHistoryIfNeeded())
         {
             e.Cancel = true;
             return;

@@ -40,7 +40,7 @@ public partial class HistoryService
     /// <summary>
     /// Saves what an open window shows, as <see cref="HistoryCheckpointPlanner.PlanSave"/> decides, and
     /// moves <paramref name="binding"/> to the saved item. Never takes over another item that happens to
-    /// have the same text. Returns null when history is off.
+    /// have the same text. Returns null when nothing was saved: history is off, or can't be read right now.
     /// </summary>
     /// <param name="snapshot">
     /// The window's content. Its ID, time, revision and marker are set here; the object goes into the list.
@@ -50,8 +50,7 @@ public partial class HistoryService
         if (_disposed || !DefaultSettings.UseHistory)
             return null;
 
-        EnsureTextHistoryLoaded();
-        if (!TryRefreshHistoryForWrite(HistorySyncList.Text))
+        if (!TryLoadTextHistory() || !TryRefreshHistoryForWrite(HistorySyncList.Text))
             return null;
 
         TouchHistoryCache();

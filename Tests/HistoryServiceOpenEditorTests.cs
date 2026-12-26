@@ -733,14 +733,84 @@ public partial class HistoryServiceTests
         }
     }
 
-    private static bool AttemptEditorClose(EditTextWindow window)
+    /// <summary>
+    /// Another program keeps the history file to itself, and it has to be read again. Every way of saving on
+    /// close has to notice, or the window closes and takes the only copy of its text with it.
+    /// </summary>
+    [WpfTheory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void ClosingAnEditor_IsCanceledWhileHistoryCannotBeRead(bool autosave, bool isAlone)
+    {
+        using OpenEditor editor = new($"close-unreadable-{autosave}-{isAlone}", autosave) { IsAlone = isAlone };
+        HistoryInfo item = editor.Add("original");
+        EditTextWindow onlyLookedAt = editor.Open(item);
+        EditTextWindow edited = editor.Open(item);
+        EditTextWindow untitled = editor.OpenNew();
+        RawTextBox(edited).Text = "edited";
+        RawTextBox(untitled).Text = "untitled";
+        editor.Service.ReleaseLoadedHistories();
+
+        using (File.Open(editor.TextFile, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.True(onlyLookedAt.SaveWindowTextToHistoryIfNeeded());
+            Assert.False(AttemptEditorClose(onlyLookedAt));
+
+            foreach ((EditTextWindow window, string text) in new[] { (edited, "edited"), (untitled, "untitled") })
+            {
+                // By itself first: an exception while the window closes would take the test runner down.
+                Assert.False(window.SaveWindowTextToHistoryIfNeeded());
+                Assert.True(AttemptEditorClose(window));
+                Assert.Equal(text, RawText(window));
+                Assert.Contains("couldn't be saved", NoticeText(window));
+            }
+
+            // It may never get better, and then the user decides.
+            Assert.False(AttemptEditorClose(edited, () => Click(edited, "HistoryNoticeCloseButton")));
+        }
+
+        Assert.False(AttemptEditorClose(untitled));
+        editor.Service.FlushPendingWrites();
+        Assert.Equal(["original", "untitled"], editor.TextsOnDisk());
+    }
+
+    /// <summary><b>Save to History</b> in the prompt on closing a file, while history can't be read or can't be replaced.</summary>
+    [WpfTheory]
+    [InlineData(FileShare.None)]
+    [InlineData(FileShare.Read)]
+    public async Task SavingAFileWindowToHistory_KeepsItOpen_UntilTheTextIsOnDisk(FileShare othersMay)
+    {
+        using OpenEditor editor = new($"file-to-history-{othersMay}");
+        editor.Add("original");
+        EditTextWindow window = editor.OpenNew();
+        string path = Path.Combine(editor.Root, "notes.txt");
+        File.WriteAllText(path, "from the file");
+        await window.OpenPath(path);
+        RawTextBox(window).AppendText(", edited");
+        editor.Service.ReleaseLoadedHistories();
+
+        using (File.Open(editor.TextFile, FileMode.Open, FileAccess.Read, othersMay))
+        {
+            Assert.False(window.SaveToHistoryBeforeClosing());
+            Assert.Contains("couldn't be saved", NoticeText(window));
+            Assert.Equal("from the file, edited", RawText(window));
+        }
+
+        Assert.True(window.SaveToHistoryBeforeClosing());
+        Assert.Equal(Visibility.Collapsed, Notice(window).Visibility);
+        Assert.Equal(["from the file, edited", "original"], editor.TextsOnDisk());
+    }
+
+    private static bool AttemptEditorClose(EditTextWindow window, Action? close = null)
     {
         string previousPlacement = AppUtilities.TextGrabSettings.EditTextWindowSizeAndPosition;
         bool? canceled = null;
         window.Closing += ObserveClose;
         try
         {
-            window.Close();
+            (close ?? window.Close)();
             return Assert.IsType<bool>(canceled);
         }
         finally
