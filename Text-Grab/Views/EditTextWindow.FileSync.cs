@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation.Peers;
+using Text_Grab.Core.Abstractions;
 using Text_Grab.Core.Editing;
 using Text_Grab.Core.Layouts;
 using Text_Grab.Models;
@@ -57,7 +58,7 @@ public partial class EditTextWindow
 
     // Null until the window is loaded.
     private TimeProvider? fileSyncTimeProvider;
-    private FolderWatcherService? openedFileWatcher;
+    private ITriggerSource? openedFileWatcher;
     private string? watchedFilePath;
     private ITimer? openedFileRetryTimer;
 
@@ -80,6 +81,19 @@ public partial class EditTextWindow
 
     #region Watching
 
+    /// <summary>
+    /// Makes what notices changes to the file at a path. Starting or disposing the result can take many seconds
+    /// when the file is on a network that doesn't answer, so neither is done on the UI thread.
+    /// </summary>
+    internal Func<string, TimeProvider, ITriggerSource> CreateOpenedFileWatcher { get; set; } =
+        static (path, timeProvider) => new FolderWatcherService(
+            Path.GetDirectoryName(path)!,
+            Path.GetFileName(path),
+            debounce: OpenedFileQuietTime,
+            timeProvider: timeProvider,
+            longestWait: OpenedFileLongestWait,
+            reportDeletions: true);
+
     /// <summary>Starts following the opened file, now and whenever another one is opened. Called once the window is loaded.</summary>
     internal void StartFileSync(TimeProvider timeProvider)
     {
@@ -101,42 +115,55 @@ public partial class EditTextWindow
     {
         openedFileRetryTimer?.Dispose();
         openedFileRetryTimer = null;
-        openedFileWatcher?.Dispose();
+        if (openedFileWatcher is ITriggerSource watcher)
+            Task.Run(watcher.Dispose);
+
         openedFileWatcher = null;
         watchedFilePath = null;
     }
 
+    /// <summary>Picks the watcher for the opened file. The next check of the file starts it.</summary>
     private void WatchOpenedFile()
     {
         if (fileSyncTimeProvider is null)
             return;
 
         string? path = string.IsNullOrWhiteSpace(OpenedFilePath) ? null : Path.GetFullPath(OpenedFilePath);
-        if (path != watchedFilePath)
+        if (path == watchedFilePath)
+            return;
+
+        StopWatchingOpenedFile();
+        if (path is null || Path.GetDirectoryName(path) is null)
+            return;
+
+        ITriggerSource watcher = CreateOpenedFileWatcher(path, fileSyncTimeProvider);
+        watcher.Triggered += (_, _) => Dispatcher.BeginInvoke(() =>
         {
-            StopWatchingOpenedFile();
-            if (path is null || Path.GetDirectoryName(path) is not string folder)
-                return;
+            // One that is being disposed can still report something.
+            if (ReferenceEquals(watcher, openedFileWatcher))
+                QueueOpenedFileCheck();
+        });
+        openedFileWatcher = watcher;
+        watchedFilePath = path;
+    }
 
-            openedFileWatcher = new FolderWatcherService(
-                folder,
-                Path.GetFileName(path),
-                debounce: OpenedFileQuietTime,
-                timeProvider: fileSyncTimeProvider,
-                longestWait: OpenedFileLongestWait,
-                reportDeletions: true);
-            openedFileWatcher.Triggered += (_, _) => Dispatcher.BeginInvoke(QueueOpenedFileCheck);
-            watchedFilePath = path;
-        }
-
+    /// <summary>
+    /// Starts the watcher, unless it already runs, and reads the file. In that order, so that a change made
+    /// after the file is read is always noticed. Not on the UI thread.
+    /// </summary>
+    private static OpenedFileRead WatchAndRead(ITriggerSource? watcher, string path, OpenedFileStamp? knownStamp)
+    {
         try
         {
-            openedFileWatcher?.Start();
+            watcher?.Start();
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
-            // The folder is gone or can't be watched. Activating the window looks at the file, and tries again.
+            // The folder is gone or can't be watched, or the window has moved on. Every check tries again, and
+            // activating the window is one.
         }
+
+        return OpenedFileReader.Read(path, knownStamp);
     }
 
     /// <summary>The window has just loaded or saved the file, so it is in step with it.</summary>
@@ -153,15 +180,18 @@ public partial class EditTextWindow
         openedFileRetryTimer = null;
         HideFileNotice();
         WatchOpenedFile();
+
+        // Starts the watcher, and catches a change made before it runs.
+        if (openedFileWatcher is not null)
+            QueueOpenedFileCheck();
     }
 
     /// <summary>Not every file system reports changes, so coming back to the window looks too.</summary>
-    private void CheckOpenedFileOnActivation()
+    internal void CheckOpenedFileOnActivation()
     {
         if (fileSyncTimeProvider is null || string.IsNullOrWhiteSpace(OpenedFilePath))
             return;
 
-        WatchOpenedFile();
         _ = CheckOpenedFileAsync(onlyIfStampChanged: true);
     }
 
@@ -211,7 +241,8 @@ public partial class EditTextWindow
             string path = OpenedFilePath;
             int version = openedFileVersion;
             OpenedFileStamp? knownStamp = onlyIfStampChanged ? openedFileStamp : null;
-            OpenedFileRead read = await Task.Run(() => OpenedFileReader.Read(path, knownStamp));
+            ITriggerSource? watcher = openedFileWatcher;
+            OpenedFileRead read = await Task.Run(() => WatchAndRead(watcher, path, knownStamp));
             if (_isClosed)
                 return;
 

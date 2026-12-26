@@ -35,6 +35,8 @@ a newer version through `Views/EditTextWindow.ShowInPlace.cs`.
 - `FolderWatcherService` reports the file once it has been left alone for 300 ms, or every two seconds while it is
   written all the time, as logs are. Activating the window also checks, since not every network drive reports
   changes. A missing file is given a second to come back: some apps save by deleting it first.
+- Each check starts the watcher, if it isn't running, and then reads the file, both off the UI thread. On a network
+  that doesn't answer, either one can take some 20 seconds. Starting first means no change is missed in between.
 - `OpenedFileReader` never blocks the other app, and doesn't use a file that changed while it was read.
 - `FileChangePlanner` decides, and `TextMerge` merges by line. Changes to neighboring lines merge. Lines added by
   both sides at the same place don't, because their order would be a guess.

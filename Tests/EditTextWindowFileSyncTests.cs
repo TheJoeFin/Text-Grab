@@ -7,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Threading;
 using Text_Grab;
+using Text_Grab.Core.Abstractions;
 using Text_Grab.Models;
 using Text_Grab.Services;
 using Text_Grab.Tests.Core;
@@ -436,6 +437,115 @@ public sealed class EditTextWindowFileSyncTests : IDisposable
         DoEvents();
         Assert.Equal("one\r\ntwo\r\n", RawText(window));
         Assert.True(File.Exists(first));
+    }
+
+    /// <summary>Starting to watch a folder on a network that doesn't answer takes some 20 seconds.</summary>
+    [WpfFact]
+    public async Task AFolderThatDoesNotAnswer_HoldsUpNothing_AndAChangeMadeMeanwhileIsShown()
+    {
+        using UnansweredWatcher watcher = new();
+        (EditTextWindow window, string path) = await OpenUnanswered(watcher);
+
+        // Coming back to the window meanwhile neither waits nor starts another wait.
+        window.CheckOpenedFileOnActivation();
+        window.CheckOpenedFileOnActivation();
+        DoEvents();
+        Assert.Equal(1, watcher.Starts);
+
+        File.WriteAllText(path, "one\r\ntwo\r\n");
+        watcher.Answer();
+
+        // The watcher has nothing to report: that was before it ran.
+        await WaitUntil(() => RawText(window) == "one\r\ntwo\r\n");
+        window.StopFileSync();
+        await watcher.Disposed.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(watcher.WasUsedOnTheUiThread);
+    }
+
+    [WpfFact]
+    public async Task LeavingAFolderThatDoesNotAnswer_HoldsUpNothing()
+    {
+        using UnansweredWatcher watcher = new();
+        (EditTextWindow window, _) = await OpenUnanswered(watcher);
+        string second = Path.Combine(files, "second.txt");
+        File.WriteAllText(second, "second");
+
+        await window.OpenPath(second);
+
+        Assert.Equal("second", RawText(window));
+        Assert.False(watcher.Disposed.IsCompleted);
+        watcher.Answer();
+        await watcher.Disposed.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(watcher.WasUsedOnTheUiThread);
+    }
+
+    private async Task<(EditTextWindow Window, string Path)> OpenUnanswered(UnansweredWatcher watcher)
+    {
+        string path = Path.Combine(files, "notes.txt");
+        File.WriteAllText(path, "one\r\n");
+        EditTextWindow window = CreateWindow(string.Empty);
+        windows.Add(window);
+        window.CreateOpenedFileWatcher = (_, _) => watcher;
+        window.StartFileSync(clock);
+        await window.OpenPath(path);
+        Assert.Equal("one\r\n", RawText(window));
+        await WaitUntil(() => watcher.Starts > 0 || watcher.WasUsedOnTheUiThread);
+        return (window, path);
+    }
+
+    /// <summary>
+    /// Like a <see cref="FolderWatcherService"/> whose folder doesn't answer: starting it waits for that, and so
+    /// does disposing it. On the test's own thread it only notes that it would have.
+    /// </summary>
+    private sealed class UnansweredWatcher : ITriggerSource
+    {
+        private readonly int uiThread = Environment.CurrentManagedThreadId;
+        private readonly ManualResetEventSlim answered = new();
+        private readonly TaskCompletionSource disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int starts;
+
+        public event EventHandler<TriggerPayload>? Triggered { add { } remove { } }
+
+        public int Starts => Volatile.Read(ref starts);
+
+        public bool WasUsedOnTheUiThread { get; private set; }
+
+        public Task Disposed => disposed.Task;
+
+        public void Answer() => answered.Set();
+
+        public void Start()
+        {
+            if (IsOnUiThread())
+                return;
+
+            Interlocked.Increment(ref starts);
+            answered.Wait(TimeSpan.FromSeconds(30));
+        }
+
+        public void Stop() { }
+
+        public void Dispose()
+        {
+            // The test's own "using", which comes last. A test that failed may have left a thread waiting.
+            if (IsOnUiThread())
+            {
+                answered.Set();
+                return;
+            }
+
+            answered.Wait(TimeSpan.FromSeconds(30));
+            disposed.TrySetResult();
+        }
+
+        private bool IsOnUiThread()
+        {
+            if (Environment.CurrentManagedThreadId != uiThread)
+                return false;
+
+            WasUsedOnTheUiThread = true;
+            return true;
+        }
     }
 
     private async Task<(EditTextWindow Window, string Path)> Open(string name, string text)
