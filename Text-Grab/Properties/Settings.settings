@@ -332,6 +332,9 @@
     <Setting Name="RegisterOpenWith" Type="System.Boolean" Scope="User">
       <Value Profile="(Default)">False</Value>
     </Setting>
+    <Setting Name="RegisterTextFileAssociations" Type="System.Boolean" Scope="User">
+      <Value Profile="(Default)">True</Value>
+    </Setting>
     <Setting Name="TtsSpeakWordLimit" Type="System.Int32" Scope="User">
       <Value Profile="(Default)">100</Value>
     </Setting>

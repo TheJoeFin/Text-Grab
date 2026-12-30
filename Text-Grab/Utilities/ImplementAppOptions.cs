@@ -145,12 +145,31 @@ internal class ImplementAppOptions
                     supportedTypes?.DeleteValue(ext, throwOnMissingValue: false);
             }
 
+            if (!AppUtilities.TextGrabSettings.RegisterTextFileAssociations)
+                Registry.CurrentUser.DeleteSubKeyTree(OpenWithApplicationKeyPath, false);
+
             NativeMethods.SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero);
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"Failed to unregister file associations: {ex.Message}");
         }
+    }
+
+    public static void RegisterAsTextOpenWithApp()
+    {
+        if (AutomationProfile.Current is { AllowsPersistentRegistration: false })
+            return;
+
+        FileAssociationUtilities.EnsureTextFileAssociations();
+    }
+
+    public static void UnregisterAsTextOpenWithApp()
+    {
+        if (AutomationProfile.Current is { AllowsPersistentRegistration: false })
+            return;
+
+        FileAssociationUtilities.RemoveTextFileAssociations();
     }
 
     private static async void RemoveFromStartup()

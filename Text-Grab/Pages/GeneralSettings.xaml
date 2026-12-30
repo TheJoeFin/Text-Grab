@@ -466,6 +466,21 @@
             x:Name="OpenWithNotice"
             AutomationProperties.AutomationId="Settings.General.OpenWithDisabledNotice" />
 
+        <controls:SettingsCard
+            x:Name="TextOpenWithCard"
+            Description="Offer Text Grab in File Explorer's &quot;Open with&quot; menu and in Windows default apps to open text, Markdown, table, and code files in the Edit Text Window."
+            HeaderText="Show Text Grab in &quot;Open with&quot; for text files"
+            Icon="{ui:SymbolIcon DocumentText24}">
+            <ui:ToggleSwitch
+                Name="RegisterTextFilesCheckBox"
+                AutomationProperties.AutomationId="Settings.General.TextOpenWithToggle"
+                Checked="RegisterTextFilesCheckBox_Checked"
+                Unchecked="RegisterTextFilesCheckBox_Unchecked" />
+        </controls:SettingsCard>
+        <controls:SettingsNotice
+            x:Name="TextOpenWithNotice"
+            AutomationProperties.AutomationId="Settings.General.TextOpenWithDisabledNotice" />
+
         <!--  ===== Appearance =====  -->
         <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="Appearance" />
 

@@ -179,18 +179,23 @@ public partial class GeneralSettings : Page
         {
             AddToContextMenuCheckBox.IsChecked = ContextMenuUtilities.IsRegisteredInContextMenu();
             RegisterOpenWithCheckBox.IsChecked = DefaultSettings.RegisterOpenWith;
+            RegisterTextFilesCheckBox.IsChecked = DefaultSettings.RegisterTextFileAssociations;
         }
         else
         {
             AddToContextMenuCheckBox.IsChecked = false;
             RegisterOpenWithCheckBox.IsChecked = false;
+            RegisterTextFilesCheckBox.IsChecked = false;
             SetEnabledState(ContextMenuCard, false);
             SetEnabledState(OpenWithCard, false);
+            SetEnabledState(TextOpenWithCard, false);
 
             ContextMenuNotice.Message = "Not available in the Microsoft Store version of Text Grab. "
                 + "Install the standalone version from GitHub to add Text Grab to the right-click menu.";
             OpenWithNotice.Message = "Not needed in the Microsoft Store version. "
                 + "It already appears in \"Open with\" for supported images and PDFs through its app package.";
+            TextOpenWithNotice.Message = "Not available in the Microsoft Store version. "
+                + "Its app package always lists Text Grab in \"Open with\" for supported text files.";
         }
 
         UpdateDependentSettings();
@@ -697,6 +702,26 @@ public partial class GeneralSettings : Page
 
         ImplementAppOptions.UnregisterAsImageOpenWithApp();
         DefaultSettings.RegisterOpenWith = false;
+        DefaultSettings.Save();
+    }
+
+    private void RegisterTextFilesCheckBox_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!settingsSet)
+            return;
+
+        ImplementAppOptions.RegisterAsTextOpenWithApp();
+        DefaultSettings.RegisterTextFileAssociations = true;
+        DefaultSettings.Save();
+    }
+
+    private void RegisterTextFilesCheckBox_Unchecked(object sender, RoutedEventArgs e)
+    {
+        if (!settingsSet)
+            return;
+
+        ImplementAppOptions.UnregisterAsTextOpenWithApp();
+        DefaultSettings.RegisterTextFileAssociations = false;
         DefaultSettings.Save();
     }
 }

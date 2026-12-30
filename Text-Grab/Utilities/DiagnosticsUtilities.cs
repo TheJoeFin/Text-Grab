@@ -154,6 +154,7 @@ public static class DiagnosticsUtilities
             UseHistory = s.UseHistory,
             AddToContextMenu = s.AddToContextMenu,
             RegisterOpenWith = s.RegisterOpenWith,
+            RegisterTextFileAssociations = s.RegisterTextFileAssociations,
 
             // Grab behavior
             DefaultLaunch = s.DefaultLaunch ?? "Unknown",
@@ -529,6 +530,7 @@ public class SettingsInfoModel
     public bool UseHistory { get; set; }
     public bool AddToContextMenu { get; set; }
     public bool RegisterOpenWith { get; set; }
+    public bool RegisterTextFileAssociations { get; set; }
 
     // Grab behavior
     public string DefaultLaunch { get; set; } = string.Empty;

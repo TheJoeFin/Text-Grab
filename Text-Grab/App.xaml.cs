@@ -687,7 +687,8 @@ public partial class App : System.Windows.Application
         {
             ProtocolHandlerUtilities.EnsureProtocolRegistration();
             FileAssociationUtilities.EnsureGrabFrameFileAssociation();
-            FileAssociationUtilities.EnsureTextFileAssociations();
+            if (_defaultSettings.RegisterTextFileAssociations)
+                FileAssociationUtilities.EnsureTextFileAssociations();
         }
 
         // Register COM server and activator type
