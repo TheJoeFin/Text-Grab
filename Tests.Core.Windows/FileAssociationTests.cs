@@ -116,4 +116,65 @@ public class FileAssociationTests
             iconsDirectory.Delete(recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnregisteringRemovesOnlyTextGrabsTextFileEntries(bool isRegisteredForImages)
+    {
+        string testPath = $@"Software\TextGrab.FileAssociationTests.{Guid.NewGuid():N}";
+        const string exePath = @"C:\Portable Apps\Text Grab\Text-Grab.exe";
+        const string applicationPath = @"Software\Classes\Applications\Text-Grab.exe";
+        DirectoryInfo iconsDirectory = Directory.CreateTempSubdirectory("TextGrabFileIcons.");
+
+        try
+        {
+            // Only write under this test key, never the current user's actual associations.
+            using RegistryKey root = Registry.CurrentUser.CreateSubKey(testPath);
+            using RegistryKey existingExtension = root.CreateSubKey(@"Software\Classes\.txt");
+            existingExtension.SetValue("", "OtherEditor.Document");
+            using RegistryKey existingOpenWith = existingExtension.CreateSubKey("OpenWithProgids");
+            existingOpenWith.SetValue("OtherEditor.Document", "");
+            using RegistryKey registeredApplications = root.CreateSubKey(@"Software\RegisteredApplications");
+            registeredApplications.SetValue("Other Editor", @"Software\OtherEditor\Capabilities");
+            using RegistryKey grabFrame = root.CreateSubKey(@"Software\Classes\TextGrab.GrabFrame");
+            using (RegistryKey supportedTypes = root.CreateSubKey($@"{applicationPath}\SupportedTypes"))
+            {
+                if (isRegisteredForImages)
+                    supportedTypes.SetValue(".png", "");
+            }
+
+            FileAssociationUtilities.RegisterTextFileAssociations(root, exePath, iconsDirectory.FullName);
+            Assert.Contains("TextGrab.TextDocument", existingOpenWith.GetValueNames());
+
+            FileAssociationUtilities.UnregisterTextFileAssociations(root, exePath, iconsDirectory.FullName);
+
+            Assert.Equal("OtherEditor.Document", existingExtension.GetValue(""));
+            Assert.Equal(["OtherEditor.Document"], existingOpenWith.GetValueNames());
+            Assert.Equal(["Other Editor"], registeredApplications.GetValueNames());
+            using RegistryKey? capabilities = root.OpenSubKey(@"Software\JoeFinApps\TextGrab\Capabilities");
+            Assert.Null(capabilities);
+
+            using RegistryKey? classes = root.OpenSubKey(@"Software\Classes");
+            Assert.NotNull(classes);
+            Assert.Equal(["TextGrab.GrabFrame"], classes.GetSubKeyNames().Where(name => name.StartsWith("TextGrab.")));
+            foreach (string extension in classes.GetSubKeyNames().Where(name => name.StartsWith('.')))
+            {
+                using RegistryKey? openWith = classes.OpenSubKey($@"{extension}\OpenWithProgids");
+                Assert.DoesNotContain(openWith?.GetValueNames() ?? [], name => name.StartsWith("TextGrab."));
+            }
+
+            using RegistryKey? applicationCommand = root.OpenSubKey($@"{applicationPath}\shell\open\command");
+            Assert.Equal(isRegisteredForImages, applicationCommand is not null);
+            Assert.Empty(iconsDirectory.GetFiles());
+
+            // Nothing is left to remove, which must not be an error.
+            FileAssociationUtilities.UnregisterTextFileAssociations(root, exePath, iconsDirectory.FullName);
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(testPath, throwOnMissingSubKey: false);
+            iconsDirectory.Delete(recursive: true);
+        }
+    }
 }

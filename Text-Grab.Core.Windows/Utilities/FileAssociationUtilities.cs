@@ -56,6 +56,10 @@ internal static class FileAssociationUtilities
             ]))
     ];
 
+    private static string IconsDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Text Grab", "FileIcons");
+
     internal static void EnsureTextFileAssociations()
     {
         if (PackageIdentity.IsPackaged())
@@ -70,19 +74,44 @@ internal static class FileAssociationUtilities
 
         try
         {
-            string iconsDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Text Grab", "FileIcons");
-            if (RegisterTextFileAssociations(Registry.CurrentUser, executablePath, iconsDirectory))
-            {
-                const int ShcneAssocChanged = 0x08000000;
-                NativeMethods.SHChangeNotify(ShcneAssocChanged, 0, IntPtr.Zero, IntPtr.Zero);
-            }
+            if (RegisterTextFileAssociations(Registry.CurrentUser, executablePath, IconsDirectory))
+                NotifyAssociationsChanged();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {
             Debug.WriteLine($"Text file association registration failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Removes everything <see cref="EnsureTextFileAssociations"/> registered for the current user.
+    /// The .tggf association stays, since those files only belong to Text Grab.
+    /// </summary>
+    internal static void RemoveTextFileAssociations()
+    {
+        if (PackageIdentity.IsPackaged())
+            return;
+
+        string executablePath = FileUtilities.GetExePath();
+        if (string.IsNullOrEmpty(executablePath))
+            return;
+
+        try
+        {
+            UnregisterTextFileAssociations(Registry.CurrentUser, executablePath, IconsDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            Debug.WriteLine($"Text file association removal failed: {ex.Message}");
+        }
+
+        NotifyAssociationsChanged();
+    }
+
+    private static void NotifyAssociationsChanged()
+    {
+        const int ShcneAssocChanged = 0x08000000;
+        NativeMethods.SHChangeNotify(ShcneAssocChanged, 0, IntPtr.Zero, IntPtr.Zero);
     }
 
     internal static bool RegisterTextFileAssociations(RegistryKey userRoot, string executablePath, string iconsDirectory)
@@ -138,6 +167,40 @@ internal static class FileAssociationUtilities
         using RegistryKey registeredApplications = userRoot.CreateSubKey(@"Software\RegisteredApplications");
         changed |= SetStringValueIfChanged(registeredApplications, ApplicationName, CapabilitiesPath);
         return changed;
+    }
+
+    internal static void UnregisterTextFileAssociations(RegistryKey userRoot, string executablePath, string iconsDirectory)
+    {
+        using (RegistryKey? registeredApplications = userRoot.OpenSubKey(@"Software\RegisteredApplications", writable: true))
+            registeredApplications?.DeleteValue(ApplicationName, throwOnMissingValue: false);
+        userRoot.DeleteSubKeyTree(CapabilitiesPath, throwOnMissingSubKey: false);
+
+        foreach (DocumentAssociation association in DocumentAssociations)
+        {
+            foreach (string extension in association.Extensions)
+            {
+                // Other editors share this key, so only remove Text Grab's own value.
+                using RegistryKey? openWith = userRoot.OpenSubKey($@"{ClassesRoot}{extension}\OpenWithProgids", writable: true);
+                openWith?.DeleteValue(association.ProgId, throwOnMissingValue: false);
+            }
+
+            userRoot.DeleteSubKeyTree(ClassesRoot + association.ProgId, throwOnMissingSubKey: false);
+        }
+
+        // The images and PDFs option shares the executable's key and lists its file types there.
+        string applicationPath = $@"{ClassesRoot}Applications\{Path.GetFileName(executablePath)}";
+        bool isUsedForImages;
+        using (RegistryKey? supportedTypes = userRoot.OpenSubKey($@"{applicationPath}\SupportedTypes"))
+            isUsedForImages = supportedTypes?.ValueCount > 0;
+        if (!isUsedForImages)
+            userRoot.DeleteSubKeyTree(applicationPath, throwOnMissingSubKey: false);
+
+        foreach (DocumentAssociation association in DocumentAssociations)
+        {
+            string iconPath = Path.Combine(iconsDirectory, association.IconName + ".ico");
+            if (File.Exists(iconPath))
+                File.Delete(iconPath);
+        }
     }
 
     private static bool RemoveRetiredDocumentAssociations(
